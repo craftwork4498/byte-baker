@@ -9,7 +9,8 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/craftwork4498/byte-baker"
 homepage = "https://craftwork4498.github.io/byte-baker/"
-readme = "README.md"
+# Oldest Rust that builds the published crates (checked in CI).
+rust-version = "1.88"
 
 [workspace.dependencies]
 # The crates are released together and depend on each other at exactly the

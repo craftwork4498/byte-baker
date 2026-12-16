@@ -6,7 +6,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-readme.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+# The integration tests read files from elsewhere in the repository.
+exclude = ["tests/"]
 keywords = ["cyberchef", "cli", "encoding", "grep", "jq"]
 categories = ["command-line-utilities", "encoding", "text-processing"]
 

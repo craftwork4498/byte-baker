@@ -5,6 +5,27 @@
 //! - [`ast`]: the recipe tree (steps, if/fork/map/filter/try)
 //! - [`dsl`]: parsing and printing the `.bb` recipe language
 //! - [`exec`]: running a recipe against a value
+//! - [`jq`]: the jq filter language used by the `jq` operation
+//!
+//! # Example
+//!
+//! ```
+//! use bb_core::{Ctx, Env, Plan, Value, dsl};
+//!
+//! // Recipes are plain text; see the recipe language docs.
+//! let recipe = dsl::parse("from_base64 | upper").unwrap();
+//!
+//! // Compile once, then run on as many values as you like. `run` is async (network
+//! // operations need it); recipes without network steps finish on the first poll.
+//! let plan = Plan::new(&recipe).unwrap();
+//! let ctx = Ctx::new(false); // false: network operations are disabled
+//! let out = futures::executor::block_on(plan.run(Value::from("aGVsbG8="), &ctx, &Env::default()));
+//! assert_eq!(out.unwrap(), Some(Value::from("HELLO")));
+//!
+//! // jq filters can also be used on their own.
+//! let doc = Value::from_json(serde_json::json!({"a": [1, 2], "b": [3]}));
+//! assert_eq!(bb_core::jq::run("add | length", doc, None).unwrap(), [Value::Int(3)]);
+//! ```
 
 pub mod ast;
 pub mod dsl;

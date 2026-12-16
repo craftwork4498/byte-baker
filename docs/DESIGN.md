@@ -50,7 +50,11 @@ The three published crates (package names above; library names stay `bb_core`,
 other with `=version`. A tag push runs `.github/workflows/release.yml`, which
 publishes them with `cargo publish --workspace` using crates.io Trusted
 Publishing, then attaches a Linux binary to a GitHub release. See
-`docs/book/src/releasing.md`.
+`docs/book/src/releasing.md`. Each published crate has its own README (the
+`byte-baker-core` example is also a doctest) and excludes its `tests/`, which
+read files from elsewhere in the repo. The minimum Rust version is 1.88 (`if
+let` chains, and the floor several dependencies declare); a CI job builds the
+published crates with exactly that toolchain.
 
 `bb-core` has no platform-specific code except under `cfg(target_arch = "wasm32")`
 in the network ops.

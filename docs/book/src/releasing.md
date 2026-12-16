@@ -19,9 +19,12 @@ The crates depend on each other at exactly the same version (`=0.1.0`), so a
 1. Bump `version` in `[workspace.package]` in the root `Cargo.toml`, and the
    `=x.y.z` on the `bb-core` line in `[workspace.dependencies]` to match. The
    test suite fails if they differ.
-2. Run `mise run release:check`. It packages each crate and builds it from the
+2. If a dependency upgrade or new code needs a newer Rust, raise
+   `rust-version` in `[workspace.package]` too. The CI job "Minimum Rust
+   version" builds with exactly that version.
+3. Run `mise run release:check`. It packages each crate and builds it from the
    packaged files, exactly as crates.io would.
-3. Commit, then tag and push:
+4. Commit, then tag and push:
 
    ```sh
    git tag v0.2.0

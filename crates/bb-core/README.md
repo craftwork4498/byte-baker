@@ -1,0 +1,48 @@
+# byte-baker-core
+
+The engine behind [Byte Baker](https://github.com/craftwork4498/byte-baker), a
+CyberChef-style data workbench. It provides:
+
+- `Value`, the typed data that flows between steps: null, bool, int, float,
+  text, bytes, list and map, with safe conversions between them
+- the operation registry (encodings, hashes, compression, text, lists, math,
+  jq filters, DNS and HTTP)
+- the recipe language: a parser and printer for `.bb` files
+- an executor with branching (`if`, `fork`, `map`, `filter`, `try`, `where`)
+  and per-record variables
+
+It compiles to WebAssembly as well as native code. The same engine runs the
+[web UI](https://craftwork4498.github.io/byte-baker/) and the `bb` command
+(crate [`byte-baker`](https://crates.io/crates/byte-baker)).
+
+## Example
+
+```rust
+use bb_core::{Ctx, Env, Plan, Value, dsl};
+
+// Recipes are plain text; see the recipe language docs.
+let recipe = dsl::parse("from_base64 | upper").unwrap();
+
+// Compile once, then run on as many values as you like. `run` is async (network
+// operations need it); recipes without network steps finish on the first poll.
+let plan = Plan::new(&recipe).unwrap();
+let ctx = Ctx::new(false); // false: network operations are disabled
+let out = futures::executor::block_on(plan.run(Value::from("aGVsbG8="), &ctx, &Env::default()));
+assert_eq!(out.unwrap(), Some(Value::from("HELLO")));
+
+// jq filters can also be used on their own.
+let doc = Value::from_json(serde_json::json!({"a": [1, 2], "b": [3]}));
+assert_eq!(bb_core::jq::run("add | length", doc, None).unwrap(), [Value::Int(3)]);
+```
+
+The library is imported as `bb_core`.
+
+## Documentation
+
+- [Book](https://craftwork4498.github.io/byte-baker/book/): the recipe
+  language, the operation reference and the jq support
+- [API docs](https://docs.rs/byte-baker-core)
+
+## License
+
+MIT or Apache-2.0, at your option.

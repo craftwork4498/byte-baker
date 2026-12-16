@@ -27,6 +27,22 @@ jobs:
       - run: mise run lint
       - run: mise run test
 
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Uses rustup directly: the point is to test a toolchain other than mise's.
+      - name: Install the rust-version from Cargo.toml
+        run: |
+          msrv=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
+          rustup toolchain install "$msrv" --profile minimal
+          echo "MSRV=$msrv" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv
+      - run: cargo +"$MSRV" check --locked -p byte-baker -p byte-baker-core -p byte-baker-macros --all-targets
+
   site:
     name: Build site
     runs-on: ubuntu-latest
