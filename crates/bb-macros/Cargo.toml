@@ -1,0 +1,12 @@
+[package]
+name = "bb-macros"
+description = "Compile Byte Baker recipes into Rust programs, validated at compile time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+bb-core.workspace = true

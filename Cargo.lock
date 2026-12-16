@@ -229,6 +229,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bb-macros"
+version = "0.1.0"
+dependencies = [
+ "bb-core",
+]
+
+[[package]]
 name = "bb-web"
 version = "0.1.0"
 dependencies = [
