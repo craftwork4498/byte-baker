@@ -180,8 +180,28 @@ pub static OPS: &[OpDef] = &[
     },
 ];
 
-pub(crate) fn compile(pattern: &str) -> Result<Regex> {
-    Regex::new(pattern).map_err(|e| Error::Arg(format!("invalid regex: {e}")))
+/// Compile a regex, cached per thread: a recipe uses the same few patterns
+/// for every record, and compiling costs far more than matching a line. It's
+/// shared through an `Rc` because a cloned `Regex` starts with an empty match
+/// cache, which is nearly as slow to rebuild.
+pub(crate) fn compile(pattern: &str) -> Result<std::rc::Rc<Regex>> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<String, std::rc::Rc<Regex>>> = RefCell::default();
+    }
+    if let Some(re) = CACHE.with(|c| c.borrow().get(pattern).cloned()) {
+        return Ok(re);
+    }
+    let re = std::rc::Rc::new(Regex::new(pattern).map_err(|e| Error::Arg(format!("invalid regex: {e}")))?);
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 64 {
+            c.clear();
+        }
+        c.insert(pattern.to_owned(), re.clone());
+    });
+    Ok(re)
 }
 
 fn reverse(v: Value, _: &Args) -> Result<Value> {
