@@ -1,0 +1,392 @@
+# Byte Baker — Design
+
+Byte Baker is a data-transformation workbench in the spirit of CyberChef, written
+entirely in Rust. Users build a *recipe* (a pipeline of operations, with branching)
+in a static web UI, then export it as a small script that runs over bulk data on
+their own machine with the `bb` CLI. The same engine runs in both places.
+
+## Goals
+
+- **One engine, two hosts.** Every operation is implemented once in Rust (`bb-core`)
+  and compiled natively for the CLI and to wasm for the browser. A recipe gives the
+  same result in both, except where the platform differs (e.g. CORS on HTTP in the
+  browser).
+- **Recipes are text.** A small, readable DSL is the main format. The UI generates
+  it, the CLI runs it, and people can write it by hand. The UI can also parse a
+  script back into the visual editor.
+- **Typed values, not just bytes.** Operations pass a small set of concrete types
+  (bytes, text, numbers, lists, maps, …) so things like DNS answers, HTTP responses
+  and JSON can be handled as structured data.
+- **Control flow.** Conditionals (`if`/`elif`/`else`), parallel forks, map over
+  lists, filter, and try/catch, all available in both the UI and the DSL.
+- **Static frontend.** Leptos in CSR mode, built with trunk to plain
+  HTML/JS/wasm. No server; it can be hosted anywhere or opened locally.
+
+## Non-goals (for the MVP)
+
+- Matching CyberChef's full set of ~450 operations. The registry is built so
+  operations are easy to add.
+- A plugin ABI for loading operations at runtime.
+- Streaming of very large single inputs. Values are fully in memory. Bulk work is
+  handled by running over many inputs (files or lines).
+
+## Workspace layout
+
+```
+byte-baker/
+├── mise.toml            # toolchain (rust + wasm target, trunk) and tasks
+├── Cargo.toml           # workspace
+├── docs/DESIGN.md
+├── examples/            # sample .bb recipes
+└── crates/
+    ├── bb-core/         # Value, Op registry, ops, recipe AST, DSL, executor
+    ├── bb-cli/          # `bb` binary
+    └── bb-web/          # Leptos CSR app (trunk)
+```
+
+`bb-core` has no platform-specific code except under `cfg(target_arch = "wasm32")`
+in the network ops.
+
+## Data model: `Value`
+
+```rust
+enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(String),
+    Bytes(Vec<u8>),
+    List(Vec<Value>),
+    Map(BTreeMap<String, Value>),
+}
+```
+
+Each operation declares an input `Kind` (`Bytes`, `Text`, `Number`, `List`,
+`Map`, `Any`). The executor converts values implicitly where the conversion is
+safe and unambiguous:
+
+| from \ to | Bytes            | Text                      | Number       |
+|-----------|------------------|---------------------------|--------------|
+| Text      | UTF-8 bytes      | —                         | parse        |
+| Bytes     | —                | UTF-8 (error if invalid)  | via Text     |
+| Int/Float | decimal string   | decimal string            | —            |
+| Bool/Null | via Text         | `true`/`false`/`null`     | error        |
+| List/Map  | JSON             | JSON                      | error        |
+
+Converting `Bytes → Text` is strict, so a recipe never corrupts binary data by
+accident. To get lossy behaviour, use `decode_text(lossy=true)` explicitly.
+
+**Truthiness**, used by conditions: `Null`, `false`, `0`, `0.0`, empty
+text/bytes/list/map are false. Everything else is true.
+
+**Rendering** (`Value::render_record`, shared by the CLI and the UI's "text"
+view): `Bytes` are written raw and `Text` as-is. A `List` is written **one item
+per line** (or per NUL with `-0`), so `regex_extract` behaves like `grep -o`.
+Everything else is compact JSON. `--json` (CLI) and the "json" view (UI) force
+JSON instead.
+
+## Operations
+
+```rust
+struct OpDef {
+    name: &'static str,          // "from_base64": snake_case, used in the DSL
+    category: Category,          // Encoding, Text, Hashing, Compression, Data, List, Math, Logic, Network, System
+    description: &'static str,
+    args: &'static [ArgSpec],    // name, kind, default, choices, help
+    input: Kind,
+    output: Kind,
+    run: Runner,
+}
+
+enum Runner {
+    Sync(fn(Value, &Args) -> Result<Value>),   // Args also carries the record's variable Env
+    Async(fn(Value, Args, Ctx) -> LocalBoxFuture<'static, Result<Value>>),
+}
+```
+
+- Ops are registered in a static `Registry` (a `BTreeMap` keyed by name). The UI
+  palette and `bb ops` are both generated from this metadata, so docs and UI never
+  drift.
+- `Args` holds named `Value`s, already checked and filled with defaults before the
+  op runs. Ops read them with typed helpers (`args.str("delimiter")`).
+- Async exists for network ops. Futures are `!Send` (`LocalBoxFuture`) because
+  browser futures are `!Send`. The CLI runs a single-threaded tokio runtime and
+  gets concurrency from `buffered(jobs)` across records, which keeps output in
+  order and fits network-bound bulk work.
+
+### MVP operation set
+
+| Category    | Ops |
+|-------------|-----|
+| Encoding    | `to_hex`, `from_hex`, `to_base64`, `from_base64` (standard/url, padding), `to_base32`, `from_base32`, `url_encode`, `url_decode`, `to_binary`, `from_binary`, `html_escape`, `html_unescape`, `decode_text`, `encode_text` |
+| Text        | `upper`, `lower`, `reverse`, `trim`, `replace` (regex), `regex_extract`, `split`, `fields` (awk-style), `substring` (cut -c), `join`, `lines`, `length`, `rot13`, `prepend`, `append`, `format` (template: `{}`, `{0}`, `{key}`, `{$var}`) |
+| Hashing     | `md5`, `sha1`, `sha256`, `sha512`, `crc32` |
+| Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate` |
+| Data        | `json_parse`, `json_stringify`, `get` (path such as `a.b.0`), `keys`, `to_text`, `to_bytes`, `to_number`, `const`, `xor`, `entropy`, `save` / `load` (variables) |
+| List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by` |
+| Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean` |
+| Logic       | `contains`, `matches` (regex), `starts_with`, `ends_with`, `equals`, `is_hex`, `is_base64`, `is_utf8`, `not` |
+| Network     | `dns_lookup` (A/AAAA/MX/TXT/NS/CNAME/…, resolver `doh` or `system`), `http_request` (method, url, headers, body → Map), `http_get` (→ body bytes) |
+| System      | `exec` (run a program per record; CLI only, needs `--allow-exec`) |
+
+**`exec` safety.** Without `shell=true`, the command is split into words and
+`{}`/`{$var}` are filled in *per word*. No shell is involved, so data can't
+inject commands. With `shell=true` it runs `sh -c <command>`, and the value is
+passed as `$1`, never spliced into the script. `exec` fails unless the CLI was
+started with `--allow-exec`, so a recipe someone sends you can't run programs
+unless you opt in.
+
+**Network notes**
+
+- `dns_lookup` uses DNS-over-HTTPS (JSON API, Cloudflare by default; the
+  endpoint can be changed), so it works the same in the browser and the CLI. On
+  native builds, `resolver="system"` uses the OS resolver for A/AAAA.
+- HTTP uses `reqwest`: rustls on native, `fetch` on wasm. In the browser,
+  requests are subject to CORS. The UI shows a hint when a request fails that
+  way. `url` arguments support `{}` templating with the current value, e.g.
+  `http_get(url="https://api.example/{}")`.
+- The CLI has a `--no-net` flag that makes network ops fail, for running
+  untrusted recipes safely.
+
+## Recipe AST
+
+```rust
+struct Recipe { steps: Vec<Node> }
+
+enum Node {
+    Op    { op: String, args: BTreeMap<String, Value>, disabled: bool },
+    If    { branches: Vec<(Cond, Vec<Node>)>, otherwise: Vec<Node> },  // if / elif / else
+    Fork  { branches: Vec<Vec<Node>> },        // each branch gets a copy of the input → List
+    Map   { body: Vec<Node> },                 // run body on each element of a List → List
+    Filter{ cond: Cond },                      // keep List elements where cond is truthy
+    Try   { body: Vec<Node>, catch: Vec<Node> },// on error, run catch on the *original* input ($error set)
+    Where { cond: Cond },                      // drop the record unless cond holds (grep)
+    Skip,                                      // drop the record
+}
+
+struct Cond { negate: bool, steps: Vec<Node> }
+```
+
+A **condition is itself a pipeline**. It runs on a copy of the current value,
+and its result's truthiness decides the branch. The current value is never
+changed by a condition. So `if contains("PK")`, `if is_base64` and
+`if (from_base64 | length | ...)` all work the same way.
+
+The AST is `serde`-serializable. The UI keeps it as its state and persists it
+(as DSL text) in the URL fragment and in localStorage.
+
+## The DSL (`.bb` files)
+
+### Example
+
+```bb
+#!/usr/bin/env -S bb run
+# Decode base64 blobs; pretty-print JSON, hexdump anything else.
+trim
+from_base64
+if is_utf8 {
+  if matches("^\\s*[\\[{]") {
+    json_parse | json_stringify(pretty=true)
+  }
+} else {
+  to_hex(delimiter=" ")
+}
+```
+
+```bb
+# For each domain (one per line, using --lines), fetch MX and A records in parallel.
+fork {
+  branch { dns_lookup(type="MX") }
+  branch { dns_lookup(type="A") }
+}
+json_stringify
+```
+
+### Grammar
+
+<!-- ANCHOR: grammar -->
+```
+recipe   := sep* (stmt (sep+ stmt)*)? sep*
+sep      := NEWLINE | '|' | ';'
+stmt     := call | if | fork | map | filter | try | where | 'skip' | VAR | '-' call   # '-' = disabled step
+VAR      := '$' IDENT                                            # shorthand for load("IDENT")
+where    := 'where' cond
+call     := IDENT ( '(' (arg (',' arg)*)? ','? ')' )?
+arg      := IDENT '=' literal | literal                         # positional fills args in declared order
+literal  := STRING | NUMBER | 'true' | 'false' | 'null'
+if       := 'if' cond block ('elif' cond block)* ('else' block)?
+cond     := ('not' | '!')? (call | VAR | '(' recipe ')')
+block    := '{' recipe '}'
+fork     := 'fork' '{' sep* ('branch' block sep*)* '}'
+map      := 'map' block
+filter   := 'filter' cond
+try      := 'try' block ('catch' block)?
+comment  := '#' … end of line
+STRING   := '"' with escapes \n \t \r \\ \" \0 \xNN \u{…} '"'  |  'r"…"' (raw)
+```
+<!-- ANCHOR_END: grammar -->
+
+- Parsing needs the `Registry`. Positional arguments are resolved to names,
+  unknown ops and arguments are reported with line and column, and argument
+  types are checked. Errors use a single `Diagnostic { span, message }` type,
+  shown both in the UI editor and in the CLI.
+- The **printer** writes canonical form: one step per line, two-space indent,
+  named arguments, defaults left out. `parse(print(ast)) == ast` is a tested
+  invariant. It is how the UI does both "export script" and "import script".
+
+## Executor
+
+```rust
+type Outcome = Result<Option<Value>, ExecError>;   // None = record dropped
+async fn run_with(recipe: &Recipe, input: Value, ctx: &Ctx, env: &Env) -> Outcome
+```
+
+- Walks the AST recursively (boxed async recursion).
+- **Dropping records.** `skip` and a failed `where` end the current record with
+  `None`, and the CLI prints nothing for it (grep semantics). Inside `map`, a
+  dropped item is removed from the result, so `map` doubles as filter-map.
+  Inside `fork`, a dropped branch gives `null`, so positions stay stable. Inside
+  a condition, dropping counts as false.
+- **Variables (`Env`).** These are per record. The CLI sets `$file`, `$name`
+  (basename), `$line` and `$index`, plus `$files` with `--slurp`. `catch` sets
+  `$error`. `save("x")` stores a value and `$x` / `{$x.path}` read it. `map`
+  items and `fork` branches get a copy of the variables, so their writes don't
+  leak out and concurrent items can't race.
+- `ExecError` carries the path to the failing node (e.g. `steps[2].then[0]`), so
+  the UI can highlight the failing step.
+- `Ctx` holds platform `Options` (`allow_net`, `allow_exec`, DoH endpoint) and
+  an HTTP client.
+- `trace` mode records the intermediate value after each top-level step. The UI
+  uses this to preview a step when it is clicked.
+
+## CLI (`bb`)
+
+```
+bb run <RECIPE> [INPUT...]       # RECIPE: path to .bb file
+bb run -e '<dsl>' [INPUT...]     # inline recipe
+bb check <RECIPE>                # parse + validate, print canonical form with --fmt
+bb ops [--json] [NAME]           # list / describe operations
+```
+
+`run` options:
+
+<!-- ANCHOR: cli_flags -->
+| flag | meaning |
+|------|---------|
+| (no inputs) | read stdin |
+| (default) | each input file is one record (bytes) |
+| `-l, --lines` | each line is a record, **streamed** (works with `tail -f`), one output line each |
+| `-0, --null` | NUL-separated records in and out (`find -print0`, `xargs -0`) |
+| `-s, --slurp` | collect every record into one list and run once (aggregation: awk `END`, `sort \| uniq -c`) |
+| `-f, --files-from FILE` | read input paths from FILE or `-` (newline- or NUL-separated) |
+| `-i, --in-place` | rewrite each input file (atomically; `--backup SUFFIX`). Files with a failing record are left unchanged |
+| `-o, --out-dir DIR` | write each file's result to `DIR/<name><--ext>` |
+| `--json` | print outputs as compact JSON |
+| `--jsonl` | emit `{source, line, input, output\|error}` records |
+| `-j, --jobs N` | records processed concurrently (default 8); output order is kept |
+| `-k, --keep-going` | report per-record errors and continue (exit code 2 if any failed) |
+| `--line-buffered` | flush after every record (automatic on a terminal) |
+| `--no-net` / `--allow-exec` | disable network ops / enable `exec` |
+<!-- ANCHOR_END: cli_flags -->
+
+Records are read lazily, and at most `jobs` are in flight at once, so memory is
+bounded for large inputs (except `--slurp`, `--in-place` and `--out-dir`, which
+hold results). If stdout is closed (`| head`), `bb` exits quietly.
+
+### Shell idioms
+
+<!-- ANCHOR: shell_idioms -->
+| shell | bb |
+|-------|----|
+| `grep -Hn ERROR *.log` | `bb run -le 'where contains("ERROR") \| format("{$file}:{$line}:{}")' *.log` |
+| `grep -v '^#'` | `bb run -le 'where not starts_with("#")'` |
+| `grep -oE '[0-9]+'` | `bb run -le 'regex_extract(r"\d+")'` |
+| `sed -i 's/a/b/g' *.txt` | `bb run -i -le 'replace("a", with="b")' *.txt` |
+| `head -n 3` | `bb run -le 'where ($line \| compare("<=", 3))'` |
+| `awk '{print $2, $1}'` | `bb run -le 'fields \| format("{1} {0}")'` |
+| `awk '$2 > 28 {print $1}'` | `bb run -le 'fields \| where (get("1") \| compare(">", 28)) \| get("0")'` |
+| `awk '{s+=$3} END {print s}'` | `bb run -sle 'map { fields \| get("2") } \| sum'` |
+| `sort -k2n` | `bb run -sle 'map { fields } \| sort(numeric=true, by="1") \| map { join(" ") }'` |
+| `tr ' ' '\n' \| sort \| uniq -c \| sort -rn` | `bb run -e 'fields \| frequencies \| map { format("{count} {value}") }'` |
+| `find . -print0 \| xargs -0 sha256sum` | `find . -type f -print0 \| bb run -0 -f - -e 'sha256 \| format("{} {$file}")'` |
+| `xargs -P8 -n1 dig +short` | `bb run -j8 --allow-exec -le 'exec("dig +short {}")'` |
+<!-- ANCHOR_END: shell_idioms -->
+
+Not covered yet: state carried across records (sed's `/start/,/end/` ranges,
+awk variables that persist between lines, `uniq` of *adjacent* lines) and
+stopping early (`head` still reads all of its input). See the roadmap.
+
+Because `#` starts a comment, a recipe with `#!/usr/bin/env -S bb run` as its
+first line can be made executable and run directly: `./decode.bb *.txt`.
+
+## Web UI (`bb-web`)
+
+CyberChef-style three-column layout:
+
+1. **Operations palette.** Searchable and grouped by category. Each entry is
+   draggable, and double-click appends it. Control-flow blocks (If, Fork, Map,
+   Filter, Try) are listed in their own group.
+2. **Recipe.** A nested tree of step cards. Ops can be dropped anywhere,
+   including inside If/Fork/Map bodies and conditions. Cards can be reordered by
+   drag, disabled, and deleted, and their arguments edited inline with widgets
+   generated from the `ArgSpec` (text, number, checkbox, select). The failing
+   step is highlighted.
+3. **Input / Output.** The input is a textarea, or a file dropped onto the pane
+   (kept as bytes). The output shows the rendered value with its type and size,
+   plus a toggle between text and hexdump. Output updates automatically
+   (debounced) on any change.
+
+A **Script** tab shows the generated DSL with buttons to copy, download
+`recipe.bb`, and copy the CLI command
+(`bb run recipe.bb --lines input.txt`). The tab is editable: "Apply" parses the
+text back into the visual recipe, with diagnostics shown on failure.
+
+State is reactive (Leptos signals). The recipe AST is a `RwSignal<Recipe>`, and
+edits go through path-addressed mutations (`NodePath = Vec<PathSeg>`), so nested
+editing and drag-and-drop share one code path.
+
+Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
+
+## Testing
+
+- Unit tests for each op, using known vectors (RFC 4648 for base encodings,
+  NIST for hashes).
+- DSL round-trip property: for every example and test recipe,
+  `print(parse(s))` is a fixed point.
+- Executor tests for control-flow semantics.
+- CLI integration tests (`assert_cmd`-style, using `std::process::Command`).
+- Network ops are tested behind `#[ignore]` so CI doesn't depend on the network.
+
+## Roadmap after the MVP
+
+1. Per-step intermediate previews and timing in the UI.
+2. State across records: `BEGIN`/`END` blocks and accumulators
+   (`acc_add("k")`), range conditions (`between(start, end)`), and early exit
+   (`stop`, for `head` without reading everything).
+3. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV, magic/auto-detect.
+4. Streaming mode for line-oriented recipes on huge inputs.
+5. Shareable links (recipe compressed into the URL fragment, already partly in place).
+6. Native parallelism across threads for CPU-heavy bulk jobs.
+
+## Implementation status (2026-12-15)
+
+Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by). That covers the workspace,
+`Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
+`to_number`, `compare`, `raw_deflate`/`raw_inflate`), the AST with
+path-addressed editing, the DSL parser and printer (with round-trip tests),
+the executor, the `bb` CLI (`run`/`check`/`ops`), and the Leptos UI (palette,
+nested drag-and-drop editor, live run, error highlighting, an editable script
+tab, persistence in the URL and localStorage, file drop).
+
+Known gaps:
+- `bb check --write` keeps only the leading `#` header. Comments inside the
+  recipe are dropped because the AST doesn't store them.
+- The UI rebuilds the recipe DOM on every edit. Text arguments therefore
+  commit on `change` (blur or Enter) rather than on every keystroke.
+- No per-step previews yet.
+- The UI's "per line" mode runs lines one after another rather than
+  concurrently, and doesn't support `--slurp` (do that with `lines` and
+  list ops instead).
+- The release wasm is about 1.9 MB (regex, reqwest, Leptos). Size hasn't been
+  optimised yet.
