@@ -112,15 +112,20 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
             bump!();
             continue;
         }
-        if c == 'r' && chars.get(i + 1) == Some(&'"') {
-            bump!();
-            bump!();
+        // Raw strings: r"..." or r#"..."# (any number of #s), no escapes.
+        let hashes = chars[i + 1..].iter().take_while(|&&h| h == '#').count();
+        if c == 'r' && chars.get(i + 1 + hashes) == Some(&'"') {
+            for _ in 0..hashes + 2 {
+                bump!();
+            }
             let mut s = String::new();
             loop {
                 match chars.get(i) {
                     None => return Err(err("unterminated raw string".into())),
-                    Some('"') => {
-                        bump!();
+                    Some('"') if chars[i + 1..].iter().take(hashes).filter(|&&h| h == '#').count() == hashes => {
+                        for _ in 0..hashes + 1 {
+                            bump!();
+                        }
                         break;
                     }
                     Some(_) => s.push(bump!()),

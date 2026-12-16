@@ -172,9 +172,13 @@ pub fn literal(v: &Value) -> String {
 }
 
 fn string(s: &str) -> String {
-    // Raw strings read better for regexes and Windows paths.
-    if s.contains('\\') && !s.contains('"') && !s.chars().any(char::is_control) {
-        return format!("r\"{s}\"");
+    // Raw strings read better for regexes, Windows paths and jq filters.
+    if (s.contains('\\') || s.contains('"')) && !s.chars().any(char::is_control) {
+        let mut hashes = String::new();
+        while s.contains(&format!("\"{hashes}")) {
+            hashes.push('#');
+        }
+        return format!("r{hashes}\"{s}\"{hashes}");
     }
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');

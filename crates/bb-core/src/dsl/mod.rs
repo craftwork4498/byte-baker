@@ -146,6 +146,25 @@ try { json_parse }
     }
 
     #[test]
+    fn raw_strings_with_hashes() {
+        let arg = |src: &str| {
+            let r = parse(src).unwrap();
+            let Node::Op(c) = &r.steps[0] else { panic!() };
+            (c.args["value"].clone(), print(&r))
+        };
+        assert_eq!(
+            arg(r##"const(r#"say "hi" \n"#)"##),
+            (Value::from(r#"say "hi" \n"#), "const(value=r#\"say \"hi\" \\n\"#)\n".into())
+        );
+        // Content containing `"#` needs more hashes.
+        let (v, printed) = arg(r###"const(r##"a"#b"##)"###);
+        assert_eq!(v, Value::from(r##"a"#b"##));
+        assert_eq!(printed, "const(value=r##\"a\"#b\"##)\n");
+        assert_eq!(arg("const(r\"x\")").0, Value::from("x"));
+        assert!(parse(r#"const(r#"open")"#).is_err());
+    }
+
+    #[test]
     fn end_to_end() {
         let r = parse(
             r#"
