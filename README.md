@@ -4,6 +4,10 @@ A CyberChef-style data workbench in Rust. Build a recipe by drag-and-drop in a
 static web app, then export it as a `.bb` script and run it over bulk data with
 the `bb` CLI. Both use the same engine.
 
+[docs](https://craftwork4498.github.io/byte-baker/book/)
+| [web app](https://craftwork4498.github.io/byte-baker/)
+| [crates.io (cli)](https://crates.io/crates/byte-baker)
+
 Documentation is an mdbook in `docs/book` (`mise run docs:serve`). Its operation reference is generated from the registry with `bb ops --markdown`. [docs/DESIGN.md](docs/DESIGN.md) covers the architecture.
 
 ## Setup
