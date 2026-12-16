@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/bb-core"]
-default-members = ["crates/bb-core"]
+members = ["crates/bb-core", "crates/bb-cli"]
+default-members = ["crates/bb-core", "crates/bb-cli"]
 
 [workspace.package]
 version = "0.1.0"

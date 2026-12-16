@@ -1,0 +1,189 @@
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+fn bb(args: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+#[test]
+fn inline_stdin() {
+    let o = bb(&["run", "-e", "from_base64 | upper"], b"aGVsbG8=\n");
+    assert!(o.status.success());
+    assert_eq!(o.stdout, b"HELLO\n");
+}
+
+#[test]
+fn bytes_output_is_raw() {
+    let o = bb(&["run", "-e", "from_hex"], b"00ff");
+    assert_eq!(o.stdout, [0x00, 0xff]);
+}
+
+#[test]
+fn lines_mode() {
+    let o = bb(&["run", "--lines", "-e", "to_hex"], b"a\nbc\n");
+    assert_eq!(stdout(&o), "61\n6263\n");
+}
+
+#[test]
+fn example_recipe_file() {
+    let recipe = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/decode.bb");
+    let o = bb(&["run", recipe, "--lines"], b"eyJhIjoxfQ==\n/w==\n");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(stdout(&o), "{\n  \"a\": 1\n}\nff\n");
+}
+
+#[test]
+fn all_examples_parse() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let o = bb(&["check", path.to_str().unwrap()], b"");
+        assert!(o.status.success(), "{}: {}", path.display(), String::from_utf8_lossy(&o.stderr));
+    }
+}
+
+#[test]
+fn errors_and_keep_going() {
+    let o = bb(&["run", "--lines", "-e", "from_hex"], b"zz\n41\n");
+    assert_eq!(o.status.code(), Some(1));
+    let o = bb(&["run", "--lines", "-k", "-e", "from_hex"], b"zz\n41\n");
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(o.stdout, b"A\n");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("<stdin>:1"));
+}
+
+#[test]
+fn jsonl() {
+    let o = bb(&["run", "--lines", "--jsonl", "-e", "length"], b"abc\n");
+    assert_eq!(stdout(&o), "{\"input\":\"abc\",\"line\":1,\"output\":3,\"source\":\"<stdin>\"}\n");
+}
+
+#[test]
+fn parse_error_has_position() {
+    let o = bb(&["run", "-e", "trim\nto_hexx"], b"");
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("-e:2:1: unknown operation `to_hexx` (did you mean `to_hex`?)"), "{err}");
+}
+
+#[test]
+fn no_net() {
+    let o = bb(&["run", "--no-net", "-e", "dns_lookup"], b"example.com");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("network operations are disabled"));
+}
+
+fn tmpdir() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("bb-cli-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn grep_like_with_vars() {
+    let d = tmpdir();
+    let a = d.join("a.log");
+    let b = d.join("b.log");
+    std::fs::write(&a, "ok\nERROR x\n").unwrap();
+    std::fs::write(&b, "ERROR y\n").unwrap();
+    let o = bb(
+        &[
+            "run",
+            "-le",
+            r#"where contains("ERROR") | format("{$name}:{$line}:{}")"#,
+            a.to_str().unwrap(),
+            b.to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert_eq!(stdout(&o), "a.log:2:ERROR x\nb.log:1:ERROR y\n");
+}
+
+#[test]
+fn lists_print_one_per_line() {
+    let o = bb(&["run", "-le", r"regex_extract(r'\d+')".replace('\'', "\"").as_str()], b"a1b22\nnone\n");
+    assert_eq!(stdout(&o), "1\n22\n\n");
+    let o = bb(&["run", "--json", "-le", "fields"], b"a b\n");
+    assert_eq!(stdout(&o), "[\"a\",\"b\"]\n");
+}
+
+#[test]
+fn slurp_aggregates() {
+    let o = bb(&["run", "-sle", r#"map { fields | get("1") } | sum"#], b"a 1\nb 2.5\n");
+    assert_eq!(stdout(&o), "3.5\n");
+}
+
+#[test]
+fn null_separated_and_files_from() {
+    let d = tmpdir();
+    let f = d.join("x.txt");
+    std::fs::write(&f, "hello").unwrap();
+    let list = format!("{}\0", f.display());
+    let o = bb(&["run", "-0", "-f", "-", "-e", "upper"], list.as_bytes());
+    assert_eq!(o.stdout, b"HELLO\0");
+}
+
+#[test]
+fn in_place_edit() {
+    let d = tmpdir();
+    let f = d.join("edit.txt");
+    std::fs::write(&f, "foo\nkeep\nfoo bar\n").unwrap();
+    let o = bb(
+        &[
+            "run",
+            "-i",
+            "--backup",
+            ".orig",
+            "-le",
+            r#"where not equals("keep") | replace("foo", with="X")"#,
+            f.to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "X\nX bar\n");
+    assert_eq!(std::fs::read_to_string(d.join("edit.txt.orig")).unwrap(), "foo\nkeep\nfoo bar\n");
+    // a failing record leaves the file untouched
+    let o = bb(&["run", "-i", "-k", "-le", "from_hex", f.to_str().unwrap()], b"");
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "X\nX bar\n");
+}
+
+#[test]
+fn exec_requires_flag() {
+    let o = bb(&["run", "-le", r#"exec("echo [{}]")"#], b"a\n");
+    assert!(!o.status.success());
+    let o = bb(&["run", "--allow-exec", "-le", r#"exec("echo [{}]")"#], b"a\nb\n");
+    assert_eq!(stdout(&o), "[a]\n[b]\n");
+}
+
+#[test]
+fn closed_pipe_is_not_an_error() {
+    let input: Vec<u8> = (0..200_000).map(|i| format!("{i}\n")).collect::<String>().into_bytes();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))
+        .args(["run", "-le", "upper"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    drop(child.stdout.take()); // close the read end immediately
+    let o = child.wait_with_output().unwrap();
+    let _ = writer.join();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
