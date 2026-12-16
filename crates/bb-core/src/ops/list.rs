@@ -170,13 +170,14 @@ fn slice(v: Value, a: &Args) -> Result<Value> {
 }
 
 fn unique(v: Value, _: &Args) -> Result<Value> {
-    let mut out: Vec<Value> = Vec::new();
-    for x in v.into_list()? {
-        if !out.contains(&x) {
-            out.push(x);
-        }
-    }
-    Ok(Value::List(out))
+    let mut seen = std::collections::HashSet::new();
+    Ok(Value::List(v.into_list()?.into_iter().filter(|x| seen.insert(item_key(x))).collect()))
+}
+
+/// A hashable key that tells items apart exactly as `==` does (so 1 and "1"
+/// differ): their JSON form, which includes the type.
+fn item_key(x: &Value) -> String {
+    serde_json::to_string(x).unwrap_or_else(|_| format!("{x:?}"))
 }
 
 #[derive(Clone, Copy)]
@@ -189,8 +190,7 @@ enum SetOp {
 
 fn set_op(v: Value, op: SetOp) -> Result<Value> {
     use std::collections::{HashMap, HashSet};
-    // Items are compared by their JSON form, so 1 and "1" differ.
-    let key = |x: &Value| serde_json::to_string(x).unwrap_or_default();
+    let key = item_key;
     let lists = v
         .into_list()?
         .into_iter()
@@ -336,6 +336,8 @@ mod tests {
             ints(&[2, 3])
         );
         assert_eq!(op("unique", ints(&[3, 1, 3, 2, 1]), &[]), ints(&[3, 1, 2]));
+        let mixed = Value::List(vec![Value::Int(1), Value::from("1"), Value::Int(1), Value::Float(1.0)]);
+        assert_eq!(op("unique", mixed, &[]), Value::List(vec![Value::Int(1), Value::from("1"), Value::Float(1.0)]));
         assert_eq!(op("sort", ints(&[10, 9, 100]), &[]), ints(&[9, 10, 100]));
         assert_eq!(op("flatten", Value::List(vec![ints(&[1]), Value::Int(2)]), &[]), ints(&[1, 2]));
     }
