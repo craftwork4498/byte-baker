@@ -1,6 +1,6 @@
 //! The recipe tree and path-addressed editing helpers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -309,6 +309,72 @@ impl Recipe {
     }
 }
 
+/// Variables every record has, plus `$error` (set in `catch`) and `$files`
+/// (set with `--slurp`).
+pub const BUILTIN_VARS: &[&str] = &["file", "name", "line", "index", "error", "files"];
+
+impl Node {
+    /// The node's child lists, in order.
+    pub fn children(&self) -> Vec<&Vec<Node>> {
+        match self {
+            Node::Op(_) | Node::Skip => vec![],
+            Node::If { branches, otherwise } => {
+                branches.iter().flat_map(|b| [&b.cond.steps, &b.body]).chain([otherwise]).collect()
+            }
+            Node::Fork { branches } => branches.iter().collect(),
+            Node::Map { body } => vec![body],
+            Node::Filter { cond } | Node::Where { cond } => vec![&cond.steps],
+            Node::Try { body, catch } => vec![body, catch],
+        }
+    }
+}
+
+impl Recipe {
+    /// Variables the recipe reads but neither sets itself (with `save`) nor
+    /// gets as a built-in: the ones a caller should supply, like
+    /// `bb run -v name=value`. Found in variable arguments (`equals($x)`),
+    /// `{$x}` in templates and `$x` in jq filters or any other text argument.
+    pub fn free_variables(&self) -> BTreeSet<String> {
+        fn scan_text(s: &str, out: &mut BTreeSet<String>) {
+            let mut rest = s;
+            while let Some(i) = rest.find('$') {
+                rest = &rest[i + 1..];
+                let len = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+                let name = &rest[..len];
+                if name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+                    out.insert(name.to_string());
+                }
+                rest = &rest[len..];
+            }
+        }
+        fn walk(nodes: &[Node], read: &mut BTreeSet<String>, saved: &mut BTreeSet<String>) {
+            for n in nodes {
+                if let Node::Op(call) = n {
+                    read.extend(call.vars.values().cloned());
+                    for v in call.args.values() {
+                        if let Value::Text(s) = v {
+                            scan_text(s, read);
+                        }
+                    }
+                    if call.op == "save"
+                        && let Some(Value::Text(name)) = call.args.get("name")
+                    {
+                        saved.insert(name.clone());
+                    }
+                }
+                for list in n.children() {
+                    walk(list, read, saved);
+                }
+            }
+        }
+        let (mut read, mut saved) = (BTreeSet::new(), BTreeSet::new());
+        walk(&self.steps, &mut read, &mut saved);
+        // jq's own `$ENV` and `$__loc__` aren't bb variables.
+        read.retain(|v| !saved.contains(v) && !BUILTIN_VARS.contains(&v.as_str()) && v != "ENV" && v != "__loc__");
+        read
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +418,21 @@ mod tests {
         let mut r = sample();
         r.move_node(&NodePath::root().idx(0), &NodePath::root(), 2);
         assert_eq!(r.steps.iter().map(Node::label).collect::<Vec<_>>(), ["fork", "trim", "join"]);
+    }
+
+    #[test]
+    fn free_variables() {
+        let r = crate::dsl::parse(
+            r#"
+            save("seen")
+            where equals($want)
+            format("{$prefix}: {} {$file} {$seen}")
+            try { jq(". + $n | tostring + $ENV.HOME") } catch { format("{$error}") }
+            replace("x$", with="$1")
+            "#,
+        )
+        .unwrap();
+        let free: Vec<_> = r.free_variables().into_iter().collect();
+        assert_eq!(free, ["n", "prefix", "want"]);
     }
 }

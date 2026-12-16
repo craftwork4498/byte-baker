@@ -58,11 +58,12 @@ pub fn local_set(key: &str, val: &str) {
     }
 }
 
-/// Parsed URL fragment: `#lines=1&recipe=<dsl>`.
+/// Parsed URL fragment: `#lines=1&var=<name=value>&...&recipe=<dsl>`.
 #[derive(Default)]
 pub struct HashState {
     pub recipe: Option<String>,
     pub per_line: bool,
+    pub vars: Vec<(String, String)>,
 }
 
 pub fn url_hash() -> HashState {
@@ -72,17 +73,31 @@ pub fn url_hash() -> HashState {
         match part.split_once('=') {
             Some(("recipe", v)) => st.recipe = js_sys::decode_uri_component(v).ok().map(String::from),
             Some(("lines", v)) => st.per_line = v == "1",
+            Some(("var", v)) => {
+                if let Some((name, value)) =
+                    js_sys::decode_uri_component(v).ok().map(String::from).as_deref().and_then(|s| s.split_once('='))
+                {
+                    st.vars.push((name.to_string(), value.to_string()));
+                }
+            }
             _ => {}
         }
     }
     st
 }
 
-pub fn set_url_hash(dsl: &str, per_line: bool) {
-    let enc: String = js_sys::encode_uri_component(dsl).into();
-    let lines = if per_line { "lines=1&" } else { "" };
+pub fn set_url_hash(dsl: &str, per_line: bool, vars: &[(String, String)]) {
+    let enc = |s: &str| String::from(js_sys::encode_uri_component(s));
+    let mut hash = String::from("#");
+    if per_line {
+        hash.push_str("lines=1&");
+    }
+    for (name, value) in vars {
+        hash.push_str(&format!("var={}&", enc(&format!("{name}={value}"))));
+    }
+    hash.push_str(&format!("recipe={}", enc(dsl)));
     if let Some(h) = web_sys::window().and_then(|w| w.history().ok()) {
-        let _ = h.replace_state_with_url(&JsValue::NULL, "", Some(&format!("#{lines}recipe={enc}")));
+        let _ = h.replace_state_with_url(&JsValue::NULL, "", Some(&hash));
     }
 }
 

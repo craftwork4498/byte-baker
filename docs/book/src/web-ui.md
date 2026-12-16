@@ -5,19 +5,28 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
 
 - **Operations palette** (left): search, then drag an operation into the
   recipe or double-click to append it. Control flow (`if`, `where`, `map`, …)
-  is listed first.
+  is listed first. Each word you type must appear in an operation's name,
+  description or category, so `from base64` finds `from_base64` and
+  `bitwise` lists that whole category.
 - **Recipe** (middle): nested cards. Drop steps into `if` bodies,
   conditions, `fork` branches and so on. Arguments get form fields generated
   from each operation's definition. In text fields, `\n` and `\t` mean
   newline and tab. The step that failed is outlined in red.
+- **Variables** (top right): values for `$name` and `{$name}`, like
+  `bb run -v name=value`. Values are text. If the recipe reads a variable
+  that isn't set, the pane lists it; click it to add a row. The built-ins
+  (`$file`, `$name`, `$line`, `$index`) are always set, and a variable
+  can't override them, as on the command line.
 - **Input / Output** (right): type, paste, or drop a file. **per line** runs
   the recipe once per line, like `bb run --lines`, with `$line` set. The
   output can be shown as text (what `bb run` prints), JSON or a hexdump.
 - **Script tab**: the recipe as `.bb` text. Edit it and press Apply
   (Ctrl+Enter) to update the visual editor, or download it to run with `bb`.
+  The example commands include your variables as `-v` flags.
 
-The recipe and per-line setting are saved in the URL, so a link reproduces
-your setup, and in localStorage.
+The recipe, variables and per-line setting are saved in the URL, so a link
+reproduces your setup, and in localStorage. A link with a recipe brings its
+own variables; opening the bare address restores the ones you last used.
 
 Differences from the CLI: the browser applies CORS to `http_*` operations,
 `exec` and the system DNS resolver aren't available, and per-line mode runs

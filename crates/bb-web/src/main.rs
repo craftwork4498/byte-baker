@@ -3,6 +3,7 @@
 mod panes;
 mod recipe;
 mod util;
+mod vars;
 
 use std::time::Duration;
 
@@ -106,6 +107,8 @@ pub struct St {
     pub auto_run: RwSignal<bool>,
     /// Run the recipe once per input line, like `bb run --lines`.
     pub per_line: RwSignal<bool>,
+    /// Run-wide variables, like `bb run -v name=value`.
+    pub vars: RwSignal<vars::Vars>,
     run_gen: StoredValue<u64>,
 }
 
@@ -144,20 +147,16 @@ impl St {
         let records = if per_line { st.input.with_untracked(Input::records) } else { vec![] };
         let input = if per_line { Value::Null } else { st.input.with_untracked(Input::to_value) };
         let allow_net = st.allow_net.get_untracked();
+        let globals = st.vars.with_untracked(vars::Vars::globals);
         st.running.set(true);
         spawn_local(async move {
             let ctx = bb_core::Ctx::new(allow_net);
             let t0 = util::now_ms();
+            let file: std::rc::Rc<str> = name.into();
+            // Built-ins, then the pane's variables, exactly as `bb run` layers them.
             let vars = |line: Option<usize>| {
-                let mut v = vec![
-                    ("file".to_string(), Value::Text(name.clone())),
-                    ("name".to_string(), Value::Text(name.clone())),
-                    ("index".to_string(), Value::Int(line.unwrap_or(1) as i64)),
-                ];
-                if let Some(l) = line {
-                    v.push(("line".to_string(), Value::Int(l as i64)));
-                }
-                bb_core::Env::new(v)
+                let meta = bb_core::RecordMeta { file: file.clone(), line, index: line.unwrap_or(1) };
+                bb_core::Env::for_record(meta, globals.clone())
             };
             let out = if per_line {
                 // Render exactly like the CLI: one output per line, lists one item per line.
@@ -204,6 +203,12 @@ fn initial_recipe() -> Recipe {
         .unwrap_or_default()
 }
 
+/// A link's variables go with its recipe; otherwise use the saved ones.
+fn initial_vars() -> vars::Vars {
+    let h = util::url_hash();
+    if h.recipe.is_some() { vars::Vars::from_pairs(h.vars) } else { vars::Vars::load() }
+}
+
 #[component]
 fn App() -> impl IntoView {
     let st = St {
@@ -217,14 +222,16 @@ fn App() -> impl IntoView {
         allow_net: RwSignal::new(true),
         auto_run: RwSignal::new(true),
         per_line: RwSignal::new(util::url_hash().per_line),
+        vars: RwSignal::new(initial_vars()),
         run_gen: StoredValue::new(0),
     };
 
-    // Persist the recipe.
+    // Persist the recipe and variables.
     Effect::new(move |_| {
         let src = st.recipe.with(dsl::print);
         util::local_set(STORAGE_KEY, &src);
-        util::set_url_hash(&src, st.per_line.get());
+        st.vars.with(vars::Vars::save);
+        util::set_url_hash(&src, st.per_line.get(), &st.vars.with(vars::Vars::pairs));
     });
 
     // Debounced auto-run on any change to the recipe, input or settings.
@@ -233,6 +240,7 @@ fn App() -> impl IntoView {
         st.input.track();
         st.allow_net.track();
         st.per_line.track();
+        st.vars.track();
         if !st.auto_run.get() {
             return;
         }
@@ -288,6 +296,7 @@ fn App() -> impl IntoView {
                     }}
                 </section>
                 <section class="io-col">
+                    <vars::VarsPane st />
                     <panes::InputPane st />
                     <panes::OutputPane st />
                 </section>

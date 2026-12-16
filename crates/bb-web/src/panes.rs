@@ -207,10 +207,13 @@ pub fn ScriptPane(st: St) -> impl IntoView {
             <p class="hint">
                 "This is the recipe as a " <code>".bb"</code> " script. Edit it and press Apply, or save it and run it locally:"
             </p>
-            <pre class="cmd">{move || if st.per_line.get() {
-                "bb run recipe.bb --lines input.txt more.txt\ncat input.txt | bb run recipe.bb --lines\nbb run recipe.bb -i --lines *.txt      # edit files in place"
-            } else {
-                "bb run recipe.bb input.bin\nbb run recipe.bb *.bin --jsonl\ncat data | bb run recipe.bb"
+            <pre class="cmd">{move || {
+                let v = st.vars.with(crate::vars::Vars::cli_flags);
+                if st.per_line.get() {
+                    format!("bb run recipe.bb{v} --lines input.txt more.txt\ncat input.txt | bb run recipe.bb{v} --lines\nbb run recipe.bb{v} -i --lines *.txt      # edit files in place")
+                } else {
+                    format!("bb run recipe.bb{v} input.bin\nbb run recipe.bb{v} *.bin --jsonl\ncat data | bb run recipe.bb{v}")
+                }
             }}</pre>
             <textarea class="code" spellcheck="false" prop:value=move || text.get()
                 on:input=move |ev| { text.set(event_target_value(&ev)); dirty.set(true); }

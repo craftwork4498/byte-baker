@@ -375,7 +375,8 @@ The benefits are distribution, compile-time validation and baked-in defaults.
 
 CyberChef-style three-column layout:
 
-1. **Operations palette.** Searchable and grouped by category. Each entry is
+1. **Operations palette.** Searchable (word by word over name, description
+   and category, via `bb_core::search_matches`) and grouped by category. Each entry is
    draggable, and double-click appends it. Control-flow blocks (If, Fork, Map,
    Filter, Try) are listed in their own group.
 2. **Recipe.** A nested tree of step cards. Ops can be dropped anywhere,
@@ -387,6 +388,13 @@ CyberChef-style three-column layout:
    (kept as bytes). The output shows the rendered value with its type and size,
    plus a toggle between text and hexdump. Output updates automatically
    (debounced) on any change.
+4. **Variables.** A collapsible pane above the input sets run-wide variables,
+   the UI's `bb run -v name=value`. They're passed as the `Env` globals, so
+   they layer under the built-ins exactly as in the CLI.
+   `Recipe::free_variables()` finds the variables a recipe reads but doesn't
+   `save` itself, and the pane offers the unset ones as one-click rows. The
+   variables are stored in the URL fragment (`var=name%3Dvalue`, repeated) and
+   localStorage, and the Script tab's commands include them as `-v` flags.
 
 A **Script** tab shows the generated DSL with buttons to copy, download
 `recipe.bb`, and copy the CLI command
@@ -428,7 +436,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, persistence in the URL and localStorage, file drop).
+tab, a variables pane, persistence in the URL and localStorage, file drop).
 
 Known gaps:
 - `bb check --write` keeps only the leading `#` header. Comments inside the

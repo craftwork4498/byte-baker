@@ -36,7 +36,7 @@ pub mod ops;
 pub mod registry;
 pub mod value;
 
-pub use ast::{Cond, Node, NodePath, PathSeg, Recipe};
+pub use ast::{BUILTIN_VARS, Cond, Node, NodePath, PathSeg, Recipe};
 pub use error::{Error, ExecError, Result};
 pub use exec::{Ctx, Env, Options, Outcome, Plan, RecordMeta, run, run_with};
 pub use registry::{ArgSpec, Args, Category, OpDef, Registry, registry, search_matches};

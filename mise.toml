@@ -13,7 +13,7 @@ run = "cargo build --workspace --exclude bb-web"
 
 [tasks.test]
 description = "Run all tests"
-run = "cargo test --workspace --exclude bb-web"
+run = "cargo test --workspace"
 
 [tasks.lint]
 description = "fmt check + clippy (native and wasm)"
