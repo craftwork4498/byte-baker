@@ -187,3 +187,21 @@ fn closed_pipe_is_not_an_error() {
     let _ = writer.join();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
+
+#[test]
+fn markdown_reference_matches_book_summary() {
+    let d = tmpdir().join("ops-md");
+    let o = bb(&["ops", "--markdown", d.to_str().unwrap()], b"");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let summary =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/book/src/SUMMARY.md")).unwrap();
+    let mut pages: Vec<_> =
+        std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    pages.sort();
+    for page in &pages {
+        assert!(summary.contains(&format!("(ops/{page})")), "docs/book/src/SUMMARY.md is missing ops/{page}");
+    }
+    let index = std::fs::read_to_string(d.join("index.md")).unwrap();
+    assert!(index.contains("[`from_base64`](encoding.md#from_base64)"));
+    assert!(!std::fs::read_to_string(d.join("math.md")).unwrap().contains("<op>"));
+}

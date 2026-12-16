@@ -1,0 +1,30 @@
+# Summary
+
+[Introduction](introduction.md)
+
+# User guide
+
+- [Getting started](getting-started.md)
+- [The recipe language](dsl.md)
+- [Running recipes with `bb`](cli.md)
+- [Coming from grep, sed, awk and xargs](shell-idioms.md)
+- [The web UI](web-ui.md)
+- [Examples](examples.md)
+
+# Reference
+
+- [Operations](ops/index.md)
+  - [Encoding](ops/encoding.md)
+  - [Text](ops/text.md)
+  - [Hashing](ops/hashing.md)
+  - [Compression](ops/compression.md)
+  - [Data](ops/data.md)
+  - [List](ops/list.md)
+  - [Math](ops/math.md)
+  - [Logic](ops/logic.md)
+  - [Network](ops/network.md)
+  - [System](ops/system.md)
+
+# Development
+
+- [Design notes](design.md)

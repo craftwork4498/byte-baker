@@ -1,0 +1,12 @@
+[book]
+title = "Byte Baker"
+description = "Build data-processing recipes in the browser, run them anywhere with bb"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"

@@ -1,6 +1,7 @@
 [tools]
 rust = { version = "1.100.1", targets = "wasm32-unknown-unknown", components = "clippy,rustfmt,rust-src" }
 "github:trunk-rs/trunk" = "latest"
+mdbook = "0.5"
 
 [env]
 RUST_BACKTRACE = "1"
@@ -35,3 +36,16 @@ run = "trunk build --release"
 description = "Run the CLI: mise run cli -- <args>"
 run = "cargo run -q -p bb-cli --"
 
+[tasks."docs:ops"]
+description = "Generate the operation reference from the registry"
+run = "cargo run -q -p bb-cli -- ops --markdown docs/book/src/ops"
+
+[tasks.docs]
+description = "Build the mdbook into docs/book/book"
+depends = ["docs:ops"]
+run = "mdbook build docs/book"
+
+[tasks."docs:serve"]
+description = "Serve the mdbook with live reload"
+depends = ["docs:ops"]
+run = "mdbook serve docs/book --open"

@@ -1,0 +1,94 @@
+# The recipe language
+
+A recipe is a list of **steps**. Each step takes the current value and
+produces a new one. Steps are separated by newlines, `|` or `;`, and `#`
+starts a comment.
+
+```bb
+trim | from_base64     # same as two lines
+```
+
+## Values and types
+
+Values passing between steps have one of these types:
+
+| Type | Examples |
+|------|----------|
+| `bytes` | file contents, `from_base64` output, digests with `output="bytes"` |
+| `text` | lines, `to_hex` output |
+| `int`, `float` | `length`, `sum`, `math` results |
+| `bool` | `contains`, `matches`, `is_utf8` |
+| `list` | `lines`, `split`, `fields`, `regex_extract`, `dns_lookup` |
+| `map` | `json_parse` objects, `http_request` responses |
+| `null` | missing values |
+
+Each operation declares the input type it wants, and values are converted
+automatically when that's safe:
+
+- text ↔ bytes as UTF-8. Bytes that aren't valid UTF-8 cause an error rather
+  than being silently corrupted; use `decode_text(lossy=true)` to opt in to
+  lossy conversion.
+- numbers ↔ text in decimal.
+- lists and maps → text as JSON.
+
+**Truthiness** (used by conditions): `null`, `false`, `0`, and empty
+text, bytes, lists and maps are false. Everything else is true.
+
+## Arguments
+
+```bb
+to_hex(delimiter=":", case="upper")   # named
+split(",")                            # positional, in the order the reference lists them
+replace(r"\s+", with=" ")             # r"..." is a raw string: no escapes, handy for regexes
+- upper                               # a leading "-" disables a step
+```
+
+Strings support `\n \t \r \\ \" \0 \xNN \u{1F600}`. Any argument can be
+taken from a [variable](#variables): `equals($tail)`.
+
+## Control flow
+
+| Construct | Meaning |
+|-----------|---------|
+| `if c { … } elif c { … } else { … }` | branch |
+| `where c` | keep the record only if `c` holds; otherwise drop it (grep) |
+| `skip` | drop the record |
+| `map { … }` | run the steps on each item of a list. Items that are dropped are removed, so `map` also filters |
+| `filter c` | keep list items where `c` holds |
+| `fork { branch { … } branch { … } }` | run each branch on a copy of the value; the result is a list. A dropped branch gives `null` |
+| `try { … } catch { … }` | on error, run `catch` on the original value with `$error` set. With no `catch`, the value passes through unchanged |
+
+A **condition** is itself a small pipeline, run on a *copy* of the value.
+Its result's truthiness decides the branch, and the value itself is never
+changed by a condition:
+
+```bb
+if is_base64 { from_base64 }
+where not starts_with("#")
+where (fields | get("1") | compare(">", 28))     # parentheses for multi-step conditions
+if $verbose { format("{$line}: {}") }            # a variable as a condition
+```
+
+## Variables
+
+| Variable | Set by |
+|----------|--------|
+| `$file`, `$name` | the input file's path and basename (`bb run`) |
+| `$line` | line number in `--lines` / `-0` mode |
+| `$index` | record number across all inputs |
+| `$files` | the list of input files (with `--slurp`) |
+| `$error` | the error message, inside `catch` |
+| `-v name=value` | the command line, like `awk -v` |
+| `save("name")` | the recipe: stores the current value and passes it on |
+
+Read a variable as a step (`$name`), inside templates (`format("{$file}:{$line}")`,
+`http_get(url="https://x/{$host}")`), with a dotted path into it
+(`{$row.0}`), or as an argument (`equals($tail)`). Use
+`load("name", default="…")` when a variable might not be set.
+
+Inside `map` and `fork`, each item or branch gets its own copy of the
+variables, so a `save` there doesn't affect anything outside it.
+
+## Grammar
+
+{{#include ../../DESIGN.md:grammar}}

@@ -1,5 +1,6 @@
 //! `bb`: run Byte Baker recipes over files and stdin.
 
+mod docs;
 mod run;
 
 use std::fmt::Write as _;
@@ -40,6 +41,9 @@ enum Cmd {
         /// Output machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Write the Markdown operation reference (used by the mdbook) into DIR.
+        #[arg(long, value_name = "DIR", conflicts_with_all = ["name", "json"])]
+        markdown: Option<PathBuf>,
     },
 }
 
@@ -70,7 +74,8 @@ fn main() -> ExitCode {
             rt.block_on(run::cmd_run(a))
         }
         Cmd::Check { recipe, fmt, write } => cmd_check(&recipe, fmt, write),
-        Cmd::Ops { name, json } => cmd_ops(name.as_deref(), json),
+        Cmd::Ops { markdown: Some(dir), .. } => docs::write_markdown(&dir).map(|()| ExitCode::SUCCESS),
+        Cmd::Ops { name, json, .. } => cmd_ops(name.as_deref(), json),
     };
     match res {
         Ok(code) => code,
