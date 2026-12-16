@@ -362,11 +362,15 @@ impl Sink {
     }
 }
 
-pub async fn cmd_run(a: RunArgs) -> Result<ExitCode> {
+/// Run `a`. With `embedded`, the recipe is built in and every positional
+/// argument is an input.
+pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
     let mut args = a.args.into_iter();
-    let recipe: Recipe = match &a.expr {
-        Some(src) => dsl::parse(src).map_err(|d| anyhow::anyhow!("-e:{d}"))?,
-        None => match args.next() {
+    let recipe: Recipe = match (embedded, &a.expr) {
+        (Some(_), Some(_)) => bail!("this program has a built-in recipe; -e is not available"),
+        (Some(r), None) => r,
+        (None, Some(src)) => dsl::parse(src).map_err(|d| anyhow::anyhow!("-e:{d}"))?,
+        (None, None) => match args.next() {
             Some(p) => crate::load_recipe(&p)?,
             None => bail!("no recipe given (pass a recipe file or -e '<dsl>')"),
         },

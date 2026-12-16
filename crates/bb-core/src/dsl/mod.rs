@@ -35,6 +35,17 @@ pub fn parse(src: &str) -> Result<Recipe, Diagnostic> {
     parse::parse(src, registry())
 }
 
+/// Flags from a `#!/usr/bin/env -S bb run <flags>` first line, e.g.
+/// `["--lines", "-j", "20"]`. Used as defaults by standalone builds.
+pub fn shebang_args(src: &str) -> Vec<String> {
+    let Some(first) = src.lines().next().filter(|l| l.starts_with("#!")) else { return vec![] };
+    let words: Vec<&str> = first.split_whitespace().collect();
+    match words.windows(2).position(|w| (w[0] == "bb" || w[0].ends_with("/bb")) && w[1] == "run") {
+        Some(i) => words[i + 2..].iter().map(|s| s.to_string()).collect(),
+        None => vec![],
+    }
+}
+
 /// Print a recipe in canonical form.
 pub fn print(recipe: &Recipe) -> String {
     print::print(recipe)
@@ -218,5 +229,14 @@ try { json_parse }
         assert!(futures::executor::block_on(run(&r, "x".into(), &Ctx::new(false))).is_err());
         assert!(parse("to_hex(case=$c, case=\"lower\")").is_err());
         assert_eq!(run_env("load(\"x\", default=\"d\")", "", &[]), Some(Value::from("d")));
+    }
+
+    #[test]
+    fn shebang() {
+        assert_eq!(shebang_args("#!/usr/bin/env -S bb run --lines -j 20\nupper\n"), ["--lines", "-j", "20"]);
+        assert_eq!(shebang_args("#!/home/u/.cargo/bin/bb run -l\n"), ["-l"]);
+        assert!(shebang_args("upper\n").is_empty());
+        assert!(shebang_args("#!/bin/sh\n").is_empty());
+        assert!(shebang_args("#!/usr/bin/env -S notbb run -l\n").is_empty());
     }
 }
