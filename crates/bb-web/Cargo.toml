@@ -4,6 +4,7 @@ description = "Byte Baker web UI (Leptos CSR)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [dependencies]
 bb-core.workspace = true

@@ -1,11 +1,17 @@
 [package]
-name = "bb-macros"
+name = "byte-baker-macros"
 description = "Compile Byte Baker recipes into Rust programs, validated at compile time"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords = ["cyberchef", "recipe", "macro"]
+categories = ["development-tools::procedural-macro-helpers", "encoding"]
 
 [lib]
+name = "bb_macros"
 proc-macro = true
 
 [dependencies]

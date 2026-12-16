@@ -7,9 +7,14 @@ default-members = ["crates/bb-core", "crates/bb-cli", "crates/bb-macros"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/craftwork4498/byte-baker"
+homepage = "https://craftwork4498.github.io/byte-baker/"
+readme = "README.md"
 
 [workspace.dependencies]
-bb-core = { path = "crates/bb-core" }
+# The crates are released together and depend on each other at exactly the
+# workspace version. A test checks these stay equal to `version` above.
+bb-core = { package = "byte-baker-core", path = "crates/bb-core", version = "=0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures = "0.3"

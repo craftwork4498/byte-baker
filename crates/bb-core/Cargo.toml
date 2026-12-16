@@ -1,9 +1,17 @@
 [package]
-name = "bb-core"
+name = "byte-baker-core"
 description = "Byte Baker engine: values, operations, recipe DSL and executor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords = ["cyberchef", "encoding", "decoding", "pipeline", "jq"]
+categories = ["encoding", "parser-implementations", "text-processing"]
+
+[lib]
+name = "bb_core"
 
 [dependencies]
 serde.workspace = true

@@ -30,3 +30,4 @@
 # Development
 
 - [Design notes](design.md)
+- [Releasing](releasing.md)

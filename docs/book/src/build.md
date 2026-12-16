@@ -25,9 +25,11 @@ plan, and the recipe is parsed in microseconds either way.
 
 ## Requirements and options
 
-`bb build` needs a Rust toolchain (`cargo`) and the Byte Baker source tree.
-By default it uses the checkout that `bb` was built from. Point it elsewhere
-with `--source DIR` or the `BB_SOURCE` environment variable.
+`bb build` needs a Rust toolchain (`cargo`). It builds against the Byte Baker
+checkout that `bb` was built from. If `bb` was installed from crates.io, there's
+no checkout, so it uses the published crates at exactly the same version
+(downloading them on the first build). Point it at a checkout with
+`--source DIR` or the `BB_SOURCE` environment variable.
 
 | Flag | Meaning |
 |------|---------|
@@ -60,13 +62,20 @@ time, so a broken recipe is a compile error that points at the recipe's line
 and column, and editing the recipe triggers a rebuild. Paths are relative to
 the crate's `Cargo.toml`.
 
+```toml
+[dependencies]
+byte-baker = "0.1"          # imported as bb_cli; needed by main!
+byte-baker-core = "0.1"     # imported as bb_core; needed by recipe!
+byte-baker-macros = "0.1"   # imported as bb_macros
+```
+
 ```rust,ignore
-// src/main.rs — a complete program (depends on bb-cli and bb-macros)
+// src/main.rs: a complete program
 bb_macros::main!("recipes/passcheck.bb");
 ```
 
 ```rust,ignore
-// A recipe as a value, to run with bb_core (depends on bb-core and bb-macros)
+// A recipe as a value, to run with bb_core
 let recipe: bb_core::Recipe = bb_macros::recipe!("recipes/decode.bb");
 let out = bb_core::run(&recipe, input, &bb_core::Ctx::new(false)).await;
 ```

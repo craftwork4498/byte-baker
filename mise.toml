@@ -31,6 +31,10 @@ run = "cargo clippy --workspace --exclude bb-web --all-targets -- -D warnings"
 description = "clippy on the web UI (wasm target)"
 run = "cargo clippy -p bb-web --target wasm32-unknown-unknown -- -D warnings"
 
+[tasks."release:check"]
+description = "Package and build every published crate as crates.io would (no upload)"
+run = "cargo publish --dry-run --workspace"
+
 [tasks.hooks]
 description = "Install the git pre-commit hooks (prek)"
 run = "prek install"
@@ -51,11 +55,11 @@ run = "trunk build --release"
 
 [tasks.cli]
 description = "Run the CLI: mise run cli -- <args>"
-run = "cargo run -q -p bb-cli --"
+run = "cargo run -q -p byte-baker --"
 
 [tasks."docs:ops"]
 description = "Generate the operation reference from the registry"
-run = "cargo run -q -p bb-cli -- ops --markdown docs/book/src/ops"
+run = "cargo run -q -p byte-baker -- ops --markdown docs/book/src/ops"
 
 [tasks.docs]
 description = "Build the mdbook into docs/book/book"

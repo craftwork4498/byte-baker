@@ -21,7 +21,8 @@ mise run web         # dev server for the UI (hot reload)
 mise run web:build   # static site -> crates/bb-web/dist
 mise run cli -- ops  # run the CLI via cargo
 mise run docs        # build the mdbook (docs/book/book); docs:serve for live reload
-cargo install --path crates/bb-cli   # install `bb`
+cargo install --path crates/bb-cli   # install `bb` from this checkout
+mise run release:check   # package every crate as crates.io would
 ```
 
 ## CLI
@@ -70,6 +71,8 @@ fork { branch { md5 } branch { dns_lookup(type="MX") } }
 ```
 
 ## Layout
+
+Published to crates.io as `byte-baker` (the `bb` command), `byte-baker-core` and `byte-baker-macros`. See the [Releasing](docs/book/src/releasing.md) page.
 
 | crate | purpose |
 |-------|---------|

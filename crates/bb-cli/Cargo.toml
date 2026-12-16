@@ -1,9 +1,17 @@
 [package]
-name = "bb-cli"
-description = "Byte Baker command-line runner"
+name = "byte-baker"
+description = "Byte Baker: a CyberChef-style data workbench. `bb` runs recipes over files and stdin, like a typed grep/sed/awk/jq"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords = ["cyberchef", "cli", "encoding", "grep", "jq"]
+categories = ["command-line-utilities", "encoding", "text-processing"]
+
+[lib]
+name = "bb_cli"
 
 [[bin]]
 name = "bb"

@@ -257,3 +257,15 @@ fn jq_filters_jsonl_records() {
     let o = bb(&["run", "-e", r#"jq("add")"#], br#"{"a":[1,2],"b":[3]}"#);
     assert_eq!(stdout(&o), "1\n2\n3\n");
 }
+
+/// Internal dependencies are pinned with `=VERSION`; bumping the workspace
+/// version must bump them too, or publishing fails.
+#[test]
+fn internal_dependency_versions_match_workspace() {
+    let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml")).unwrap();
+    let pinned: Vec<&str> = toml.lines().filter(|l| l.contains("package = \"byte-baker")).collect();
+    assert!(!pinned.is_empty());
+    for line in pinned {
+        assert!(line.contains(&format!("version = \"={}\"", env!("CARGO_PKG_VERSION"))), "out of date: {line}");
+    }
+}

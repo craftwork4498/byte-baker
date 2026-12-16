@@ -197,49 +197,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
-name = "bb-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bb-core",
- "clap",
- "futures",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "bb-core"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "data-encoding",
- "flate2",
- "futures",
- "md-5",
- "percent-encoding",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "bb-macros"
-version = "0.1.0"
-dependencies = [
- "bb-core",
-]
-
-[[package]]
 name = "bb-web"
 version = "0.1.0"
 dependencies = [
- "bb-core",
+ "byte-baker-core",
  "console_error_panic_hook",
  "js-sys",
  "leptos",
@@ -278,6 +239,45 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
+name = "byte-baker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "byte-baker-core",
+ "clap",
+ "futures",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "byte-baker-core"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "data-encoding",
+ "flate2",
+ "futures",
+ "md-5",
+ "percent-encoding",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "byte-baker-macros"
+version = "0.1.0"
+dependencies = [
+ "byte-baker-core",
+]
 
 [[package]]
 name = "bytes"

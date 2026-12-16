@@ -39,11 +39,18 @@ byte-baker/
 ├── docs/DESIGN.md
 ├── examples/            # sample .bb recipes
 └── crates/
-    ├── bb-core/         # Value, Op registry, ops, recipe AST, DSL, executor
-    ├── bb-cli/          # `bb` binary (also a library: embedded-recipe runner)
-    ├── bb-macros/       # main!/recipe!: recipes compiled into Rust, checked at compile time
-    └── bb-web/          # Leptos CSR app (trunk)
+    ├── bb-core/         # byte-baker-core: Value, Op registry, ops, recipe AST, DSL, executor
+    ├── bb-cli/          # byte-baker: `bb` binary (also a library: embedded-recipe runner)
+    ├── bb-macros/       # byte-baker-macros: main!/recipe!, recipes checked at compile time
+    └── bb-web/          # Leptos CSR app (trunk), not published
 ```
+
+The three published crates (package names above; library names stay `bb_core`,
+`bb_cli`, `bb_macros`) are released together at one version and pin each
+other with `=version`. A tag push runs `.github/workflows/release.yml`, which
+publishes them with `cargo publish --workspace` using crates.io Trusted
+Publishing, then attaches a Linux binary to a GitHub release. See
+`docs/book/src/releasing.md`.
 
 `bb-core` has no platform-specific code except under `cfg(target_arch = "wasm32")`
 in the network ops.
@@ -327,7 +334,9 @@ first line can be made executable and run directly: `./decode.bb *.txt`.
 `bb build recipe.bb [-o OUT]` writes a cargo project into
 `~/.cache/byte-baker/build/<name>`. Its `main.rs` is
 `bb_macros::main!("<abs path>")`, with path dependencies on the bb source tree
-(the build-time checkout, `--source`, or `BB_SOURCE`). The project is built in
+(the build-time checkout, `--source`, or `BB_SOURCE`). When there is no
+checkout (bb installed from crates.io), it depends on the published
+`byte-baker`/`byte-baker-macros` at exactly bb's own version instead. The project is built in
 release mode (LTO, one codegen unit, stripped) with a target directory shared
 by all recipes, and the binary is copied to `OUT`.
 
@@ -394,13 +403,13 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 5. Shareable links (recipe compressed into the URL fragment, already partly in place).
 6. Native parallelism across threads for CPU-heavy bulk jobs.
 
-## Implementation status (2026-12-15)
+## Implementation status (2026-12-16)
 
 Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
 `to_number`, `compare`, `raw_deflate`/`raw_inflate`), the AST with
 path-addressed editing, the DSL parser and printer (with round-trip tests),
-the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, and the Leptos UI (palette,
+the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
 tab, persistence in the URL and localStorage, file drop).
 
