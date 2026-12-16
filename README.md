@@ -72,5 +72,6 @@ fork { branch { md5 } branch { dns_lookup(type="MX") } }
 | crate | purpose |
 |-------|---------|
 | `crates/bb-core` | `Value` types, op registry and ops, recipe AST, DSL parser/printer, executor (native + wasm) |
-| `crates/bb-cli`  | the `bb` binary |
+| `crates/bb-cli`  | the `bb` binary; `bb build` compiles a recipe into a standalone program |
+| `crates/bb-macros` | `main!`/`recipe!` proc macros: recipes checked at compile time |
 | `crates/bb-web`  | Leptos CSR UI, built with trunk |

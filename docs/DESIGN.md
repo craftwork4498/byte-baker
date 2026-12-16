@@ -40,7 +40,8 @@ byte-baker/
 ├── examples/            # sample .bb recipes
 └── crates/
     ├── bb-core/         # Value, Op registry, ops, recipe AST, DSL, executor
-    ├── bb-cli/          # `bb` binary
+    ├── bb-cli/          # `bb` binary (also a library: embedded-recipe runner)
+    ├── bb-macros/       # main!/recipe!: recipes compiled into Rust, checked at compile time
     └── bb-web/          # Leptos CSR app (trunk)
 ```
 
@@ -320,6 +321,29 @@ stopping early (`head` still reads all of its input). See the roadmap.
 Because `#` starts a comment, a recipe with `#!/usr/bin/env -S bb run` as its
 first line can be made executable and run directly: `./decode.bb *.txt`.
 
+### Standalone programs (`bb build`)
+
+`bb build recipe.bb [-o OUT]` writes a cargo project into
+`~/.cache/byte-baker/build/<name>`. Its `main.rs` is
+`bb_macros::main!("<abs path>")`, with path dependencies on the bb source tree
+(the build-time checkout, `--source`, or `BB_SOURCE`). The project is built in
+release mode (LTO, one codegen unit, stripped) with a target directory shared
+by all recipes, and the binary is copied to `OUT`.
+
+The proc macro (no syn/quote) reads the recipe, parses it with
+`bb_core::dsl::parse`, and emits `compile_error!("file:line:col: msg")` on
+failure. It emits `include_bytes!` of the recipe so that cargo tracks the
+file, and calls `bb_cli::run_embedded` with the source and the flags from the
+shebang line (`dsl::shebang_args`) as defaults. `run_embedded` reuses `bb
+run`'s clap arguments with `args_override_self`. User flags are appended after
+the defaults, so the user's value wins. Positionals are inputs, `-e` is hidden
+and rejected, and `--help` text comes from the recipe's header comment.
+
+Generating Rust code per op was considered and rejected. Once a recipe is
+compiled into a `Plan`, interpretation overhead is small (an empty recipe over
+2M lines costs 0.36 s, mostly I/O), so codegen wouldn't make anything faster.
+The benefits are distribution, compile-time validation and baked-in defaults.
+
 ## Web UI (`bb-web`)
 
 CyberChef-style three-column layout:
@@ -375,7 +399,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
 `to_number`, `compare`, `raw_deflate`/`raw_inflate`), the AST with
 path-addressed editing, the DSL parser and printer (with round-trip tests),
-the executor, the `bb` CLI (`run`/`check`/`ops`), and the Leptos UI (palette,
+the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
 tab, persistence in the URL and localStorage, file drop).
 

@@ -54,6 +54,11 @@ input is.
 - **`--no-net`** disables `dns_lookup` and `http_*`. Use it when running a
   recipe you didn't write.
 
+## Standalone programs
+
+`bb build recipe.bb` compiles a recipe into a program that takes the same
+flags as `bb run`. See [Standalone programs](build.md).
+
 ## Performance
 
 Before running, a recipe is compiled into a plan: operations are looked up

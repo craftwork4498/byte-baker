@@ -7,6 +7,7 @@
 - [Getting started](getting-started.md)
 - [The recipe language](dsl.md)
 - [Running recipes with `bb`](cli.md)
+- [Standalone programs with `bb build`](build.md)
 - [Coming from grep, sed, awk and xargs](shell-idioms.md)
 - [The web UI](web-ui.md)
 - [Examples](examples.md)
