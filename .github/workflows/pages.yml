@@ -1,0 +1,87 @@
+# Deploy the web UI and the book to GitHub Pages:
+#   https://<owner>.github.io/<repo>/       the web UI
+#   https://<owner>.github.io/<repo>/book/  the docs
+#
+# Runs from release.yml after a release is published, so the site always
+# matches the `bb` on crates.io. Run it by hand (Actions -> Pages -> Run
+# workflow) to redeploy, e.g. after fixing a typo: it deploys the latest
+# release tag unless you name another one.
+#
+# The github-pages environment must allow deployments from tags matching v*
+# (Settings -> Environments -> github-pages -> Deployment branches and tags).
+name: Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag to deploy (default: the latest v* release tag)"
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        description: "Tag to deploy"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build site
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check out the release
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          ref="${REF:-$(git tag --list 'v*' --sort=-v:refname | head -1)}"
+          if [ -z "$ref" ]; then
+            echo "::error::no v* release tag to deploy"
+            exit 1
+          fi
+          git checkout --quiet --detach "refs/tags/$ref"
+          echo "Deploying $ref ($(git rev-parse --short HEAD))"
+      # No build caches: this produces what users download.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: false
+      - run: mise run site
+        env:
+          # Absolute base URL for the book's 404 page.
+          MDBOOK_OUTPUT__HTML__SITE_URL: /${{ github.event.repository.name }}/book/
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

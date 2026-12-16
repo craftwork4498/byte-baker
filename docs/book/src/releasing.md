@@ -48,6 +48,21 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
 2. publishes the three crates in dependency order, skipping any whose version
    is already on crates.io
 3. creates a GitHub release with a Linux `bb` binary attached
+4. deploys the web UI and this book to GitHub Pages (`pages.yml`), so the site
+   always matches the released `bb`. A recipe built in the web UI then never
+   uses an operation that the `bb` on crates.io doesn't have.
+
+CI builds the site on every push to `main` and every pull request, but
+doesn't deploy it. To redeploy without a release (say, after fixing a typo in
+the docs), run the **Pages** workflow by hand from the Actions tab. It deploys
+the latest release tag unless you name another. A docs fix has to be on that
+tag to appear, so it otherwise ships with the next release.
+
+`mise run site` builds the same site into `_site/` locally.
+
+The release and Pages jobs don't use build caches, because they produce what
+users download. Every action is pinned to a commit SHA, and Dependabot proposes
+updates a week after each action release.
 
 Versions on crates.io are permanent. A broken release can be *yanked*
 (`cargo yank --version 0.2.0 byte-baker`), which stops new projects picking it
@@ -72,9 +87,13 @@ crates that already exist, so the first release is published by hand:
 3. In the GitHub repository, create an environment named `release`
    (**Settings → Environments**). To make every publish wait for your approval,
    add yourself as a required reviewer.
-4. Run `mise run tag v0.1.0`. The workflow sees the crates are already
+4. Allow Pages deployments from release tags. In **Settings → Environments →
+   github-pages → Deployment branches and tags**, add a tag rule `v*`.
+   Otherwise the deploy step is rejected because the run is for a tag, not
+   `main`.
+5. Run `mise run tag v0.1.0`. The workflow sees the crates are already
    published, skips that step, and creates the GitHub release.
-5. Optionally, delete the API token from step 1.
+6. Optionally, delete the API token from step 1.
 
 ## `bb build` and published crates
 

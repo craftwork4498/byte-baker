@@ -1,0 +1,15 @@
+# Actions are pinned to commit SHAs; Dependabot keeps the pins (and their
+# version comments) up to date.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week after an action's release before proposing it, so a
+    # compromised release is likely to be caught first.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

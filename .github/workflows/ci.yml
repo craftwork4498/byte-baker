@@ -1,16 +1,24 @@
-# Lint and test on every push and pull request. On the default branch, also
-# build the web UI and the book and deploy them to GitHub Pages:
-#   https://<owner>.github.io/<repo>/       the web UI
-#   https://<owner>.github.io/<repo>/book/  the docs
+# Lint, test and build the site on pushes to main and on pull requests. The
+# site is deployed by pages.yml, from releases only.
 name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push to the same branch or PR supersedes an older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,70 +27,43 @@ jobs:
   check:
     name: Lint and test
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Installs the toolchain pinned in mise.toml (rust + wasm target, trunk, mdbook).
-      - uses: jdx/mise-action@v5
-      - uses: Swatinem/rust-cache@v2
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: mise run lint
       - run: mise run test
 
   msrv:
     name: Minimum Rust version
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Uses rustup directly: the point is to test a toolchain other than mise's.
       - name: Install the rust-version from Cargo.toml
         run: |
           msrv=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
           rustup toolchain install "$msrv" --profile minimal
           echo "MSRV=$msrv" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: msrv
       - run: cargo +"$MSRV" check --locked -p byte-baker -p byte-baker-core -p byte-baker-macros --all-targets
 
+  # Build the site so a change that breaks it fails CI. It is deployed only
+  # by releases (release.yml) or by hand (pages.yml), so the web UI never
+  # offers operations the released `bb` doesn't have.
   site:
     name: Build site
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: site
-      - name: Build the web UI
-        run: mise run web:build
-      - name: Build the book
-        run: mise run docs
-        env:
-          # Absolute base URL for the book's 404 page.
-          MDBOOK_OUTPUT__HTML__SITE_URL: /${{ github.event.repository.name }}/book/
-      - name: Assemble
-        run: |
-          mkdir -p _site
-          cp -r crates/bb-web/dist/. _site/
-          cp -r docs/book/book _site/book
-          touch _site/.nojekyll
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: _site
-
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: [check, site]
-    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
+      - run: mise run site
