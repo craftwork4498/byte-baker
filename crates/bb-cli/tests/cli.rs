@@ -246,3 +246,14 @@ fn book_highlighter_knows_all_keywords() {
     expected.push("not");
     assert_eq!(words, expected);
 }
+
+#[test]
+fn jq_filters_jsonl_records() {
+    let input = b"{\"lvl\":\"error\",\"msg\":\"disk\"}\n{\"lvl\":\"info\",\"msg\":\"ok\"}\n{\"lvl\":\"error\",\"msg\":\"oom\"}\n";
+    let o = bb(&["run", "-l", "-e", r##"where jq(r#".lvl == "error""#) | jq(r#""\($line): \(.msg)""#)"##], input);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(stdout(&o), "1: disk\n3: oom\n");
+    // Several results print one per line; a map's lists combine with `add`.
+    let o = bb(&["run", "-e", r#"jq("add")"#], br#"{"a":[1,2],"b":[3]}"#);
+    assert_eq!(stdout(&o), "1\n2\n3\n");
+}

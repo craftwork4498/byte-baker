@@ -254,7 +254,10 @@ fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNo
         Node::Op(call) => {
             let def = registry().lookup(&call.op).map_err(fail)?;
             let text_uses_var = call.args.values().any(|v| matches!(v, Value::Text(t) if t.contains("{$")));
-            if !call.vars.is_empty() || text_uses_var || matches!(def.name, "save" | "load") {
+            // jq filters can read record variables as `$name`.
+            let jq_uses_var =
+                def.name == "jq" && call.args.values().any(|v| matches!(v, Value::Text(t) if t.contains('$')));
+            if !call.vars.is_empty() || text_uses_var || jq_uses_var || matches!(def.name, "save" | "load") {
                 *uses_vars = true;
             }
             let bound = if call.vars.is_empty() { Some(def.bind(&call.args).map_err(fail)?) } else { None };

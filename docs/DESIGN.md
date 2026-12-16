@@ -124,7 +124,7 @@ enum Runner {
 | Text        | `upper`, `lower`, `reverse`, `trim`, `replace` (regex), `regex_extract`, `split`, `fields` (awk-style), `substring` (cut -c), `join`, `lines`, `length`, `rot13`, `prepend`, `append`, `format` (template: `{}`, `{0}`, `{key}`, `{$var}`) |
 | Hashing     | `md5`, `sha1`, `sha256`, `sha512`, `crc32` |
 | Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate` |
-| Data        | `json_parse`, `json_stringify`, `get` (path such as `a.b.0`), `keys`, `to_text`, `to_bytes`, `to_number`, `const`, `xor`, `entropy`, `save` / `load` (variables) |
+| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `xor`, `entropy`, `save` / `load` (variables) |
 | List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by` |
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean` |
 | Logic       | `contains`, `matches` (regex), `starts_with`, `ends_with`, `equals`, `is_hex`, `is_base64`, `is_utf8`, `not` |
@@ -224,7 +224,7 @@ map      := 'map' block
 filter   := 'filter' cond
 try      := 'try' block ('catch' block)?
 comment  := '#' … end of line
-STRING   := '"' with escapes \n \t \r \\ \" \0 \xNN \u{…} '"'  |  'r"…"' (raw)
+STRING   := '"' with escapes \n \t \r \\ \" \0 \xNN \u{…} '"'  |  'r"…"' / 'r#"…"#' (raw; any number of #)
 ```
 <!-- ANCHOR_END: grammar -->
 
@@ -311,6 +311,7 @@ hold results). If stdout is closed (`| head`), `bb` exits quietly.
 | `sort -k2n` | `bb run -sle 'map { fields } \| sort(numeric=true, by="1") \| map { join(" ") }'` |
 | `tr ' ' '\n' \| sort \| uniq -c \| sort -rn` | `bb run -e 'fields \| frequencies \| map { format("{count} {value}") }'` |
 | `find . -print0 \| xargs -0 sha256sum` | `find . -type f -print0 \| bb run -0 -f - -e 'sha256 \| format("{} {$file}")'` |
+| `jq -r 'select(.ok) \| .name'` | `bb run -le 'where jq(".ok") \| jq(".name")'` |
 | `xargs -P8 -n1 dig +short` | `bb run -j8 --allow-exec -le 'exec("dig +short {}")'` |
 <!-- ANCHOR_END: shell_idioms -->
 
@@ -395,7 +396,7 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 
 ## Implementation status (2026-12-15)
 
-Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by). That covers the workspace,
+Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
 `to_number`, `compare`, `raw_deflate`/`raw_inflate`), the AST with
 path-addressed editing, the DSL parser and printer (with round-trip tests),

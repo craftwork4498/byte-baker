@@ -40,6 +40,30 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(get),
     },
     OpDef {
+        name: "jq",
+        category: Category::Data,
+        description: "Run a jq filter, e.g. `.items[] | {name, id}`. JSON text is parsed first. \
+                      One result is returned as is, several as a list, none as null \
+                      (so `where jq(\"select(.ok)\")` drops records). $file and other bb variables are visible. \
+                      See the jq filters page for what is supported.",
+        args: &[
+            ArgSpec::text_req("filter", "jq filter"),
+            ArgSpec::bool("all", false, "Always return a list of all results"),
+        ],
+        input: Kind::Any,
+        output: Kind::Any,
+        run: Runner::Sync(jq),
+    },
+    OpDef {
+        name: "values",
+        category: Category::Data,
+        description: "List the values of a map, in key order (use `flatten` after it to combine lists).",
+        args: &[],
+        input: Kind::Map,
+        output: Kind::List,
+        run: Runner::Sync(|v, _| Ok(Value::List(v.into_map()?.into_values().collect()))),
+    },
+    OpDef {
         name: "keys",
         category: Category::Data,
         description: "List the keys of a map.",
@@ -186,6 +210,25 @@ fn get(v: Value, a: &Args) -> Result<Value> {
             d => Ok(d.clone()),
         },
     }
+}
+
+fn jq(v: Value, a: &Args) -> Result<Value> {
+    let input = match v {
+        Value::Text(_) | Value::Bytes(_) => {
+            let s = v.into_text()?;
+            serde_json::from_str(&s)
+                .map(Value::from_json)
+                .map_err(|e| Error::op(format!("input is not valid JSON: {e}")))?
+        }
+        v => v,
+    };
+    let mut out = crate::jq::run(a.str("filter"), input, Some(a.env()))?;
+    Ok(match out.len() {
+        _ if a.bool("all") => Value::List(out),
+        0 => Value::Null,
+        1 => out.pop().unwrap(),
+        _ => Value::List(out),
+    })
 }
 
 fn constant(_: Value, a: &Args) -> Result<Value> {

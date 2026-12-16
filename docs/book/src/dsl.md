@@ -40,6 +40,7 @@ text, bytes, lists and maps are false. Everything else is true.
 to_hex(delimiter=":", case="upper")   # named
 split(",")                            # positional, in the order the reference lists them
 replace(r"\s+", with=" ")             # r"..." is a raw string: no escapes, handy for regexes
+jq(r#".name == "ann""#)                # r#"..."# can contain double quotes
 - upper                               # a leading "-" disables a step
 ```
 

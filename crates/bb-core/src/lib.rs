@@ -10,6 +10,7 @@ pub mod ast;
 pub mod dsl;
 pub mod error;
 pub mod exec;
+pub mod jq;
 pub mod ops;
 pub mod registry;
 pub mod value;

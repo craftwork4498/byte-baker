@@ -6,6 +6,7 @@
 
 - [Getting started](getting-started.md)
 - [The recipe language](dsl.md)
+- [jq filters](jq.md)
 - [Running recipes with `bb`](cli.md)
 - [Standalone programs with `bb build`](build.md)
 - [Coming from grep, sed, awk and xargs](shell-idioms.md)
