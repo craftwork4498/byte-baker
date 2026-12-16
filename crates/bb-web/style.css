@@ -35,6 +35,8 @@ input[type=text], input[type=number], input[type=search], select, textarea {
 header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
 header h1 { margin: 0; font-size: 17px; color: var(--accent); }
 .tagline { color: var(--muted); font-size: 13px; }
+.nav-link { color: var(--text); text-decoration: none; font-size: 13px; padding: 4px 14px 4px 0; border-right: 1px solid var(--border); }
+.nav-link:hover { color: var(--accent); }
 main { flex: 1; display: grid; grid-template-columns: 240px minmax(340px, 1fr) minmax(340px, 1.1fr); min-height: 0; }
 main > * { min-height: 0; overflow: auto; border-right: 1px solid var(--border); }
 

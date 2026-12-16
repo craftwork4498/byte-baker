@@ -255,6 +255,9 @@ fn App() -> impl IntoView {
                 <h1>"Byte Baker"</h1>
                 <span class="tagline">"build a recipe here, run it anywhere with " <code>"bb"</code></span>
                 <div class="spacer"></div>
+                // The book is deployed next to the app (see .github/workflows/pages.yml).
+                <a class="nav-link" href="./book/" target="_blank" rel="noopener"
+                    title="Docs: recipe language, CLI and operation reference">"Docs ↗"</a>
                 <label title="Allow dns_lookup / http_* operations">
                     <input type="checkbox" prop:checked=move || st.allow_net.get()
                         on:change=move |ev| st.allow_net.set(event_target_checked(&ev)) />

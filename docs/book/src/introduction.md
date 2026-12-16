@@ -6,7 +6,8 @@ entirely in Rust. You build a **recipe** (a pipeline of operations such as
 run it in two places:
 
 - **In the browser.** A static web app where you drag operations into a
-  recipe and see the output update as you type.
+  recipe and see the output update as you type. On the hosted site it is
+  [one level up from these docs](../).
 - **On your machine.** The `bb` command runs the same recipe over files,
   stdin or millions of lines, in parallel.
 
