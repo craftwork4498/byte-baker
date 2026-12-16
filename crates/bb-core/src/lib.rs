@@ -39,5 +39,5 @@ pub mod value;
 pub use ast::{Cond, Node, NodePath, PathSeg, Recipe};
 pub use error::{Error, ExecError, Result};
 pub use exec::{Ctx, Env, Options, Outcome, Plan, RecordMeta, run, run_with};
-pub use registry::{ArgSpec, Args, Category, OpDef, Registry, registry};
+pub use registry::{ArgSpec, Args, Category, OpDef, Registry, registry, search_matches};
 pub use value::{Kind, Value};

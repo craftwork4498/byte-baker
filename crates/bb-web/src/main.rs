@@ -6,7 +6,7 @@ mod util;
 
 use std::time::Duration;
 
-use bb_core::{Category, ExecError, Node, NodePath, Recipe, Value, dsl, registry};
+use bb_core::{Category, ExecError, Node, NodePath, Recipe, Value, dsl, registry, search_matches};
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -336,10 +336,9 @@ fn Palette(st: St) -> impl IntoView {
                 on:input=move |ev| filter.set(event_target_value(&ev)) />
             <div class="hint">"Drag into the recipe, or double-click to append."</div>
             {move || {
-                let f = filter.get().to_lowercase();
-                let matches = |name: &str, desc: &str| f.is_empty() || name.contains(&f) || desc.to_lowercase().contains(&f);
+                let f = filter.get();
                 let ctl: Vec<_> = control.iter()
-                    .filter(|(n, d, _)| matches(n, d))
+                    .filter(|(n, d, _)| search_matches(&f, n, d, "Control flow"))
                     .map(|&(n, d, mk)| item(n, d, std::sync::Arc::new(mk), true))
                     .collect();
                 let mut groups = vec![];
@@ -348,7 +347,7 @@ fn Palette(st: St) -> impl IntoView {
                 }
                 for cat in Category::ALL {
                     let ops: Vec<_> = registry().by_category(*cat)
-                        .filter(|o| matches(o.name, o.description))
+                        .filter(|o| search_matches(&f, o.name, o.description, &cat.to_string()))
                         .map(|o| {
                             let name = o.name;
                             item(name, o.description, std::sync::Arc::new(move || Node::op(name)), false)

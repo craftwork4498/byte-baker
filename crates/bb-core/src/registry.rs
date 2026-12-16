@@ -294,8 +294,54 @@ impl Registry {
     }
 }
 
+/// Whether an operation matches a search query, as typed in the web UI's
+/// palette. Every word of the query must appear in the name, description or
+/// category (so "bitwise" lists the whole category). Case is ignored, and `_`,
+/// `-` and spaces are interchangeable: "From base64", "from-base64" and
+/// "frombase64" all find `from_base64`.
+pub fn search_matches(query: &str, name: &str, description: &str, category: &str) -> bool {
+    let is_sep = |c: char| c.is_whitespace() || c == '_' || c == '-';
+    let query = query.to_lowercase();
+    let name = name.to_lowercase();
+    let compact = |s: &str| s.chars().filter(|&c| !is_sep(c)).collect::<String>();
+    if compact(&name).contains(&compact(&query)) {
+        return true;
+    }
+    let haystack = format!("{} {} {}", name.replace(is_sep, " "), description.to_lowercase(), category.to_lowercase());
+    query.split(is_sep).filter(|w| !w.is_empty()).all(|w| haystack.contains(w))
+}
+
 /// The global operation registry.
 pub fn registry() -> &'static Registry {
     static R: OnceLock<Registry> = OnceLock::new();
     R.get_or_init(Registry::build)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_matches;
+
+    fn find(query: &str) -> Vec<&'static str> {
+        let reg = super::registry();
+        reg.iter()
+            .filter(|o| search_matches(query, o.name, o.description, &o.category.to_string()))
+            .map(|o| o.name)
+            .collect()
+    }
+
+    #[test]
+    fn search() {
+        for q in ["", "from_base64", "From base64", "from-base64", "FROMBASE64", "base64 from"] {
+            assert!(find(q).contains(&"from_base64"), "{q:?}");
+        }
+        assert!(!find("from base64").contains(&"to_base64"));
+        // A category name lists the whole category.
+        let bitwise = find("Bitwise");
+        assert!(bitwise.contains(&"xor") && bitwise.contains(&"invert_bits"));
+        // Words can come from different places: category and name.
+        assert!(find("hashing sha").contains(&"sha256"));
+        assert!(find("no such op").is_empty());
+        assert!(search_matches("if", "if", "Branch", "Control flow"));
+        assert!(search_matches("control", "map", "Apply to each item", "Control flow"));
+    }
 }
