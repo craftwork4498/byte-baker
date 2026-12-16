@@ -1,0 +1,37 @@
+[tools]
+rust = { version = "1.100.1", targets = "wasm32-unknown-unknown", components = "clippy,rustfmt,rust-src" }
+"github:trunk-rs/trunk" = "latest"
+
+[env]
+RUST_BACKTRACE = "1"
+
+[tasks.build]
+description = "Build the CLI (and all native crates)"
+run = "cargo build --workspace --exclude bb-web"
+
+[tasks.test]
+description = "Run all tests"
+run = "cargo test --workspace --exclude bb-web"
+
+[tasks.lint]
+description = "fmt check + clippy (native and wasm)"
+run = [
+  "cargo fmt --all --check",
+  "cargo clippy --workspace --exclude bb-web --all-targets -- -D warnings",
+  "cargo clippy -p bb-web --target wasm32-unknown-unknown -- -D warnings",
+]
+
+[tasks.web]
+description = "Serve the web UI with hot reload"
+dir = "crates/bb-web"
+run = "trunk serve --open"
+
+[tasks."web:build"]
+description = "Build the static web UI into crates/bb-web/dist"
+dir = "crates/bb-web"
+run = "trunk build --release"
+
+[tasks.cli]
+description = "Run the CLI: mise run cli -- <args>"
+run = "cargo run -q -p bb-cli --"
+

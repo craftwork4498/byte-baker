@@ -1,0 +1,356 @@
+//! The recipe tree and path-addressed editing helpers.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::value::Value;
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Recipe {
+    pub steps: Vec<Node>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "node", rename_all = "lowercase")]
+pub enum Node {
+    Op(OpCall),
+    /// `if c1 {..} elif c2 {..} else {..}`
+    If {
+        branches: Vec<IfBranch>,
+        otherwise: Vec<Node>,
+    },
+    /// Run every branch on a copy of the input; result is a list.
+    Fork {
+        branches: Vec<Vec<Node>>,
+    },
+    /// Run body on each element of a list.
+    Map {
+        body: Vec<Node>,
+    },
+    /// Keep list elements for which the condition is truthy.
+    Filter {
+        cond: Cond,
+    },
+    /// Run body; on error run `catch` on the original input (with `$error` set).
+    Try {
+        body: Vec<Node>,
+        catch: Vec<Node>,
+    },
+    /// Drop the current record unless the condition holds (like grep).
+    Where {
+        cond: Cond,
+    },
+    /// Drop the current record.
+    Skip,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct OpCall {
+    pub op: String,
+    #[serde(default)]
+    pub args: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub disabled: bool,
+    /// Arguments bound to variables at run time (`equals($tail)`): arg name -> variable name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IfBranch {
+    pub cond: Cond,
+    pub body: Vec<Node>,
+}
+
+/// A condition: a sub-pipeline run on a copy of the current value, whose
+/// result's truthiness is used.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Cond {
+    #[serde(default)]
+    pub negate: bool,
+    pub steps: Vec<Node>,
+}
+
+impl Node {
+    pub fn op(name: &str) -> Node {
+        Node::Op(OpCall { op: name.into(), ..Default::default() })
+    }
+
+    pub fn op_with(name: &str, args: impl IntoIterator<Item = (&'static str, Value)>) -> Node {
+        Node::Op(OpCall {
+            op: name.into(),
+            args: args.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            ..Default::default()
+        })
+    }
+
+    /// Empty instances of the control-flow constructs, as used by the UI palette.
+    pub fn empty_if() -> Node {
+        Node::If { branches: vec![IfBranch { cond: Cond::default(), body: vec![] }], otherwise: vec![] }
+    }
+    pub fn empty_fork() -> Node {
+        Node::Fork { branches: vec![vec![], vec![]] }
+    }
+    pub fn empty_map() -> Node {
+        Node::Map { body: vec![] }
+    }
+    pub fn empty_filter() -> Node {
+        Node::Filter { cond: Cond::default() }
+    }
+    pub fn empty_try() -> Node {
+        Node::Try { body: vec![], catch: vec![] }
+    }
+    pub fn empty_where() -> Node {
+        Node::Where { cond: Cond::default() }
+    }
+
+    /// Display name of the node ("from_base64", "if", "fork" ...).
+    pub fn label(&self) -> &str {
+        match self {
+            Node::Op(c) => &c.op,
+            Node::If { .. } => "if",
+            Node::Fork { .. } => "fork",
+            Node::Map { .. } => "map",
+            Node::Filter { .. } => "filter",
+            Node::Try { .. } => "try",
+            Node::Where { .. } => "where",
+            Node::Skip => "skip",
+        }
+    }
+
+    pub fn slot(&self, slot: Slot) -> Option<&Vec<Node>> {
+        match (self, slot) {
+            (Node::If { branches, .. }, Slot::Cond(i)) => branches.get(i).map(|b| &b.cond.steps),
+            (Node::If { branches, .. }, Slot::Branch(i)) => branches.get(i).map(|b| &b.body),
+            (Node::If { otherwise, .. }, Slot::Alt) => Some(otherwise),
+            (Node::Fork { branches }, Slot::Branch(i)) => branches.get(i),
+            (Node::Map { body }, Slot::Main) => Some(body),
+            (Node::Filter { cond } | Node::Where { cond }, Slot::Cond(0)) => Some(&cond.steps),
+            (Node::Try { body, .. }, Slot::Main) => Some(body),
+            (Node::Try { catch, .. }, Slot::Alt) => Some(catch),
+            _ => None,
+        }
+    }
+
+    pub fn slot_mut(&mut self, slot: Slot) -> Option<&mut Vec<Node>> {
+        match (self, slot) {
+            (Node::If { branches, .. }, Slot::Cond(i)) => branches.get_mut(i).map(|b| &mut b.cond.steps),
+            (Node::If { branches, .. }, Slot::Branch(i)) => branches.get_mut(i).map(|b| &mut b.body),
+            (Node::If { otherwise, .. }, Slot::Alt) => Some(otherwise),
+            (Node::Fork { branches }, Slot::Branch(i)) => branches.get_mut(i),
+            (Node::Map { body }, Slot::Main) => Some(body),
+            (Node::Filter { cond } | Node::Where { cond }, Slot::Cond(0)) => Some(&mut cond.steps),
+            (Node::Try { body, .. }, Slot::Main) => Some(body),
+            (Node::Try { catch, .. }, Slot::Alt) => Some(catch),
+            _ => None,
+        }
+    }
+}
+
+/// A child list of a control-flow node.
+///
+/// | node   | slots |
+/// |--------|-------|
+/// | if     | `Cond(i)` condition of branch i, `Branch(i)` body of branch i, `Alt` else |
+/// | fork   | `Branch(i)` |
+/// | map    | `Main` |
+/// | filter, where | `Cond(0)` |
+/// | try    | `Main` body, `Alt` catch |
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Slot {
+    Main,
+    Alt,
+    Cond(usize),
+    Branch(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PathSeg {
+    Idx(usize),
+    Slot(Slot),
+}
+
+/// Path to a node or node-list in a recipe.
+///
+/// A *node path* alternates `Idx, Slot, Idx, …` and ends in `Idx`.
+/// A *list path* is empty (root) or ends in `Slot`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct NodePath(pub Vec<PathSeg>);
+
+impl NodePath {
+    pub fn root() -> Self {
+        NodePath(vec![])
+    }
+    pub fn child(&self, seg: PathSeg) -> Self {
+        let mut v = self.0.clone();
+        v.push(seg);
+        NodePath(v)
+    }
+    pub fn idx(&self, i: usize) -> Self {
+        self.child(PathSeg::Idx(i))
+    }
+    pub fn slot(&self, s: Slot) -> Self {
+        self.child(PathSeg::Slot(s))
+    }
+    /// For a node path, split into (list path, index).
+    pub fn split_last(&self) -> Option<(NodePath, usize)> {
+        match self.0.last() {
+            Some(PathSeg::Idx(i)) => Some((NodePath(self.0[..self.0.len() - 1].to_vec()), *i)),
+            _ => None,
+        }
+    }
+    pub fn starts_with(&self, other: &NodePath) -> bool {
+        self.0.starts_with(&other.0)
+    }
+}
+
+impl fmt::Display for NodePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return f.write_str("root");
+        }
+        for (n, seg) in self.0.iter().enumerate() {
+            if n > 0 {
+                f.write_str(".")?;
+            }
+            match seg {
+                PathSeg::Idx(i) => write!(f, "{i}")?,
+                PathSeg::Slot(Slot::Main) => f.write_str("body")?,
+                PathSeg::Slot(Slot::Alt) => f.write_str("else")?,
+                PathSeg::Slot(Slot::Cond(i)) => write!(f, "cond{i}")?,
+                PathSeg::Slot(Slot::Branch(i)) => write!(f, "branch{i}")?,
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Recipe {
+    pub fn list(&self, path: &NodePath) -> Option<&Vec<Node>> {
+        let mut cur = &self.steps;
+        let mut node: Option<&Node> = None;
+        for seg in &path.0 {
+            match *seg {
+                PathSeg::Idx(i) => node = Some(cur.get(i)?),
+                PathSeg::Slot(s) => cur = node?.slot(s)?,
+            }
+        }
+        matches!(path.0.last(), None | Some(PathSeg::Slot(_))).then_some(cur)
+    }
+
+    pub fn list_mut(&mut self, path: &NodePath) -> Option<&mut Vec<Node>> {
+        if !matches!(path.0.last(), None | Some(PathSeg::Slot(_))) {
+            return None;
+        }
+        let mut cur = &mut self.steps;
+        let mut segs = path.0.iter();
+        while let Some(seg) = segs.next() {
+            let PathSeg::Idx(i) = *seg else { return None };
+            let Some(PathSeg::Slot(s)) = segs.next() else { return None };
+            cur = cur.get_mut(i)?.slot_mut(*s)?;
+        }
+        Some(cur)
+    }
+
+    pub fn node(&self, path: &NodePath) -> Option<&Node> {
+        let (lp, i) = path.split_last()?;
+        self.list(&lp)?.get(i)
+    }
+
+    pub fn node_mut(&mut self, path: &NodePath) -> Option<&mut Node> {
+        let (lp, i) = path.split_last()?;
+        self.list_mut(&lp)?.get_mut(i)
+    }
+
+    /// Insert `node` into the list at `list` at position `idx` (clamped).
+    pub fn insert(&mut self, list: &NodePath, idx: usize, node: Node) -> bool {
+        match self.list_mut(list) {
+            Some(l) => {
+                let idx = idx.min(l.len());
+                l.insert(idx, node);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn remove(&mut self, path: &NodePath) -> Option<Node> {
+        let (lp, i) = path.split_last()?;
+        let l = self.list_mut(&lp)?;
+        (i < l.len()).then(|| l.remove(i))
+    }
+
+    /// Move the node at `from` to `to_list[to_idx]`, where `to_idx` is
+    /// interpreted *before* removal. Refuses to move a node into itself.
+    pub fn move_node(&mut self, from: &NodePath, to_list: &NodePath, mut to_idx: usize) -> bool {
+        if to_list.starts_with(from) {
+            return false;
+        }
+        let Some((from_list, from_idx)) = from.split_last() else { return false };
+        if self.list(to_list).is_none() {
+            return false;
+        }
+        // If the target list is affected by removing `from`, adjust it.
+        let mut to_list = to_list.clone();
+        if to_list.0.len() > from_list.0.len()
+            && to_list.starts_with(&from_list)
+            && let PathSeg::Idx(i) = &mut to_list.0[from_list.0.len()]
+            && *i > from_idx
+        {
+            *i -= 1;
+        }
+        if to_list == from_list && to_idx > from_idx {
+            to_idx -= 1;
+        }
+        let Some(node) = self.remove(from) else { return false };
+        self.insert(&to_list, to_idx, node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Recipe {
+        Recipe {
+            steps: vec![
+                Node::op("trim"),
+                Node::Fork { branches: vec![vec![Node::op("to_hex")], vec![Node::op("md5"), Node::op("upper")]] },
+                Node::op("join"),
+            ],
+        }
+    }
+
+    #[test]
+    fn addressing() {
+        let r = sample();
+        let p = NodePath::root().idx(1).slot(Slot::Branch(1)).idx(1);
+        assert_eq!(r.node(&p).unwrap().label(), "upper");
+        assert_eq!(p.to_string(), "1.branch1.1");
+        assert!(r.list(&NodePath::root().idx(1)).is_none());
+    }
+
+    #[test]
+    fn moving() {
+        let mut r = sample();
+        // move "join" (2) into fork branch 0 at end
+        let ok = r.move_node(&NodePath::root().idx(2), &NodePath::root().idx(1).slot(Slot::Branch(0)), 9);
+        assert!(ok);
+        assert_eq!(r.steps.len(), 2);
+        // move "trim" (0) into fork (which shifts from 1 to 0)
+        let ok = r.move_node(&NodePath::root().idx(0), &NodePath::root().idx(1).slot(Slot::Branch(1)), 0);
+        assert!(ok);
+        assert_eq!(r.steps.len(), 1);
+        let Node::Fork { branches } = &r.steps[0] else { panic!() };
+        assert_eq!(branches[0].iter().map(Node::label).collect::<Vec<_>>(), ["to_hex", "join"]);
+        assert_eq!(branches[1].iter().map(Node::label).collect::<Vec<_>>(), ["trim", "md5", "upper"]);
+        // can't move into self
+        assert!(!r.move_node(&NodePath::root().idx(0), &NodePath::root().idx(0).slot(Slot::Branch(0)), 0));
+        // reorder in same list: move index 0 to after index 1
+        let mut r = sample();
+        r.move_node(&NodePath::root().idx(0), &NodePath::root(), 2);
+        assert_eq!(r.steps.iter().map(Node::label).collect::<Vec<_>>(), ["fork", "trim", "join"]);
+    }
+}

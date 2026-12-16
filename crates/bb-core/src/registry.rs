@@ -1,0 +1,299 @@
+//! Operation metadata, argument binding and the global registry.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::OnceLock;
+
+use futures::future::LocalBoxFuture;
+use serde::Serialize;
+
+use crate::error::{Error, Result};
+use crate::exec::{Ctx, Env};
+use crate::value::{Kind, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub enum Category {
+    Encoding,
+    Text,
+    Hashing,
+    Compression,
+    Data,
+    List,
+    Math,
+    Logic,
+    Network,
+    System,
+}
+
+impl Category {
+    pub const ALL: &'static [Category] = &[
+        Category::Encoding,
+        Category::Text,
+        Category::Hashing,
+        Category::Compression,
+        Category::Data,
+        Category::List,
+        Category::Math,
+        Category::Logic,
+        Category::Network,
+        Category::System,
+    ];
+}
+
+impl fmt::Display for Category {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
+}
+
+/// The type of an operation argument.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "choices", rename_all = "lowercase")]
+pub enum ArgKind {
+    Text,
+    Int,
+    Float,
+    Bool,
+    Choice(&'static [&'static str]),
+}
+
+/// Default value of an argument.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Dflt {
+    /// The argument must be supplied.
+    Required,
+    Null,
+    Text(&'static str),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+}
+
+impl Dflt {
+    pub fn to_value(self) -> Option<Value> {
+        Some(match self {
+            Dflt::Required => return None,
+            Dflt::Null => Value::Null,
+            Dflt::Text(s) => Value::Text(s.into()),
+            Dflt::Int(i) => Value::Int(i),
+            Dflt::Float(f) => Value::Float(f),
+            Dflt::Bool(b) => Value::Bool(b),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ArgSpec {
+    pub name: &'static str,
+    #[serde(flatten)]
+    pub kind: ArgKind,
+    pub default: Dflt,
+    pub help: &'static str,
+}
+
+impl ArgSpec {
+    pub const fn text(name: &'static str, default: &'static str, help: &'static str) -> Self {
+        ArgSpec { name, kind: ArgKind::Text, default: Dflt::Text(default), help }
+    }
+    pub const fn text_req(name: &'static str, help: &'static str) -> Self {
+        ArgSpec { name, kind: ArgKind::Text, default: Dflt::Required, help }
+    }
+    pub const fn int(name: &'static str, default: i64, help: &'static str) -> Self {
+        ArgSpec { name, kind: ArgKind::Int, default: Dflt::Int(default), help }
+    }
+    pub const fn bool(name: &'static str, default: bool, help: &'static str) -> Self {
+        ArgSpec { name, kind: ArgKind::Bool, default: Dflt::Bool(default), help }
+    }
+    pub const fn choice(
+        name: &'static str,
+        choices: &'static [&'static str],
+        default: &'static str,
+        help: &'static str,
+    ) -> Self {
+        ArgSpec { name, kind: ArgKind::Choice(choices), default: Dflt::Text(default), help }
+    }
+
+    /// Check (and lightly coerce) a supplied value against this spec.
+    pub fn check(&self, v: Value) -> Result<Value> {
+        let bad = |v: &Value| Error::Arg(format!("`{}` expects {}, got {}", self.name, self.kind_name(), v.kind()));
+        if v == Value::Null && self.default == Dflt::Null {
+            return Ok(v);
+        }
+        Ok(match self.kind {
+            ArgKind::Text => match v {
+                Value::Text(_) => v,
+                Value::Int(_) | Value::Float(_) | Value::Bool(_) => Value::Text(v.into_text()?),
+                _ => return Err(bad(&v)),
+            },
+            ArgKind::Int => Value::Int(v.as_i64().map_err(|_| bad(&v))?),
+            ArgKind::Float => Value::Float(v.as_f64().map_err(|_| bad(&v))?),
+            ArgKind::Bool => match v {
+                Value::Bool(_) => v,
+                _ => return Err(bad(&v)),
+            },
+            ArgKind::Choice(choices) => match &v {
+                Value::Text(s) if choices.contains(&s.as_str()) => v,
+                _ => {
+                    return Err(Error::Arg(format!(
+                        "`{}` must be one of {}, got {}",
+                        self.name,
+                        choices.join("|"),
+                        v.render_json(false)
+                    )));
+                }
+            },
+        })
+    }
+
+    pub fn kind_name(&self) -> String {
+        match self.kind {
+            ArgKind::Text => "text".into(),
+            ArgKind::Int => "int".into(),
+            ArgKind::Float => "float".into(),
+            ArgKind::Bool => "bool".into(),
+            ArgKind::Choice(c) => c.join("|"),
+        }
+    }
+}
+
+pub type SyncFn = fn(Value, &Args) -> Result<Value>;
+pub type AsyncFn = fn(Value, Args, Ctx) -> LocalBoxFuture<'static, Result<Value>>;
+
+#[derive(Clone, Copy)]
+pub enum Runner {
+    Sync(SyncFn),
+    Async(AsyncFn),
+}
+
+impl fmt::Debug for Runner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Runner::Sync(_) => "Sync",
+            Runner::Async(_) => "Async",
+        })
+    }
+}
+
+/// Static description of an operation.
+#[derive(Debug, Serialize)]
+pub struct OpDef {
+    pub name: &'static str,
+    pub category: Category,
+    pub description: &'static str,
+    pub args: &'static [ArgSpec],
+    pub input: Kind,
+    pub output: Kind,
+    #[serde(skip)]
+    pub run: Runner,
+}
+
+impl OpDef {
+    pub fn arg(&self, name: &str) -> Option<&ArgSpec> {
+        self.args.iter().find(|a| a.name == name)
+    }
+
+    /// Validate supplied arguments and fill in defaults.
+    pub fn bind(&self, given: &BTreeMap<String, Value>) -> Result<Args> {
+        for k in given.keys() {
+            if self.arg(k).is_none() {
+                return Err(Error::Arg(format!(
+                    "`{}` has no argument `{k}` (expected one of: {})",
+                    self.name,
+                    self.args.iter().map(|a| a.name).collect::<Vec<_>>().join(", ")
+                )));
+            }
+        }
+        let mut out = BTreeMap::new();
+        for spec in self.args {
+            let v = match given.get(spec.name) {
+                Some(v) => spec.check(v.clone())?,
+                None => spec
+                    .default
+                    .to_value()
+                    .ok_or_else(|| Error::Arg(format!("`{}` requires argument `{}`", self.name, spec.name)))?,
+            };
+            out.insert(spec.name.to_string(), v);
+        }
+        Ok(Args(std::rc::Rc::new(out), Env::default()))
+    }
+
+    /// Whether `v` equals the declared default for argument `name`.
+    pub fn is_default(&self, name: &str, v: &Value) -> bool {
+        self.arg(name).and_then(|a| a.default.to_value()).as_ref() == Some(v)
+    }
+}
+
+/// Bound, validated arguments with all defaults filled in, plus the
+/// record's variable environment. Cloning is two reference-count bumps, so a
+/// plan binds arguments once and reuses them for every record.
+#[derive(Debug, Clone, Default)]
+pub struct Args(pub std::rc::Rc<BTreeMap<String, Value>>, pub Env);
+
+impl Args {
+    pub fn get(&self, name: &str) -> &Value {
+        self.0.get(name).unwrap_or(&Value::Null)
+    }
+    pub fn str(&self, name: &str) -> &str {
+        match self.get(name) {
+            Value::Text(s) => s,
+            _ => "",
+        }
+    }
+    pub fn opt_str(&self, name: &str) -> Option<&str> {
+        match self.get(name) {
+            Value::Text(s) => Some(s),
+            _ => None,
+        }
+    }
+    pub fn int(&self, name: &str) -> i64 {
+        self.get(name).as_i64().unwrap_or(0)
+    }
+    pub fn bool(&self, name: &str) -> bool {
+        self.get(name).truthy()
+    }
+    /// Variables of the current record (`$file`, `$line`, `save(...)`d values).
+    pub fn env(&self) -> &Env {
+        &self.1
+    }
+}
+
+/// Lookup table of all operations.
+pub struct Registry {
+    ops: BTreeMap<&'static str, &'static OpDef>,
+}
+
+impl Registry {
+    fn build() -> Self {
+        let mut ops = BTreeMap::new();
+        for group in crate::ops::ALL {
+            for op in group.iter() {
+                let prev = ops.insert(op.name, op);
+                assert!(prev.is_none(), "duplicate op name {}", op.name);
+            }
+        }
+        Registry { ops }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&'static OpDef> {
+        self.ops.get(name).copied()
+    }
+
+    pub fn lookup(&self, name: &str) -> Result<&'static OpDef> {
+        self.get(name).ok_or_else(|| Error::UnknownOp(name.to_string()))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &'static OpDef> + '_ {
+        self.ops.values().copied()
+    }
+
+    pub fn by_category(&self, cat: Category) -> impl Iterator<Item = &'static OpDef> + '_ {
+        self.iter().filter(move |o| o.category == cat)
+    }
+}
+
+/// The global operation registry.
+pub fn registry() -> &'static Registry {
+    static R: OnceLock<Registry> = OnceLock::new();
+    R.get_or_init(Registry::build)
+}

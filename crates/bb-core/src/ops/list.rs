@@ -1,0 +1,279 @@
+use std::cmp::Ordering;
+
+use super::prelude::*;
+
+pub static OPS: &[OpDef] = &[
+    OpDef {
+        name: "first",
+        category: Category::List,
+        description: "First item of a list.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::Any,
+        run: Runner::Sync(|v, _| nth_of(v.into_list()?, 0)),
+    },
+    OpDef {
+        name: "last",
+        category: Category::List,
+        description: "Last item of a list.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::Any,
+        run: Runner::Sync(|v, _| nth_of(v.into_list()?, -1)),
+    },
+    OpDef {
+        name: "nth",
+        category: Category::List,
+        description: "Item at an index (negative counts from the end).",
+        args: &[ArgSpec::int("index", 0, "Index")],
+        input: Kind::List,
+        output: Kind::Any,
+        run: Runner::Sync(|v, a| nth_of(v.into_list()?, a.int("index"))),
+    },
+    OpDef {
+        name: "slice",
+        category: Category::List,
+        description: "Sub-list from start (inclusive) to end (exclusive; 0 = to the end). Negative indexes count from the end.",
+        args: &[ArgSpec::int("start", 0, "Start index"), ArgSpec::int("end", 0, "End index (0 = end)")],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(slice),
+    },
+    OpDef {
+        name: "count",
+        category: Category::List,
+        description: "Number of items in a list.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::Number,
+        run: Runner::Sync(|v, _| Ok(Value::from(v.into_list()?.len()))),
+    },
+    OpDef {
+        name: "unique",
+        category: Category::List,
+        description: "Remove duplicate items, keeping the first occurrence.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(unique),
+    },
+    OpDef {
+        name: "sort",
+        category: Category::List,
+        description: "Sort a list. Numbers sort numerically, everything else by text; numeric=true parses text as numbers (like sort -n).",
+        args: &[
+            ArgSpec::bool("reverse", false, "Descending order"),
+            ArgSpec::bool("numeric", false, "Compare as numbers (non-numbers sort last)"),
+            ArgSpec::text("by", "", "Path of the sort key within each item, e.g. \"1\" or \"count\""),
+        ],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(sort),
+    },
+    OpDef {
+        name: "flatten",
+        category: Category::List,
+        description: "Flatten one level of nested lists.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(|v, _| {
+            Ok(Value::List(
+                v.into_list()?
+                    .into_iter()
+                    .flat_map(|x| match x {
+                        Value::List(l) => l,
+                        x => vec![x],
+                    })
+                    .collect(),
+            ))
+        }),
+    },
+    OpDef {
+        name: "frequencies",
+        category: Category::List,
+        description: "Count occurrences (like sort | uniq -c). Returns a list of {value, count}, most common first.",
+        args: &[ArgSpec::text("by", "", "Path of the key within each item (empty = the item itself)")],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(frequencies),
+    },
+    OpDef {
+        name: "group_by",
+        category: Category::List,
+        description: "Group items into a map keyed by a field (path within each item, e.g. \"0\" or \"host\").",
+        args: &[ArgSpec::text_req("by", "Path of the key within each item")],
+        input: Kind::List,
+        output: Kind::Map,
+        run: Runner::Sync(group_by),
+    },
+];
+
+fn resolve(len: usize, i: i64) -> Option<usize> {
+    let i = if i < 0 { len as i64 + i } else { i };
+    usize::try_from(i).ok().filter(|&i| i < len)
+}
+
+fn nth_of(mut l: Vec<Value>, i: i64) -> Result<Value> {
+    let len = l.len();
+    resolve(len, i)
+        .map(|i| l.swap_remove(i))
+        .ok_or_else(|| Error::op(format!("index {i} out of range for list of {len}")))
+}
+
+fn slice(v: Value, a: &Args) -> Result<Value> {
+    let l = v.into_list()?;
+    let len = l.len() as i64;
+    let norm = |i: i64| if i < 0 { (len + i).max(0) } else { i.min(len) } as usize;
+    let start = norm(a.int("start"));
+    let end = match a.int("end") {
+        0 => l.len(),
+        e => norm(e),
+    };
+    Ok(Value::List(if start < end { l[start..end].to_vec() } else { vec![] }))
+}
+
+fn unique(v: Value, _: &Args) -> Result<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for x in v.into_list()? {
+        if !out.contains(&x) {
+            out.push(x);
+        }
+    }
+    Ok(Value::List(out))
+}
+
+fn cmp(a: &Value, b: &Value) -> Ordering {
+    match (a, b) {
+        (Value::Int(_) | Value::Float(_), Value::Int(_) | Value::Float(_)) => {
+            a.as_f64().unwrap_or(0.0).total_cmp(&b.as_f64().unwrap_or(0.0))
+        }
+        _ => a.render_bytes(false).cmp(&b.render_bytes(false)),
+    }
+}
+
+fn sort(v: Value, a: &Args) -> Result<Value> {
+    let mut l = v.into_list()?;
+    let by = a.str("by");
+    if a.bool("numeric") {
+        let key = |x: &Value| key_of(x, by).as_f64().ok().filter(|f| !f.is_nan());
+        l.sort_by(|x, y| match (key(x), key(y)) {
+            (Some(p), Some(q)) => p.total_cmp(&q),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => cmp(x, y),
+        });
+    } else {
+        l.sort_by(|x, y| cmp(&key_of(x, by), &key_of(y, by)));
+    }
+    if a.bool("reverse") {
+        l.reverse();
+    }
+    Ok(Value::List(l))
+}
+
+fn key_of(item: &Value, by: &str) -> Value {
+    if by.is_empty() { item.clone() } else { super::data::get_path(item, by).cloned().unwrap_or(Value::Null) }
+}
+
+fn key_text(v: Value) -> String {
+    match v {
+        Value::Text(s) => s,
+        other => String::from_utf8_lossy(&other.render_bytes(false)).into_owned(),
+    }
+}
+
+fn frequencies(v: Value, a: &Args) -> Result<Value> {
+    let mut counts: Vec<(Value, i64)> = Vec::new();
+    let mut index: std::collections::HashMap<Vec<u8>, usize> = std::collections::HashMap::new();
+    for item in v.into_list()? {
+        let k = key_of(&item, a.str("by"));
+        let id = k.render_bytes(false);
+        match index.get(&id) {
+            Some(&i) => counts[i].1 += 1,
+            None => {
+                index.insert(id, counts.len());
+                counts.push((k, 1));
+            }
+        }
+    }
+    // Stable: ties keep first-seen order.
+    counts.sort_by_key(|c| std::cmp::Reverse(c.1));
+    Ok(Value::List(
+        counts
+            .into_iter()
+            .map(|(value, count)| {
+                Value::Map(std::collections::BTreeMap::from([
+                    ("value".to_string(), value),
+                    ("count".to_string(), Value::Int(count)),
+                ]))
+            })
+            .collect(),
+    ))
+}
+
+fn group_by(v: Value, a: &Args) -> Result<Value> {
+    let mut out: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    for item in v.into_list()? {
+        let k = key_text(key_of(&item, a.str("by")));
+        match out.entry(k).or_insert_with(|| Value::List(vec![])) {
+            Value::List(l) => l.push(item),
+            _ => unreachable!(),
+        }
+    }
+    Ok(Value::Map(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{op, try_op};
+    use crate::Value;
+
+    fn ints(v: &[i64]) -> Value {
+        Value::List(v.iter().map(|&i| Value::Int(i)).collect())
+    }
+
+    #[test]
+    fn list_ops() {
+        assert_eq!(op("last", ints(&[1, 2, 3]), &[]), Value::Int(3));
+        assert_eq!(op("nth", ints(&[1, 2, 3]), &[("index", Value::Int(-2))]), Value::Int(2));
+        assert!(try_op("first", ints(&[]), &[]).is_err());
+        assert_eq!(
+            op("slice", ints(&[1, 2, 3, 4]), &[("start", Value::Int(1)), ("end", Value::Int(-1))]),
+            ints(&[2, 3])
+        );
+        assert_eq!(op("unique", ints(&[3, 1, 3, 2, 1]), &[]), ints(&[3, 1, 2]));
+        assert_eq!(op("sort", ints(&[10, 9, 100]), &[]), ints(&[9, 10, 100]));
+        assert_eq!(op("flatten", Value::List(vec![ints(&[1]), Value::Int(2)]), &[]), ints(&[1, 2]));
+    }
+
+    #[test]
+    fn grouping() {
+        let words = Value::List(["b", "a", "b", "c", "b", "a"].iter().map(|s| Value::from(*s)).collect());
+        let f = op("frequencies", words, &[]);
+        assert_eq!(
+            f.render_json(false),
+            r#"[{"count":3,"value":"b"},{"count":2,"value":"a"},{"count":1,"value":"c"}]"#
+        );
+        let rows = Value::List(vec![
+            Value::List(vec!["x".into(), Value::Int(1)]),
+            Value::List(vec!["y".into(), Value::Int(2)]),
+            Value::List(vec!["x".into(), Value::Int(3)]),
+        ]);
+        assert_eq!(
+            op("group_by", rows, &[("by", "0".into())]).render_json(false),
+            r#"{"x":[["x",1],["x",3]],"y":[["y",2]]}"#
+        );
+    }
+
+    #[test]
+    fn sort_options() {
+        let v = Value::List(["10", "9", "100", "x"].iter().map(|s| Value::from(*s)).collect());
+        assert_eq!(op("sort", v.clone(), &[]).render_json(false), r#"["10","100","9","x"]"#);
+        assert_eq!(op("sort", v, &[("numeric", true.into())]).render_json(false), r#"["9","10","100","x"]"#);
+        let rows =
+            Value::List(vec![Value::List(vec!["a".into(), "5".into()]), Value::List(vec!["b".into(), "40".into()])]);
+        let s = op("sort", rows, &[("by", "1".into()), ("numeric", true.into()), ("reverse", true.into())]);
+        assert_eq!(s.render_json(false), r#"[["b","40"],["a","5"]]"#);
+    }
+}

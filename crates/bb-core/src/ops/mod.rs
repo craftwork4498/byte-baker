@@ -1,0 +1,49 @@
+//! Built-in operations, grouped by category.
+
+pub mod compress;
+pub mod data;
+pub mod encoding;
+pub mod hash;
+pub mod list;
+pub mod logic;
+pub mod math;
+pub mod net;
+pub mod system;
+pub mod text;
+
+use crate::registry::OpDef;
+
+/// All operation groups; the registry is built from this.
+pub static ALL: &[&[OpDef]] = &[
+    encoding::OPS,
+    text::OPS,
+    hash::OPS,
+    compress::OPS,
+    data::OPS,
+    list::OPS,
+    math::OPS,
+    logic::OPS,
+    net::OPS,
+    system::OPS,
+];
+
+pub(crate) mod prelude {
+    pub use crate::error::{Error, Result};
+    pub use crate::registry::{ArgSpec, Args, Category, Dflt, OpDef, Runner};
+    pub use crate::value::{Kind, Value};
+}
+
+#[cfg(test)]
+pub(crate) mod test_util {
+    use crate::{Ctx, Node, Recipe, Value, run};
+
+    /// Run a single op on text input, panicking on error.
+    pub fn op(name: &str, input: impl Into<Value>, args: &[(&'static str, Value)]) -> Value {
+        try_op(name, input, args).unwrap_or_else(|e| panic!("{e}")).expect("record was skipped")
+    }
+
+    pub fn try_op(name: &str, input: impl Into<Value>, args: &[(&'static str, Value)]) -> crate::Outcome {
+        let r = Recipe { steps: vec![Node::op_with(name, args.iter().cloned())] };
+        futures::executor::block_on(run(&r, input.into(), &Ctx::new(false)))
+    }
+}

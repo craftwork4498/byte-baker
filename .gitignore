@@ -1,0 +1,4 @@
+/target
+/crates/bb-web/dist
+/docs/book/book
+/docs/book/src/ops

@@ -1,0 +1,222 @@
+//! The `.bb` recipe language: parsing and canonical printing.
+//!
+//! See `docs/DESIGN.md` for the grammar.
+
+mod lex;
+mod parse;
+mod print;
+
+use std::fmt;
+
+pub use parse::KEYWORDS;
+pub use print::literal;
+
+use crate::ast::Recipe;
+use crate::registry::registry;
+
+/// A parse or validation error with a 1-based source position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub line: usize,
+    pub col: usize,
+    pub message: String,
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}: {}", self.line, self.col, self.message)
+    }
+}
+
+impl std::error::Error for Diagnostic {}
+
+/// Parse DSL source against the global registry.
+pub fn parse(src: &str) -> Result<Recipe, Diagnostic> {
+    parse::parse(src, registry())
+}
+
+/// Print a recipe in canonical form.
+pub fn print(recipe: &Recipe) -> String {
+    print::print(recipe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::{Cond, IfBranch, Node};
+    use crate::{Ctx, Value, run};
+
+    fn roundtrip(src: &str) -> String {
+        let r = parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let printed = print(&r);
+        let r2 = parse(&printed).unwrap_or_else(|e| panic!("reparse: {e}\n{printed}"));
+        assert_eq!(r, r2, "AST changed on round trip:\n{printed}");
+        assert_eq!(print(&r2), printed, "printer not a fixed point");
+        printed
+    }
+
+    #[test]
+    fn simple_pipeline() {
+        assert_eq!(roundtrip("from_base64 | to_hex(delimiter=\" \")"), "from_base64\nto_hex(delimiter=\" \")\n");
+        assert_eq!(roundtrip("split(\";\") ; join"), "split(delimiter=\";\")\njoin\n");
+        // positional for required first arg, defaults dropped
+        assert_eq!(roundtrip("contains(\"PK\", ignore_case=false)"), "contains(\"PK\")\n");
+        assert_eq!(roundtrip("matches(\"\\\\d+\")"), "matches(r\"\\d+\")\n");
+    }
+
+    #[test]
+    fn control_flow() {
+        let src = r#"
+#!/usr/bin/env -S bb run
+trim   # comment
+if is_base64 {
+  from_base64
+  if not is_utf8 { to_hex } else { - upper }
+} elif (length | compare(">", 10)) {
+  sha256
+}
+else {
+  const("short")
+}
+fork {
+  branch { md5 }
+  branch {}
+  branch { lines | map { upper } | filter not equals("") }
+}
+try { gunzip } catch { const("x") }
+try { json_parse }
+"#;
+        let out = roundtrip(src);
+        assert!(out.contains("} elif (length | compare(value=10.0)) {"), "{out}");
+        assert!(out.contains("filter not equals(\"\")"), "{out}");
+        assert!(out.contains("    - upper\n"), "{out}");
+    }
+
+    #[test]
+    fn complex_cond_prints_multiline() {
+        let r = Recipe {
+            steps: vec![Node::If {
+                branches: vec![IfBranch {
+                    cond: Cond {
+                        negate: false,
+                        steps: vec![Node::Map { body: vec![Node::op("length")] }, Node::op("count")],
+                    },
+                    body: vec![Node::op("upper")],
+                }],
+                otherwise: vec![],
+            }],
+        };
+        let printed = print(&r);
+        assert_eq!(parse(&printed).unwrap(), r, "{printed}");
+    }
+
+    #[test]
+    fn errors() {
+        let e = parse("trim\nfrom_basse64").unwrap_err();
+        assert_eq!((e.line, e.col), (2, 1));
+        assert!(e.message.contains("did you mean `from_base64`"), "{}", e.message);
+        let e = parse("to_hex(case=\"weird\")").unwrap_err();
+        assert!(e.message.contains("lower|upper"), "{}", e.message);
+        let e = parse("replace").unwrap_err();
+        assert!(e.message.contains("requires argument `pattern`"), "{}", e.message);
+        let e = parse("if is_hex { upper").unwrap_err();
+        assert!(e.message.contains("expected `}`"), "{}", e.message);
+        assert!(parse("to_hex(delimiter=\":\", \" \")").is_err());
+        assert!(parse("else { }").is_err());
+        assert!(parse("\"unterminated").is_err());
+    }
+
+    #[test]
+    fn strings() {
+        let r = parse(r#"const("a\"b\n\t\u{1F600}\x41")"#).unwrap();
+        let Node::Op(c) = &r.steps[0] else { panic!() };
+        assert_eq!(c.args["value"], Value::from("a\"b\n\t😀A"));
+        roundtrip(r#"const("a\"b\n\t\u{1}")"#);
+    }
+
+    #[test]
+    fn end_to_end() {
+        let r = parse(
+            r#"
+            from_base64
+            if is_utf8 { upper } else { to_hex }
+            "#,
+        )
+        .unwrap();
+        let run1 = |s: &str| futures::executor::block_on(run(&r, s.into(), &Ctx::new(false))).unwrap();
+        assert_eq!(run1("aGVsbG8="), Some(Value::from("HELLO")));
+        assert_eq!(run1("/w=="), Some(Value::from("ff")));
+
+        let r = parse("lines | fork { branch { count } branch { map { length } } }").unwrap();
+        let v = futures::executor::block_on(run(&r, "ab\nc".into(), &Ctx::new(false))).unwrap();
+        assert_eq!(v, Some(Value::List(vec![Value::Int(2), Value::List(vec![Value::Int(2), Value::Int(1)])])));
+
+        let r = parse("try { from_hex } catch { const(\"bad\") }").unwrap();
+        let v = futures::executor::block_on(run(&r, "zz".into(), &Ctx::new(false))).unwrap();
+        assert_eq!(v, Some(Value::from("bad")));
+
+        let r = parse("from_hex | upper").unwrap();
+        let e = futures::executor::block_on(run(&r, "ff".into(), &Ctx::new(false))).unwrap_err();
+        assert_eq!(e.path.to_string(), "1");
+    }
+
+    fn run_env(src: &str, input: &str, vars: &[(&str, Value)]) -> Option<Value> {
+        let r = parse(src).unwrap_or_else(|e| panic!("{e}"));
+        let env = crate::Env::new(vars.iter().map(|(k, v)| (k.to_string(), v.clone())));
+        futures::executor::block_on(crate::run_with(&r, input.into(), &Ctx::new(false), &env)).unwrap()
+    }
+
+    #[test]
+    fn where_and_skip() {
+        assert_eq!(
+            roundtrip("where matches(\"x\")\nwhere not $flag\nskip"),
+            "where matches(\"x\")\nwhere not $flag\nskip\n"
+        );
+        assert_eq!(run_env("where contains(\"err\") | upper", "an error", &[]), Some(Value::from("AN ERROR")));
+        assert_eq!(run_env("where contains(\"err\") | upper", "fine", &[]), None);
+        assert_eq!(run_env("if contains(\"#\") { skip }", "# comment", &[]), None);
+        // map drops skipped items; fork keeps positions with null
+        assert_eq!(
+            run_env("lines | map { where not equals(\"b\") | upper } | join(\",\")", "a\nb\nc", &[]),
+            Some(Value::from("A,C"))
+        );
+        assert_eq!(
+            run_env("fork { branch { skip } branch {} }", "x", &[]),
+            Some(Value::List(vec![Value::Null, "x".into()]))
+        );
+        // a skip inside a condition is false
+        assert_eq!(run_env("if (skip) { const(\"t\") } else { const(\"f\") }", "x", &[]), Some("f".into()));
+    }
+
+    #[test]
+    fn variables() {
+        let vars = [("file", Value::from("a.log")), ("line", Value::Int(7))];
+        assert_eq!(run_env("format(\"{$file}:{$line}: {}\")", "hit", &vars), Some(Value::from("a.log:7: hit")));
+        assert_eq!(run_env("where ($line | compare(\"<=\", 5))", "x", &vars), None);
+        assert_eq!(
+            run_env("fields | save(\"f\") | get(\"1\") | upper | format(\"{} {$f.0}\")", "k v", &[]),
+            Some(Value::from("V k"))
+        );
+        assert_eq!(roundtrip("$file\nload(\"weird name\")"), "$file\nload(\"weird name\")\n");
+        // catch sees $error
+        assert_eq!(
+            run_env("try { from_hex } catch { format(\"bad: {$error}\") }", "zz", &[]).unwrap().into_text().unwrap(),
+            "bad: invalid hex digit pair \"zz\" at byte 0"
+        );
+        // writes inside map items stay local
+        assert_eq!(run_env("save(\"x\") | lines | map { save(\"x\") } | $x", "a\nb", &[]), Some(Value::from("a\nb")));
+    }
+
+    #[test]
+    fn variable_arguments() {
+        assert_eq!(roundtrip("equals($want)\nreplace($pat, with=$rep)"), "equals($want)\nreplace($pat, with=$rep)\n");
+        let vars = [("want", Value::from("b")), ("n", Value::Int(2))];
+        assert_eq!(run_env("lines | filter equals($want) | count", "a\nb\nb", &vars), Some(Value::Int(2)));
+        assert_eq!(run_env("lines | nth($n)", "x\ny\nz", &vars), Some(Value::from("z")));
+        // missing variable is a run-time error; type errors still caught at bind time
+        let r = parse("equals($nope)").unwrap();
+        assert!(futures::executor::block_on(run(&r, "x".into(), &Ctx::new(false))).is_err());
+        assert!(parse("to_hex(case=$c, case=\"lower\")").is_err());
+        assert_eq!(run_env("load(\"x\", default=\"d\")", "", &[]), Some(Value::from("d")));
+    }
+}

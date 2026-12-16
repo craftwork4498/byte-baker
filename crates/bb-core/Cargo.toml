@@ -1,0 +1,28 @@
+[package]
+name = "bb-core"
+description = "Byte Baker engine: values, operations, recipe DSL and executor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+thiserror.workspace = true
+data-encoding = "2"
+sha1 = "0.11"
+sha2 = "0.11"
+md-5 = "0.11"
+crc32fast = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+regex = "1"
+percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+tokio = { version = "1", features = ["net", "process", "io-util"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

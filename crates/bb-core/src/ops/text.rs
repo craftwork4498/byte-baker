@@ -1,0 +1,361 @@
+use regex::Regex;
+
+use super::prelude::*;
+
+pub static OPS: &[OpDef] = &[
+    OpDef {
+        name: "upper",
+        category: Category::Text,
+        description: "Convert text to upper case.",
+        args: &[],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(|v, _| Ok(v.into_text()?.to_uppercase().into())),
+    },
+    OpDef {
+        name: "lower",
+        category: Category::Text,
+        description: "Convert text to lower case.",
+        args: &[],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(|v, _| Ok(v.into_text()?.to_lowercase().into())),
+    },
+    OpDef {
+        name: "reverse",
+        category: Category::Text,
+        description: "Reverse text (by character), bytes, or a list.",
+        args: &[],
+        input: Kind::Any,
+        output: Kind::Any,
+        run: Runner::Sync(reverse),
+    },
+    OpDef {
+        name: "trim",
+        category: Category::Text,
+        description: "Strip leading and trailing whitespace.",
+        args: &[],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(|v, _| Ok(v.into_text()?.trim().to_string().into())),
+    },
+    OpDef {
+        name: "replace",
+        category: Category::Text,
+        description: "Replace matches of a pattern. Regex replacements can use $1, ${name}.",
+        args: &[
+            ArgSpec::text_req("pattern", "Pattern to find"),
+            ArgSpec::text("with", "", "Replacement"),
+            ArgSpec::bool("regex", true, "Treat pattern as a regular expression"),
+            ArgSpec::bool("all", true, "Replace all matches (otherwise only the first)"),
+        ],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(replace),
+    },
+    OpDef {
+        name: "regex_extract",
+        category: Category::Text,
+        description: "Extract regex matches (or a capture group) as a list.",
+        args: &[
+            ArgSpec::text_req("pattern", "Regular expression"),
+            ArgSpec::int("group", 0, "Capture group to extract (0 = whole match)"),
+        ],
+        input: Kind::Text,
+        output: Kind::List,
+        run: Runner::Sync(regex_extract),
+    },
+    OpDef {
+        name: "split",
+        category: Category::Text,
+        description: "Split text into a list.",
+        args: &[
+            ArgSpec::text("delimiter", ",", "Delimiter"),
+            ArgSpec::bool("regex", false, "Treat delimiter as a regular expression"),
+            ArgSpec::bool("skip_empty", false, "Drop empty items"),
+        ],
+        input: Kind::Text,
+        output: Kind::List,
+        run: Runner::Sync(split),
+    },
+    OpDef {
+        name: "lines",
+        category: Category::Text,
+        description: "Split text into a list of lines (handles \\n and \\r\\n; drops a trailing empty line).",
+        args: &[ArgSpec::bool("skip_empty", false, "Drop blank lines")],
+        input: Kind::Text,
+        output: Kind::List,
+        run: Runner::Sync(lines),
+    },
+    OpDef {
+        name: "join",
+        category: Category::Text,
+        description: "Join a list into text.",
+        args: &[ArgSpec::text("delimiter", "\n", "Separator")],
+        input: Kind::List,
+        output: Kind::Text,
+        run: Runner::Sync(join),
+    },
+    OpDef {
+        name: "length",
+        category: Category::Text,
+        description: "Length: characters for text, bytes for bytes, items for lists/maps.",
+        args: &[],
+        input: Kind::Any,
+        output: Kind::Number,
+        run: Runner::Sync(length),
+    },
+    OpDef {
+        name: "rot13",
+        category: Category::Text,
+        description: "Caesar-rotate ASCII letters.",
+        args: &[ArgSpec::int("amount", 13, "Rotation amount")],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(rot13),
+    },
+    OpDef {
+        name: "prepend",
+        category: Category::Text,
+        description: "Add text to the start.",
+        args: &[ArgSpec::text_req("text", "Text to add")],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(|v, a| Ok(format!("{}{}", a.str("text"), v.into_text()?).into())),
+    },
+    OpDef {
+        name: "append",
+        category: Category::Text,
+        description: "Add text to the end.",
+        args: &[ArgSpec::text_req("text", "Text to add")],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(|v, a| Ok(format!("{}{}", v.into_text()?, a.str("text")).into())),
+    },
+    OpDef {
+        name: "format",
+        category: Category::Text,
+        description: "Fill a template: {} is the whole value; {key} / {0} pick map keys or list items.",
+        args: &[ArgSpec::text_req("template", "Template, e.g. \"host={}\"")],
+        input: Kind::Any,
+        output: Kind::Text,
+        run: Runner::Sync(|v, a| Ok(template(a.str("template"), &v, a.env())?.into())),
+    },
+    OpDef {
+        name: "fields",
+        category: Category::Text,
+        description: "Split into fields like awk: by runs of whitespace (default), or by a delimiter / regex.",
+        args: &[
+            ArgSpec::text("delimiter", "", "Field separator (empty = whitespace runs)"),
+            ArgSpec::bool("regex", false, "Treat delimiter as a regular expression"),
+        ],
+        input: Kind::Text,
+        output: Kind::List,
+        run: Runner::Sync(fields),
+    },
+    OpDef {
+        name: "substring",
+        category: Category::Text,
+        description: "Characters from start (inclusive) to end (exclusive; 0 = to the end), like cut -c. Negative counts from the end.",
+        args: &[ArgSpec::int("start", 0, "Start index"), ArgSpec::int("end", 0, "End index (0 = end)")],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(substring),
+    },
+];
+
+pub(crate) fn compile(pattern: &str) -> Result<Regex> {
+    Regex::new(pattern).map_err(|e| Error::Arg(format!("invalid regex: {e}")))
+}
+
+fn reverse(v: Value, _: &Args) -> Result<Value> {
+    Ok(match v {
+        Value::Bytes(mut b) => {
+            b.reverse();
+            Value::Bytes(b)
+        }
+        Value::List(mut l) => {
+            l.reverse();
+            Value::List(l)
+        }
+        other => Value::Text(other.into_text()?.chars().rev().collect()),
+    })
+}
+
+fn replace(v: Value, a: &Args) -> Result<Value> {
+    let s = v.into_text()?;
+    let pat = a.str("pattern");
+    let with = a.str("with");
+    let all = a.bool("all");
+    Ok(if a.bool("regex") {
+        let re = compile(pat)?;
+        if all { re.replace_all(&s, with).into_owned() } else { re.replace(&s, with).into_owned() }
+    } else if all {
+        s.replace(pat, with)
+    } else {
+        s.replacen(pat, with, 1)
+    }
+    .into())
+}
+
+fn regex_extract(v: Value, a: &Args) -> Result<Value> {
+    let s = v.into_text()?;
+    let re = compile(a.str("pattern"))?;
+    let g = a.int("group").max(0) as usize;
+    if g >= re.captures_len() {
+        return Err(Error::Arg(format!("pattern has no group {g}")));
+    }
+    Ok(Value::List(
+        re.captures_iter(&s).map(|c| c.get(g).map(|m| Value::from(m.as_str())).unwrap_or(Value::Null)).collect(),
+    ))
+}
+
+fn split(v: Value, a: &Args) -> Result<Value> {
+    let s = v.into_text()?;
+    let d = a.str("delimiter");
+    let parts: Vec<String> = if a.bool("regex") {
+        compile(d)?.split(&s).map(str::to_owned).collect()
+    } else if d.is_empty() {
+        s.chars().map(String::from).collect()
+    } else {
+        s.split(d).map(str::to_owned).collect()
+    };
+    let skip = a.bool("skip_empty");
+    Ok(Value::List(parts.into_iter().filter(|p| !skip || !p.is_empty()).map(Value::Text).collect()))
+}
+
+fn lines(v: Value, a: &Args) -> Result<Value> {
+    let s = v.into_text()?;
+    let skip = a.bool("skip_empty");
+    Ok(Value::List(s.lines().filter(|l| !skip || !l.trim().is_empty()).map(Value::from).collect()))
+}
+
+fn join(v: Value, a: &Args) -> Result<Value> {
+    let items = v.into_list()?;
+    let parts = items.into_iter().map(Value::into_text).collect::<Result<Vec<_>>>()?;
+    Ok(parts.join(a.str("delimiter")).into())
+}
+
+fn length(v: Value, _: &Args) -> Result<Value> {
+    Ok(Value::from(match &v {
+        Value::Bytes(b) => b.len(),
+        Value::List(l) => l.len(),
+        Value::Map(m) => m.len(),
+        Value::Text(s) => s.chars().count(),
+        _ => v.into_text()?.chars().count(),
+    }))
+}
+
+fn rot13(v: Value, a: &Args) -> Result<Value> {
+    let n = a.int("amount").rem_euclid(26) as u8;
+    let s = v.into_text()?;
+    Ok(s.chars()
+        .map(|c| match c {
+            'a'..='z' => ((c as u8 - b'a' + n) % 26 + b'a') as char,
+            'A'..='Z' => ((c as u8 - b'A' + n) % 26 + b'A') as char,
+            c => c,
+        })
+        .collect::<String>()
+        .into())
+}
+
+/// Expand placeholders: `{}` is the value, `{key}` / `{0}` / `{a.b}` pick from it,
+/// `{$var}` / `{$var.path}` read variables. `{{` and `}}` escape braces.
+pub(crate) fn template(tpl: &str, v: &Value, env: &crate::exec::Env) -> Result<String> {
+    let mut out = String::new();
+    let mut chars = tpl.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                out.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                out.push('}');
+            }
+            '{' => {
+                let mut key = String::new();
+                loop {
+                    match chars.next() {
+                        Some('}') => break,
+                        Some(c) => key.push(c),
+                        None => return Err(Error::Arg("unclosed { in template".into())),
+                    }
+                }
+                let picked = if let Some(var) = key.strip_prefix('$') {
+                    let (name, path) = var.split_once('.').unwrap_or((var, ""));
+                    let val = env.get(name).ok_or_else(|| Error::Arg(format!("unknown variable ${name}")))?;
+                    super::data::get_path(&val, path).cloned().unwrap_or(Value::Null)
+                } else if key.is_empty() {
+                    v.clone()
+                } else {
+                    super::data::get_path(v, &key).cloned().unwrap_or(Value::Null)
+                };
+                out.push_str(&picked.into_text()?);
+            }
+            c => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
+fn fields(v: Value, a: &Args) -> Result<Value> {
+    let s = v.into_text()?;
+    let d = a.str("delimiter");
+    let parts: Vec<Value> = if d.is_empty() {
+        s.split_whitespace().map(Value::from).collect()
+    } else if a.bool("regex") {
+        compile(d)?.split(&s).map(Value::from).collect()
+    } else {
+        s.split(d).map(Value::from).collect()
+    };
+    Ok(Value::List(parts))
+}
+
+fn substring(v: Value, a: &Args) -> Result<Value> {
+    let chars: Vec<char> = v.into_text()?.chars().collect();
+    let len = chars.len() as i64;
+    let norm = |i: i64| if i < 0 { (len + i).max(0) } else { i.min(len) } as usize;
+    let start = norm(a.int("start"));
+    let end = match a.int("end") {
+        0 => chars.len(),
+        e => norm(e),
+    };
+    Ok(Value::Text(if start < end { chars[start..end].iter().collect() } else { String::new() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::op;
+    use crate::Value;
+
+    fn list(items: &[&str]) -> Value {
+        Value::List(items.iter().map(|s| Value::from(*s)).collect())
+    }
+
+    #[test]
+    fn text_ops() {
+        assert_eq!(op("upper", "abc", &[]), Value::from("ABC"));
+        assert_eq!(op("reverse", "abc", &[]), Value::from("cba"));
+        assert_eq!(op("replace", "a1b22", &[("pattern", r"\d+".into()), ("with", "#".into())]), Value::from("a#b#"));
+        assert_eq!(
+            op("regex_extract", "k=1 j=2", &[("pattern", r"(\w)=(\d)".into()), ("group", 2i64.into())]),
+            list(&["1", "2"])
+        );
+        assert_eq!(op("split", "a,b,,c", &[("skip_empty", true.into())]), list(&["a", "b", "c"]));
+        assert_eq!(op("lines", "a\r\nb\n", &[]), list(&["a", "b"]));
+        assert_eq!(op("join", list(&["a", "b"]), &[("delimiter", "-".into())]), Value::from("a-b"));
+        assert_eq!(op("length", "héllo", &[]), Value::Int(5));
+        assert_eq!(op("rot13", "Hello", &[]), Value::from("Uryyb"));
+        assert_eq!(op("format", "x", &[("template", "<{}> {{}}".into())]), Value::from("<x> {}"));
+        assert_eq!(op("format", list(&["a", "b"]), &[("template", "{1}{0}".into())]), Value::from("ba"));
+    }
+
+    #[test]
+    fn fields_and_substring() {
+        assert_eq!(op("fields", "  a  b\tc ", &[]), list(&["a", "b", "c"]));
+        assert_eq!(op("fields", "a:b::c", &[("delimiter", ":".into())]), list(&["a", "b", "", "c"]));
+        assert_eq!(op("substring", "héllo", &[("start", Value::Int(1)), ("end", Value::Int(-1))]), Value::from("éll"));
+    }
+}

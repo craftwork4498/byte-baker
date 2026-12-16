@@ -1,0 +1,423 @@
+//! Recipe executor.
+//!
+//! A run produces `Ok(Some(value))`, `Ok(None)` when the record was dropped
+//! by `skip`/`where` (like a non-matching line in grep), or an error.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use futures::future::{LocalBoxFuture, try_join_all};
+
+use crate::ast::{Cond, Node, NodePath, Recipe, Slot};
+use crate::error::{Error, ExecError};
+use crate::registry::{Args, OpDef, Runner, registry};
+use crate::value::Value;
+
+/// Platform options for a run.
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub allow_net: bool,
+    /// Allow the `exec` operation to run local programs (CLI only).
+    pub allow_exec: bool,
+    /// DNS-over-HTTPS JSON endpoint.
+    pub doh_url: String,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { allow_net: true, allow_exec: false, doh_url: "https://cloudflare-dns.com/dns-query".into() }
+    }
+}
+
+/// Execution context shared by all operations and records in a run.
+#[derive(Clone)]
+pub struct Ctx(Rc<CtxInner>);
+
+struct CtxInner {
+    opts: Options,
+    http: reqwest::Client,
+}
+
+impl Default for Ctx {
+    fn default() -> Self {
+        Ctx::with_options(Options::default())
+    }
+}
+
+impl Ctx {
+    pub fn new(allow_net: bool) -> Self {
+        Ctx::with_options(Options { allow_net, ..Options::default() })
+    }
+
+    pub fn with_options(opts: Options) -> Self {
+        Ctx(Rc::new(CtxInner { opts, http: reqwest::Client::new() }))
+    }
+
+    pub fn allow_net(&self) -> bool {
+        self.0.opts.allow_net
+    }
+    pub fn allow_exec(&self) -> bool {
+        self.0.opts.allow_exec
+    }
+    pub fn doh_url(&self) -> &str {
+        &self.0.opts.doh_url
+    }
+    pub fn http(&self) -> &reqwest::Client {
+        &self.0.http
+    }
+}
+
+/// Metadata about the record being processed, exposed lazily as the
+/// built-in variables `$file`, `$name` (basename), `$line` and `$index`.
+#[derive(Debug, Clone)]
+pub struct RecordMeta {
+    pub file: Rc<str>,
+    pub line: Option<usize>,
+    pub index: usize,
+}
+
+impl RecordMeta {
+    fn get(&self, name: &str) -> Option<Value> {
+        Some(match name {
+            "file" => Value::Text(self.file.to_string()),
+            "name" => Value::Text(
+                std::path::Path::new(&*self.file)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| self.file.to_string()),
+            ),
+            "line" => Value::Int(self.line? as i64),
+            "index" => Value::Int(self.index as i64),
+            _ => return None,
+        })
+    }
+}
+
+/// Per-record variables: values set with `save("name")` (or by the host),
+/// then the record's [`RecordMeta`] built-ins, then run-wide globals
+/// (e.g. `bb run -v name=value`). Read with `$name` / `{$name}`.
+///
+/// Creating one per record costs a single allocation; built-ins are only
+/// materialised when read. `map` items and `fork` branches get a copy of the
+/// local variables, so writes inside them do not leak out (and concurrent
+/// items cannot race).
+#[derive(Debug, Clone, Default)]
+pub struct Env(Rc<EnvInner>);
+
+#[derive(Debug, Default)]
+struct EnvInner {
+    vars: RefCell<BTreeMap<String, Value>>,
+    meta: Option<RecordMeta>,
+    globals: Option<Rc<BTreeMap<String, Value>>>,
+}
+
+impl Env {
+    pub fn new(vars: impl IntoIterator<Item = (String, Value)>) -> Self {
+        Env(Rc::new(EnvInner { vars: RefCell::new(vars.into_iter().collect()), ..Default::default() }))
+    }
+
+    /// An environment for one record, sharing `globals` across records.
+    pub fn for_record(meta: RecordMeta, globals: Option<Rc<BTreeMap<String, Value>>>) -> Self {
+        Env(Rc::new(EnvInner { vars: RefCell::default(), meta: Some(meta), globals }))
+    }
+
+    pub fn get(&self, name: &str) -> Option<Value> {
+        if let Some(v) = self.0.vars.borrow().get(name) {
+            return Some(v.clone());
+        }
+        self.0
+            .meta
+            .as_ref()
+            .and_then(|m| m.get(name))
+            .or_else(|| self.0.globals.as_ref().and_then(|g| g.get(name).cloned()))
+    }
+
+    pub fn set(&self, name: &str, v: Value) {
+        self.0.vars.borrow_mut().insert(name.to_string(), v);
+    }
+
+    /// An independent copy of the local variables (built-ins and globals are shared).
+    pub fn fork(&self) -> Env {
+        Env(Rc::new(EnvInner {
+            vars: RefCell::new(self.0.vars.borrow().clone()),
+            meta: self.0.meta.clone(),
+            globals: self.0.globals.clone(),
+        }))
+    }
+}
+
+/// Result of running a recipe on one record: `None` means the record was dropped.
+pub type Outcome = Result<Option<Value>, ExecError>;
+
+/// Run a recipe against an input value with an empty environment.
+pub async fn run(recipe: &Recipe, input: Value, ctx: &Ctx) -> Outcome {
+    run_with(recipe, input, ctx, &Env::default()).await
+}
+
+/// Run a recipe against an input value with the given variables.
+///
+/// For many records, build a [`Plan`] once and call [`Plan::run`] instead.
+pub async fn run_with(recipe: &Recipe, input: Value, ctx: &Ctx, env: &Env) -> Outcome {
+    Plan::new(recipe)?.run(input, ctx, env).await
+}
+
+/// A recipe compiled for repeated execution: operations are resolved and
+/// constant arguments bound once, synchronous ops run inline without
+/// allocating futures, and node paths are only materialised for errors.
+pub struct Plan {
+    steps: Vec<PNode>,
+    uses_vars: bool,
+    is_sync: bool,
+}
+
+enum PNode {
+    Op(POp),
+    Disabled,
+    Skip,
+    Where(PCond),
+    If(Vec<(PCond, Vec<PNode>)>, Vec<PNode>),
+    Fork(Vec<Vec<PNode>>),
+    Map(Vec<PNode>, NodePath),
+    Filter(PCond, NodePath),
+    Try(Vec<PNode>, Vec<PNode>),
+}
+
+struct POp {
+    def: &'static OpDef,
+    /// Pre-bound arguments (when no argument comes from a variable).
+    bound: Option<Args>,
+    /// Literal arguments and variable bindings, for per-record binding.
+    literal: BTreeMap<String, Value>,
+    vars: Vec<(String, String)>,
+    path: NodePath,
+}
+
+struct PCond {
+    negate: bool,
+    steps: Vec<PNode>,
+}
+
+impl Plan {
+    /// Resolve and validate a recipe. Errors carry the failing node's path.
+    pub fn new(recipe: &Recipe) -> Result<Plan, ExecError> {
+        let mut uses_vars = false;
+        let steps = compile_list(&recipe.steps, &NodePath::root(), &mut uses_vars)?;
+        let is_sync = all_sync(&steps);
+        Ok(Plan { steps, uses_vars, is_sync })
+    }
+
+    /// True when no operation is asynchronous (network, exec): `run` then
+    /// completes on its first poll, so hosts can drive it without a runtime
+    /// (e.g. with `futures::FutureExt::now_or_never`).
+    pub fn is_sync(&self) -> bool {
+        self.is_sync
+    }
+
+    /// Whether the recipe reads or writes variables. Hosts can skip setting
+    /// `$file`/`$line`/... per record when it does not.
+    pub fn uses_vars(&self) -> bool {
+        self.uses_vars
+    }
+
+    pub async fn run(&self, input: Value, ctx: &Ctx, env: &Env) -> Outcome {
+        run_list(&self.steps, input, ctx, env).await
+    }
+}
+
+fn all_sync(nodes: &[PNode]) -> bool {
+    nodes.iter().all(|n| match n {
+        PNode::Op(op) => matches!(op.def.run, Runner::Sync(_)),
+        PNode::Disabled | PNode::Skip => true,
+        PNode::Where(c) | PNode::Filter(c, _) => all_sync(&c.steps),
+        PNode::If(branches, otherwise) => {
+            branches.iter().all(|(c, b)| all_sync(&c.steps) && all_sync(b)) && all_sync(otherwise)
+        }
+        PNode::Fork(branches) => branches.iter().all(|b| all_sync(b)),
+        PNode::Map(body, _) => all_sync(body),
+        PNode::Try(body, catch) => all_sync(body) && all_sync(catch),
+    })
+}
+
+fn compile_list(nodes: &[Node], path: &NodePath, uses_vars: &mut bool) -> Result<Vec<PNode>, ExecError> {
+    nodes.iter().enumerate().map(|(i, n)| compile_node(n, path.idx(i), uses_vars)).collect()
+}
+
+fn compile_cond(c: &Cond, path: NodePath, uses_vars: &mut bool) -> Result<PCond, ExecError> {
+    Ok(PCond { negate: c.negate, steps: compile_list(&c.steps, &path, uses_vars)? })
+}
+
+fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNode, ExecError> {
+    let fail = |e: Error| ExecError { path: path.clone(), op: node.label().to_string(), error: e };
+    Ok(match node {
+        Node::Op(call) if call.disabled => PNode::Disabled,
+        Node::Op(call) => {
+            let def = registry().lookup(&call.op).map_err(fail)?;
+            let text_uses_var = call.args.values().any(|v| matches!(v, Value::Text(t) if t.contains("{$")));
+            if !call.vars.is_empty() || text_uses_var || matches!(def.name, "save" | "load") {
+                *uses_vars = true;
+            }
+            let bound = if call.vars.is_empty() { Some(def.bind(&call.args).map_err(fail)?) } else { None };
+            PNode::Op(POp {
+                def,
+                bound,
+                literal: call.args.clone(),
+                vars: call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                path,
+            })
+        }
+        Node::Skip => PNode::Skip,
+        Node::Where { cond } => PNode::Where(compile_cond(cond, path.slot(Slot::Cond(0)), uses_vars)?),
+        Node::If { branches, otherwise } => PNode::If(
+            branches
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    Ok((
+                        compile_cond(&b.cond, path.slot(Slot::Cond(i)), uses_vars)?,
+                        compile_list(&b.body, &path.slot(Slot::Branch(i)), uses_vars)?,
+                    ))
+                })
+                .collect::<Result<_, ExecError>>()?,
+            compile_list(otherwise, &path.slot(Slot::Alt), uses_vars)?,
+        ),
+        Node::Fork { branches } => PNode::Fork(
+            branches
+                .iter()
+                .enumerate()
+                .map(|(i, b)| compile_list(b, &path.slot(Slot::Branch(i)), uses_vars))
+                .collect::<Result<_, ExecError>>()?,
+        ),
+        Node::Map { body } => PNode::Map(compile_list(body, &path.slot(Slot::Main), uses_vars)?, path),
+        Node::Filter { cond } => PNode::Filter(compile_cond(cond, path.slot(Slot::Cond(0)), uses_vars)?, path),
+        Node::Try { body, catch } => {
+            // `catch` may read $error.
+            PNode::Try(
+                compile_list(body, &path.slot(Slot::Main), uses_vars)?,
+                compile_list(catch, &path.slot(Slot::Alt), uses_vars)?,
+            )
+        }
+    })
+}
+
+/// Run an op: sync ops are called directly; async ops are awaited.
+async fn run_op(op: &POp, input: Value, ctx: &Ctx, env: &Env) -> Result<Value, ExecError> {
+    let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
+    let args = match &op.bound {
+        Some(a) => Args(a.0.clone(), env.clone()),
+        None => {
+            let mut given = op.literal.clone();
+            for (arg, var) in &op.vars {
+                let v = env
+                    .get(var)
+                    .ok_or_else(|| fail(Error::Arg(format!("unknown variable ${var} (for argument `{arg}`)"))))?;
+                given.insert(arg.clone(), v);
+            }
+            let mut a = op.def.bind(&given).map_err(fail)?;
+            a.1 = env.clone();
+            a
+        }
+    };
+    let input = input.coerce(op.def.input).map_err(fail)?;
+    match op.def.run {
+        Runner::Sync(f) => f(input, &args).map_err(fail),
+        Runner::Async(f) => f(input, args, ctx.clone()).await.map_err(fail),
+    }
+}
+
+async fn run_list(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcome {
+    let mut cur = input;
+    for node in nodes {
+        cur = match node {
+            PNode::Disabled => cur,
+            PNode::Skip => return Ok(None),
+            // Fast path: no future allocation for synchronous ops.
+            PNode::Op(op) if matches!(op.def.run, Runner::Sync(_)) => {
+                let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
+                match (&op.bound, op.def.run) {
+                    (Some(a), Runner::Sync(f)) => {
+                        let args = Args(a.0.clone(), env.clone());
+                        let input = cur.coerce(op.def.input).map_err(fail)?;
+                        f(input, &args).map_err(fail)?
+                    }
+                    _ => run_op(op, cur, ctx, env).await?,
+                }
+            }
+            PNode::Op(op) => run_op(op, cur, ctx, env).await?,
+            other => match run_control(other, cur, ctx, env).await? {
+                Some(v) => v,
+                None => return Ok(None),
+            },
+        };
+    }
+    Ok(Some(cur))
+}
+
+/// A condition that drops the record counts as false.
+async fn eval_cond(cond: &PCond, input: Value, ctx: &Ctx, env: &Env) -> Result<bool, ExecError> {
+    let v = run_list_boxed(&cond.steps, input, ctx, env).await?;
+    Ok(v.is_some_and(|v| v.truthy()) != cond.negate)
+}
+
+fn run_list_boxed<'a>(nodes: &'a [PNode], input: Value, ctx: &'a Ctx, env: &'a Env) -> LocalBoxFuture<'a, Outcome> {
+    Box::pin(run_list(nodes, input, ctx, env))
+}
+
+fn run_control<'a>(node: &'a PNode, input: Value, ctx: &'a Ctx, env: &'a Env) -> LocalBoxFuture<'a, Outcome> {
+    Box::pin(async move {
+        let fail =
+            |path: &NodePath, label: &str, e: Error| ExecError { path: path.clone(), op: label.into(), error: e };
+        match node {
+            PNode::Where(cond) => {
+                let keep = eval_cond(cond, input.clone(), ctx, env).await?;
+                Ok(keep.then_some(input))
+            }
+            PNode::If(branches, otherwise) => {
+                for (cond, body) in branches {
+                    if eval_cond(cond, input.clone(), ctx, env).await? {
+                        return run_list(body, input, ctx, env).await;
+                    }
+                }
+                run_list(otherwise, input, ctx, env).await
+            }
+            PNode::Fork(branches) => {
+                let futs = branches.iter().map(|b| {
+                    let env = env.fork();
+                    let input = input.clone();
+                    async move { run_list(b, input, ctx, &env).await }
+                });
+                // A branch that drops the record contributes null, keeping positions stable.
+                let vals = try_join_all(futs).await?;
+                Ok(Some(Value::List(vals.into_iter().map(|v| v.unwrap_or(Value::Null)).collect())))
+            }
+            PNode::Map(body, path) => {
+                let items = input.into_list().map_err(|e| fail(path, "map", e))?;
+                let futs = items.into_iter().map(|v| {
+                    let env = env.fork();
+                    async move { run_list(body, v, ctx, &env).await }
+                });
+                // Items that are dropped are removed: `map` doubles as filter-map.
+                let vals = try_join_all(futs).await?;
+                Ok(Some(Value::List(vals.into_iter().flatten().collect())))
+            }
+            PNode::Filter(cond, path) => {
+                let items = input.into_list().map_err(|e| fail(path, "filter", e))?;
+                let mut out = Vec::new();
+                for v in items {
+                    if eval_cond(cond, v.clone(), ctx, &env.fork()).await? {
+                        out.push(v);
+                    }
+                }
+                Ok(Some(Value::List(out)))
+            }
+            PNode::Try(body, catch) => match run_list(body, input.clone(), ctx, env).await {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    env.set("error", Value::Text(e.error.to_string()));
+                    run_list(catch, input, ctx, env).await
+                }
+            },
+            PNode::Op(_) | PNode::Disabled | PNode::Skip => unreachable!("handled in run_list"),
+        }
+    })
+}
