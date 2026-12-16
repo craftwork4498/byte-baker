@@ -16,27 +16,37 @@ The crates depend on each other at exactly the same version (`=0.1.0`), so a
 
 ## Making a release
 
-1. Bump `version` in `[workspace.package]` in the root `Cargo.toml`, and the
-   `=x.y.z` on the `bb-core` line in `[workspace.dependencies]` to match. The
-   test suite fails if they differ.
-2. If a dependency upgrade or new code needs a newer Rust, raise
-   `rust-version` in `[workspace.package]` too. The CI job "Minimum Rust
-   version" builds with exactly that version.
-3. Run `mise run release:check`. It packages each crate and builds it from the
-   packaged files, exactly as crates.io would.
-4. Commit, then tag and push:
+```sh
+mise run tag v0.2.0
+```
 
-   ```sh
-   git tag v0.2.0
-   git push origin main v0.2.0
-   ```
+This task:
+
+1. Checks that you're on `main` with a clean tree, not behind `origin`, and
+   that the tag doesn't exist yet.
+2. Sets the version in `Cargo.toml` (the workspace version and the `=x.y.z`
+   pin between the crates), `Cargo.lock`, and the dependency snippets in the
+   docs, then commits "Release v0.2.0". If the version is already 0.2.0, it
+   tags the current commit instead.
+3. Runs lint, the tests and `mise run release:check`, which packages each crate
+   and builds it from the packaged files exactly as crates.io would.
+4. Creates the tag, asks for confirmation, and pushes `main` and the tag in a
+   single atomic push.
+
+Use `--no-push` to stop after tagging (then
+`git push --atomic origin main v0.2.0` when ready), or `--yes` to skip the
+question.
+
+If a dependency upgrade or new code needs a newer Rust, raise `rust-version`
+in `[workspace.package]` before releasing. The CI job "Minimum Rust version"
+builds with exactly that version.
 
 The `Release` workflow (`.github/workflows/release.yml`) then:
 
 1. checks that the tag matches the version, runs lint and tests, and does a
    publishing dry run
-2. publishes all three crates with `cargo publish --workspace`, which publishes
-   them in dependency order
+2. publishes the three crates in dependency order, skipping any whose version
+   is already on crates.io
 3. creates a GitHub release with a Linux `bb` binary attached
 
 Versions on crates.io are permanent. A broken release can be *yanked*
@@ -52,8 +62,8 @@ token. There's no API token stored in GitHub. It can only be configured for
 crates that already exist, so the first release is published by hand:
 
 1. Create an API token at <https://crates.io/settings/tokens>, then run
-   `cargo login` and `cargo publish --workspace` from a clean checkout at
-   the release commit.
+   `cargo login` and `cargo publish --workspace` from a clean checkout of
+   `main`.
 2. On crates.io, for each of the three crates, open **Settings → Trusted
    Publishing** and add a GitHub publisher with:
    - owner `craftwork4498` and repository `byte-baker`
@@ -62,7 +72,9 @@ crates that already exist, so the first release is published by hand:
 3. In the GitHub repository, create an environment named `release`
    (**Settings → Environments**). To make every publish wait for your approval,
    add yourself as a required reviewer.
-4. Optionally, delete the API token from step 1.
+4. Run `mise run tag v0.1.0`. The workflow sees the crates are already
+   published, skips that step, and creates the GitHub release.
+5. Optionally, delete the API token from step 1.
 
 ## `bb build` and published crates
 

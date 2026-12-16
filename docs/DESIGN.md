@@ -50,7 +50,11 @@ The three published crates (package names above; library names stay `bb_core`,
 other with `=version`. A tag push runs `.github/workflows/release.yml`, which
 publishes them with `cargo publish --workspace` using crates.io Trusted
 Publishing, then attaches a Linux binary to a GitHub release. See
-`docs/book/src/releasing.md`. Each published crate has its own README (the
+`docs/book/src/releasing.md`. `mise run tag vX.Y.Z` (`.mise/tasks/tag`) does
+a release end to end: checks the branch and tree, bumps the version
+everywhere, commits, runs lint/tests/a publish dry run, tags, and pushes after
+confirmation. The workflow skips crates whose version is already on crates.io,
+so re-runs and the hand-published first release work. Each published crate has its own README (the
 `byte-baker-core` example is also a doctest) and excludes its `tests/`, which
 read files from elsewhere in the repo. The minimum Rust version is 1.88 (`if
 let` chains, and the floor several dependencies declare); a CI job builds the

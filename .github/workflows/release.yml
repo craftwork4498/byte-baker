@@ -50,11 +50,22 @@ jobs:
       - uses: jdx/mise-action@v5
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
-      # Publishes byte-baker-core, byte-baker and byte-baker-macros in
-      # dependency order (bb-web has publish = false).
-      - run: cargo publish --workspace
+      # In dependency order. Crates whose version is already on crates.io are
+      # skipped, so re-running after a partial failure works, and so does the
+      # first release (which has to be published by hand).
+      - name: Publish crates
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for crate in byte-baker-core byte-baker byte-baker-macros; do
+            if curl -fsS -o /dev/null -A "byte-baker-release (GitHub Actions)" \
+                "https://crates.io/api/v1/crates/$crate/$version"; then
+              echo "$crate $version is already published; skipping"
+            else
+              cargo publish --locked -p "$crate"
+            fi
+          done
 
   github-release:
     name: GitHub release

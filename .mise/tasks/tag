@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# usage_* variables are set by mise from the #USAGE lines.
+# shellcheck disable=SC2154
+#MISE description="Release: set the crate version, commit, tag and push (triggers the Release workflow)"
+#USAGE arg "<version>" help="New version, e.g. v0.2.0 or 0.2.0"
+#USAGE flag "-y --yes" help="Push without asking for confirmation"
+#USAGE flag "--no-push" help="Commit and tag locally, but don't push"
+#
+# Pushing the tag publishes to crates.io, which can't be undone, so this
+# refuses to run unless the tree is clean, on the default branch and not
+# behind origin, and it runs lint, tests and a publishing dry run first.
+set -euo pipefail
+
+die() { echo "tag: $*" >&2; exit 1; }
+
+version="${usage_version#v}"
+tag="v$version"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "'$usage_version' is not a version like 1.2.3"
+
+cd "$(git rev-parse --show-toplevel)"
+branch=$(git symbolic-ref --short HEAD)
+default=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)
+[[ "$branch" == "$default" ]] || die "on branch '$branch'; releases are made from '$default'"
+[[ -z "$(git status --porcelain)" ]] || die "the working tree has uncommitted changes"
+
+git fetch --quiet --tags origin "$default"
+[[ "$(git rev-list --count "HEAD..origin/$default")" == 0 ]] || die "behind origin/$default; pull first"
+git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "tag $tag already exists"
+
+current=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+if [[ "$version" != "$current" ]]; then
+  newest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)
+  [[ "$newest" == "$version" ]] || die "$version is older than the current version $current"
+
+  echo "==> Setting version $current -> $version"
+  sed -i -E \
+    -e "s/^version = \"[^\"]*\"/version = \"$version\"/" \
+    -e "s/(package = \"byte-baker[a-z-]*\".*version = \")=[^\"]*\"/\1=$version\"/" \
+    Cargo.toml
+  # Dependency snippets in the docs: "0.1" for 0.x, "2" from 1.0 on.
+  IFS=. read -r major minor _ <<<"${version%%-*}"
+  req=$([[ "$major" == 0 ]] && echo "0.$minor" || echo "$major")
+  sed -i -E "s/^(byte-baker[a-z-]* = )\"[^\"]*\"/\1\"$req\"/" crates/bb-macros/README.md docs/book/src/build.md
+  cargo update --workspace --quiet
+  git add Cargo.toml Cargo.lock crates/bb-macros/README.md docs/book/src/build.md
+  git commit --quiet -m "Release $tag"
+else
+  echo "==> Version is already $version; tagging the current commit"
+fi
+
+echo "==> Checking (lint, tests, publish dry run)"
+mise run lint
+mise run test
+mise run release:check
+
+git tag -a "$tag" -m "Release $tag"
+echo "==> Tagged $tag at $(git rev-parse --short HEAD)"
+
+if [[ -n "${usage_no_push:-}" && "${usage_no_push}" != "false" ]]; then
+  echo "Not pushed. When ready: git push --atomic origin $default $tag"
+  exit 0
+fi
+if [[ "${usage_yes:-false}" == "false" ]]; then
+  read -r -p "Push $default and $tag to origin? This publishes $version to crates.io. [y/N] " answer
+  if [[ ! "$answer" =~ ^[Yy]$ ]]; then
+    echo "Not pushed. To push later: git push --atomic origin $default $tag"
+    echo "To undo: git tag -d $tag$([[ "$version" != "$current" ]] && echo " && git reset --hard HEAD~1")"
+    exit 1
+  fi
+fi
+git push --atomic origin "$default" "$tag"
+echo "==> Pushed. Follow the release at: $(git remote get-url origin | sed 's/\.git$//')/actions"
