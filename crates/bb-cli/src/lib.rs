@@ -4,6 +4,7 @@
 //! recipe compiled into a standalone program (see `bb build` and the
 //! `bb-macros` crate).
 
+mod build;
 mod docs;
 mod embed;
 mod run;
@@ -52,7 +53,18 @@ enum Cmd {
         #[arg(long, value_name = "DIR", conflicts_with_all = ["name", "json"])]
         markdown: Option<PathBuf>,
     },
+    /// Compile a recipe into a standalone program (needs a Rust toolchain).
+    #[command(after_help = BUILD_HELP)]
+    Build(build::BuildArgs),
 }
+
+const BUILD_HELP: &str = r#"The program takes the same flags as `bb run` (every positional argument is an
+input), uses the flags on the recipe's `#!/usr/bin/env -S bb run ...` line as
+defaults, and shows the recipe's header comment in --help. `--print-recipe`
+prints the recipe it was built from.
+
+Example:
+  bb build examples/passcheck.bb && ./passcheck -j 16 wordlist.txt"#;
 
 const RUN_EXAMPLES: &str = r#"Variables: $file, $name (basename), $line, $index; $files with --slurp; $error in catch.
 Lists print one item per line (use --json for JSON).
@@ -81,6 +93,7 @@ pub fn main() -> ExitCode {
         Cmd::Check { recipe, fmt, write } => cmd_check(&recipe, fmt, write),
         Cmd::Ops { markdown: Some(dir), .. } => docs::write_markdown(&dir).map(|()| ExitCode::SUCCESS),
         Cmd::Ops { name, json, .. } => cmd_ops(name.as_deref(), json),
+        Cmd::Build(a) => build::cmd_build(a),
     };
     match res {
         Ok(code) => code,

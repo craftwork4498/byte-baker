@@ -52,18 +52,29 @@ pub fn run_embedded(e: Embedded) -> ExitCode {
         .version(env!("CARGO_PKG_VERSION"))
         // A user flag overrides the same flag from the recipe's defaults.
         .args_override_self(true)
-        .after_help(format!("Built with Byte Baker. Default flags: {}", e.default_args.join(" ")));
+        // The recipe is built in: positionals are inputs and there is no -e.
+        .mut_arg("args", |a| a.value_name("INPUT").help("Input files (default: stdin). `-` is stdin."))
+        .mut_arg("expr", |a| a.hide(true))
+        .after_help(match e.default_args {
+            [] => "Built with Byte Baker.".to_owned(),
+            d => format!("Built with Byte Baker. Default flags: {}", d.join(" ")),
+        });
     if let Some(first) = header.first() {
         cmd = cmd.about(first.to_string()).long_about(header.join("\n"));
     }
     let argv = std::iter::once(e.name.into())
         .chain(e.default_args.iter().map(|s| (*s).into()))
         .chain(std::env::args_os().skip(1));
-    let matches = cmd.get_matches_from::<_, std::ffi::OsString>(argv);
+    let matches = cmd.clone().get_matches_from::<_, std::ffi::OsString>(argv);
     let cli = match EmbeddedCli::from_arg_matches(&matches) {
         Ok(c) => c,
         Err(err) => err.exit(),
     };
+    if cli.run.expr.is_some() {
+        clap::Error::raw(clap::error::ErrorKind::ArgumentConflict, "-e/--expr can't be used: the recipe is built in\n")
+            .with_cmd(&cmd)
+            .exit();
+    }
     if cli.print_recipe {
         print!("{}", e.source);
         return ExitCode::SUCCESS;

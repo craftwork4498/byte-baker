@@ -205,3 +205,33 @@ fn markdown_reference_matches_book_summary() {
     assert!(index.contains("[`from_base64`](encoding.md#from_base64)"));
     assert!(!std::fs::read_to_string(d.join("math.md")).unwrap().contains("<op>"));
 }
+
+#[test]
+fn build_rejects_bad_recipe_before_cargo() {
+    let dir = tmpdir();
+    let recipe = dir.join("bad.bb");
+    std::fs::write(&recipe, "upper\n| no_such_op\n").unwrap();
+    let o = bb(&["build", recipe.to_str().unwrap()], b"");
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("bad.bb:2:3: unknown operation"));
+}
+
+/// Compiles a real program with cargo: slow, so run with `--ignored`.
+#[test]
+#[ignore]
+fn build_standalone_program() {
+    let dir = tmpdir();
+    let recipe = dir.join("shout.bb");
+    std::fs::write(&recipe, "#!/usr/bin/env -S bb run --lines\n# Shout each line.\nupper | format(\"{}!\")\n").unwrap();
+    let exe = dir.join("shout");
+    let o = bb(&["build", "--debug", "-q", recipe.to_str().unwrap(), "-o", exe.to_str().unwrap()], b"");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+
+    let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"a\nb\n").unwrap();
+    assert_eq!(child.wait_with_output().unwrap().stdout, b"A!\nB!\n");
+    let help = Command::new(&exe).arg("--help").output().unwrap();
+    assert!(stdout(&help).contains("Shout each line."));
+    let src = Command::new(&exe).arg("--print-recipe").output().unwrap();
+    assert_eq!(stdout(&src), std::fs::read_to_string(&recipe).unwrap());
+}
