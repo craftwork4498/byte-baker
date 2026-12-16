@@ -15,6 +15,8 @@ wasm32 target, plus [trunk](https://trunkrs.dev).
 mise install
 mise run test        # all native tests
 mise run lint        # fmt + clippy (native and wasm)
+mise run hooks       # install git pre-commit hooks (prek): fmt, clippy, tests, docs
+mise run check       # run every hook on all files
 mise run web         # dev server for the UI (hot reload)
 mise run web:build   # static site -> crates/bb-web/dist
 mise run cli -- ops  # run the CLI via cargo

@@ -2,6 +2,7 @@
 rust = { version = "1.100.1", targets = "wasm32-unknown-unknown", components = "clippy,rustfmt,rust-src" }
 "github:trunk-rs/trunk" = "latest"
 mdbook = "0.5"
+prek = "0.6"
 
 [env]
 RUST_BACKTRACE = "1"
@@ -16,11 +17,27 @@ run = "cargo test --workspace --exclude bb-web"
 
 [tasks.lint]
 description = "fmt check + clippy (native and wasm)"
-run = [
-  "cargo fmt --all --check",
-  "cargo clippy --workspace --exclude bb-web --all-targets -- -D warnings",
-  "cargo clippy -p bb-web --target wasm32-unknown-unknown -- -D warnings",
-]
+depends = ["lint:fmt", "lint:clippy", "lint:wasm"]
+
+[tasks."lint:fmt"]
+description = "Check formatting"
+run = "cargo fmt --all --check"
+
+[tasks."lint:clippy"]
+description = "clippy on the native crates"
+run = "cargo clippy --workspace --exclude bb-web --all-targets -- -D warnings"
+
+[tasks."lint:wasm"]
+description = "clippy on the web UI (wasm target)"
+run = "cargo clippy -p bb-web --target wasm32-unknown-unknown -- -D warnings"
+
+[tasks.hooks]
+description = "Install the git pre-commit hooks (prek)"
+run = "prek install"
+
+[tasks.check]
+description = "Run every pre-commit hook on all files"
+run = "prek run --all-files"
 
 [tasks.web]
 description = "Serve the web UI with hot reload"

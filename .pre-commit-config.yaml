@@ -1,0 +1,47 @@
+# Git hooks, run by prek (https://github.com/j178/prek), installed via mise.
+#   mise run hooks   # install into .git/hooks
+#   mise run check   # run everything on all files
+# Rust hooks call mise tasks so they use the pinned toolchain.
+repos:
+  - repo: builtin
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+      - id: check-merge-conflict
+      - id: check-toml
+      - id: check-yaml
+      - id: check-added-large-files
+
+  - repo: local
+    hooks:
+      - id: fmt
+        name: cargo fmt --check
+        entry: mise run lint:fmt
+        language: system
+        files: \.rs$
+        pass_filenames: false
+      - id: clippy
+        name: clippy (native)
+        entry: mise run lint:clippy
+        language: system
+        files: (\.rs|Cargo\.toml|Cargo\.lock)$
+        pass_filenames: false
+      - id: clippy-wasm
+        name: clippy (web UI, wasm)
+        entry: mise run lint:wasm
+        language: system
+        files: ^(crates/bb-(core|web)/|Cargo\.(toml|lock)$)
+        pass_filenames: false
+      - id: test
+        name: cargo test
+        entry: mise run test
+        language: system
+        files: (\.rs|\.bb|Cargo\.toml|Cargo\.lock)$|^docs/book/highlight-bb\.js$
+        pass_filenames: false
+      - id: docs
+        name: mdbook build
+        entry: mise run docs
+        language: system
+        files: ^(docs/|crates/bb-core/src/(registry|ops/))
+        pass_filenames: false
