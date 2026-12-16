@@ -1,5 +1,7 @@
 //! Built-in operations, grouped by category.
 
+pub mod bitwise;
+pub mod codecs;
 pub mod compress;
 pub mod data;
 pub mod encoding;
@@ -16,6 +18,8 @@ use crate::registry::OpDef;
 /// All operation groups; the registry is built from this.
 pub static ALL: &[&[OpDef]] = &[
     encoding::OPS,
+    codecs::OPS,
+    bitwise::OPS,
     text::OPS,
     hash::OPS,
     compress::OPS,

@@ -58,6 +58,42 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(unique),
     },
     OpDef {
+        name: "union",
+        category: Category::List,
+        description: "Items in any of the lists, in order of first appearance, without duplicates. Takes a list of lists, such as the output of fork.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(|v, _| set_op(v, SetOp::Union)),
+    },
+    OpDef {
+        name: "intersection",
+        category: Category::List,
+        description: "Items in every list, in the order of the first list, without duplicates. Takes a list of lists, such as the output of fork.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(|v, _| set_op(v, SetOp::Intersection)),
+    },
+    OpDef {
+        name: "difference",
+        category: Category::List,
+        description: "Items of the first list that are in none of the others, without duplicates. Takes a list of lists, such as the output of fork.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(|v, _| set_op(v, SetOp::Difference)),
+    },
+    OpDef {
+        name: "symmetric_difference",
+        category: Category::List,
+        description: "Items in exactly one of the lists, in order of first appearance. Takes a list of lists, such as the output of fork.",
+        args: &[],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(|v, _| set_op(v, SetOp::SymmetricDifference)),
+    },
+    OpDef {
         name: "sort",
         category: Category::List,
         description: "Sort a list. Numbers sort numerically, everything else by text; numeric=true parses text as numbers (like sort -n).",
@@ -141,6 +177,57 @@ fn unique(v: Value, _: &Args) -> Result<Value> {
         }
     }
     Ok(Value::List(out))
+}
+
+#[derive(Clone, Copy)]
+enum SetOp {
+    Union,
+    Intersection,
+    Difference,
+    SymmetricDifference,
+}
+
+fn set_op(v: Value, op: SetOp) -> Result<Value> {
+    use std::collections::{HashMap, HashSet};
+    // Items are compared by their JSON form, so 1 and "1" differ.
+    let key = |x: &Value| serde_json::to_string(x).unwrap_or_default();
+    let lists = v
+        .into_list()?
+        .into_iter()
+        .map(|l| l.into_list().map_err(|_| Error::op("expected a list of lists")))
+        .collect::<Result<Vec<_>>>()?;
+    let total = lists.len();
+    // How many lists each item appears in, and whether it is in the first.
+    let mut seen_in: HashMap<String, usize> = HashMap::new();
+    let mut in_first: HashSet<String> = HashSet::new();
+    let mut order: Vec<(String, Value)> = Vec::new();
+    for (i, list) in lists.into_iter().enumerate() {
+        let mut this: HashSet<String> = HashSet::new();
+        for x in list {
+            let k = key(&x);
+            if !this.insert(k.clone()) {
+                continue;
+            }
+            if i == 0 {
+                in_first.insert(k.clone());
+            }
+            let count = seen_in.entry(k.clone()).or_insert(0);
+            if *count == 0 {
+                order.push((k, x));
+            }
+            *count += 1;
+        }
+    }
+    let keep = |k: &str| {
+        let n = seen_in[k];
+        match op {
+            SetOp::Union => true,
+            SetOp::Intersection => n == total,
+            SetOp::Difference => n == 1 && in_first.contains(k),
+            SetOp::SymmetricDifference => n == 1,
+        }
+    };
+    Ok(Value::List(order.into_iter().filter(|(k, _)| keep(k)).map(|(_, x)| x).collect()))
 }
 
 fn cmp(a: &Value, b: &Value) -> Ordering {
@@ -238,6 +325,12 @@ mod tests {
         assert_eq!(op("last", ints(&[1, 2, 3]), &[]), Value::Int(3));
         assert_eq!(op("nth", ints(&[1, 2, 3]), &[("index", Value::Int(-2))]), Value::Int(2));
         assert!(try_op("first", ints(&[]), &[]).is_err());
+        let lists = Value::List(vec![ints(&[1, 2, 3, 2]), ints(&[3, 4, 2]), ints(&[2, 5, 3])]);
+        assert_eq!(op("union", lists.clone(), &[]), ints(&[1, 2, 3, 4, 5]));
+        assert_eq!(op("intersection", lists.clone(), &[]), ints(&[2, 3]));
+        assert_eq!(op("difference", lists.clone(), &[]), ints(&[1]));
+        assert_eq!(op("symmetric_difference", lists, &[]), ints(&[1, 4, 5]));
+        assert!(try_op("union", ints(&[1]), &[]).is_err());
         assert_eq!(
             op("slice", ints(&[1, 2, 3, 4]), &[("start", Value::Int(1)), ("end", Value::Int(-1))]),
             ints(&[2, 3])

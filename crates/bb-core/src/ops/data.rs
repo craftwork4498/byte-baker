@@ -112,18 +112,6 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(constant),
     },
     OpDef {
-        name: "xor",
-        category: Category::Data,
-        description: "XOR bytes with a repeating key.",
-        args: &[
-            ArgSpec::text_req("key", "Key"),
-            ArgSpec::choice("key_format", &["text", "hex"], "text", "How the key is written"),
-        ],
-        input: Kind::Bytes,
-        output: Kind::Bytes,
-        run: Runner::Sync(xor),
-    },
-    OpDef {
         name: "entropy",
         category: Category::Data,
         description: "Shannon entropy in bits per byte (0-8).",
@@ -247,23 +235,6 @@ fn constant(_: Value, a: &Args) -> Result<Value> {
     }
 }
 
-fn xor(v: Value, a: &Args) -> Result<Value> {
-    let key = match a.str("key_format") {
-        "hex" => data_encoding::HEXLOWER_PERMISSIVE
-            .decode(a.str("key").as_bytes())
-            .map_err(|e| Error::Arg(format!("invalid hex key: {e}")))?,
-        _ => a.str("key").as_bytes().to_vec(),
-    };
-    if key.is_empty() {
-        return Err(Error::Arg("key must not be empty".into()));
-    }
-    let mut b = v.into_bytes();
-    for (i, x) in b.iter_mut().enumerate() {
-        *x ^= key[i % key.len()];
-    }
-    Ok(Value::Bytes(b))
-}
-
 fn entropy(v: Value, _: &Args) -> Result<Value> {
     let b = v.into_bytes();
     if b.is_empty() {
@@ -299,10 +270,6 @@ mod tests {
 
     #[test]
     fn misc() {
-        assert_eq!(
-            op("xor", "AB", &[("key", "20".into()), ("key_format", "hex".into())]),
-            Value::Bytes(b"ab".to_vec())
-        );
         assert_eq!(op("entropy", "aaaa", &[]), Value::Float(0.0));
         assert_eq!(op("entropy", "ab", &[]), Value::Float(1.0));
         assert_eq!(op("const", "x", &[("value", "ff00".into()), ("as", "hex".into())]), Value::Bytes(vec![0xff, 0]));

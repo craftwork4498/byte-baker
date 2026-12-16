@@ -27,6 +27,18 @@ crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 regex = "1"
 percent-encoding = "2"
+idna = "1"
+sha3 = "0.12"
+shake = "0.1"
+blake2 = "0.11"
+blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
+ripemd = "0.2"
+md4 = "0.11"
+whirlpool = "0.11"
+sm3 = "0.5"
+hmac = "0.13"
+crc = "3.4"
+adler2 = "2"
 reqwest = { version = "0.13", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

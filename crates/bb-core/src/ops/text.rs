@@ -115,6 +115,22 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(rot13),
     },
     OpDef {
+        name: "rot47",
+        category: Category::Text,
+        description: "Rotate printable ASCII characters (! to ~) by 47, which also scrambles digits and punctuation. Applying it twice restores the text.",
+        args: &[],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(|v, _| {
+            Ok(Value::Text(
+                v.into_text()?
+                    .chars()
+                    .map(|c| if ('!'..='~').contains(&c) { (b'!' + (c as u8 - b'!' + 47) % 94) as char } else { c })
+                    .collect(),
+            ))
+        }),
+    },
+    OpDef {
         name: "prepend",
         category: Category::Text,
         description: "Add text to the start.",
@@ -348,6 +364,9 @@ mod tests {
         assert_eq!(op("join", list(&["a", "b"]), &[("delimiter", "-".into())]), Value::from("a-b"));
         assert_eq!(op("length", "héllo", &[]), Value::Int(5));
         assert_eq!(op("rot13", "Hello", &[]), Value::from("Uryyb"));
+        // Same as `tr '!-~' 'P-~!-O'`.
+        assert_eq!(op("rot47", "Hello, World! 123", &[]), Value::from("w6==@[ (@C=5P `ab"));
+        assert_eq!(op("rot47", op("rot47", "a~!z", &[]), &[]), Value::from("a~!z"));
         assert_eq!(op("format", "x", &[("template", "<{}> {{}}".into())]), Value::from("<x> {}"));
         assert_eq!(op("format", list(&["a", "b"]), &[("template", "{1}{0}".into())]), Value::from("ba"));
     }
