@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# Benchmark common text-processing jobs: the shell pipeline vs `bb run` with
+# the recipe vs the recipe compiled with `bb build`, each on one thread and
+# on all cores.
+#
+# Usage: bench/run.sh [TASK...]    (or: mise run bench [TASK...])
+#
+# TASK names are recipe names in bench/recipes (e.g. `grep sed-regex`);
+# with none, every recipe runs. Each recipe's header says what it compares:
+#   # shell: <the equivalent shell pipeline>
+#   # input: <its input, relative to the data directory>
+#   # compare: sorted      (optional: compare outputs sorted)
+# and its `#!/usr/bin/env -S bb run ...` line gives the bb flags.
+#
+# Environment:
+#   BENCH_LINES   lines of generated log data (default 1000000)
+#   BENCH_RUNS    timed runs per command (default 5)
+#   BENCH_WARMUP  untimed runs first (default 1)
+#
+# Results go to target/bench/results (hyperfine JSON and summary.md).
+set -euo pipefail
+trap 'echo "bench: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+OUT=$ROOT/target/bench
+DATA=$OUT/data
+BIN=$OUT/bin
+RES=$OUT/results
+LINES=${BENCH_LINES:-1000000}
+RUNS=${BENCH_RUNS:-5}
+WARMUP=${BENCH_WARMUP:-1}
+
+for tool in hyperfine jq awk sed grep sort; do
+  command -v "$tool" >/dev/null || { echo "bench: $tool is required (try: mise install)" >&2; exit 1; }
+done
+
+mkdir -p "$OUT"
+# One run at a time: a second run would regenerate the data under the first.
+if command -v flock >/dev/null; then
+  exec 9>"$OUT/.lock"
+  flock -n 9 || { echo "bench: another benchmark run is using $OUT; wait for it to finish" >&2; exit 1; }
+fi
+
+say() { printf '\033[1m==> %s\033[0m\n' "$*" >&2; }
+
+# ---------- recipes to run ----------
+recipes=()
+if (($#)); then
+  for name in "$@"; do
+    f=$ROOT/bench/recipes/$name.bb
+    [[ -f $f ]] || { echo "bench: no recipe bench/recipes/$name.bb" >&2; exit 1; }
+    recipes+=("$f")
+  done
+else
+  recipes=("$ROOT"/bench/recipes/*.bb)
+fi
+
+header() { sed -n "s/^# $2: //p" "$1" | head -1; }
+bb_flags() { sed -n '1s|^#!/usr/bin/env -S bb run *||p' "$1"; }
+
+# ---------- build ----------
+say "Building bb (release)"
+cargo build --release --quiet -p byte-baker --manifest-path "$ROOT/Cargo.toml"
+BB=$ROOT/target/release/bb
+
+mkdir -p "$BIN" "$RES"
+say "Compiling the recipes with bb build (the first build compiles the dependencies)"
+for f in "${recipes[@]}"; do
+  name=$(basename "$f" .bb)
+  "$BB" build --quiet --output "$BIN/$name" "$f"
+done
+
+# ---------- data ----------
+# Deterministic: the same seed and line count always give the same files.
+stamp="lines=$LINES v1"
+if [[ "$(cat "$DATA/.stamp" 2>/dev/null)" != "$stamp" ]]; then
+  say "Generating $LINES lines of access-log data"
+  rm -rf "$DATA"
+  mkdir -p "$DATA/files"
+  # Fields: $1 ip  $3 user  $6 method  $7 path  $9 status  $10 bytes  $11 seconds.
+  # IPs follow a power law, so a few are very common (for top-ips).
+  awk -v n="$LINES" -v jsonl="$DATA/access.jsonl" 'BEGIN {
+    srand(42)
+    split("GET POST PUT DELETE", methods, " ")
+    split("200 200 200 200 200 200 200 301 404 500 503", statuses, " ")
+    for (i = 1; i <= n; i++) {
+      k = int(1 / (rand() * 0.999 + 0.001))
+      ip = sprintf("10.%d.%d.%d", int(k / 65536) % 256, int(k / 256) % 256, k % 256)
+      user = "user" (int(rand() * 99000) + 1000)
+      t = int(i * 86400 / n)
+      time = sprintf("[16/Dec/2026:%02d:%02d:%02d +0000]", int(t / 3600), int(t / 60) % 60, t % 60)
+      method = methods[int(rand() * 4) + 1]
+      path = "/api/v1/item/" int(rand() * 5000)
+      status = statuses[int(rand() * 11) + 1]
+      bytes = int(rand() * 50000)
+      secs = sprintf("%.3f", rand() * 2)
+      printf "%s - %s %s \"%s %s HTTP/1.1\" %s %d %s\n", ip, user, time, method, path, status, bytes, secs
+      printf "{\"ip\":\"%s\",\"user\":\"%s\",\"method\":\"%s\",\"path\":\"%s\",\"status\":%s,\"bytes\":%d,\"seconds\":%s}\n", \
+        ip, user, method, path, status, bytes, secs > jsonl
+    }
+  }' > "$DATA/access.log"
+  for i in $(seq -w 1 200); do head -c 262144 /dev/urandom > "$DATA/files/f$i.bin"; done
+  echo "$stamp" > "$DATA/.stamp"
+fi
+cd "$DATA"
+
+# ---------- run ----------
+VARIANTS=("shell" "bb run, 1 thread" "bb run" "bb build, 1 thread" "bb build")
+failed=0
+tasks=()
+for f in "${recipes[@]}"; do
+  name=$(basename "$f" .bb)
+  shell=$(header "$f" shell)
+  input=$(header "$f" input)
+  compare=$(header "$f" compare)
+  flags=$(bb_flags "$f")
+  cmds=(
+    # Exit status 1 means "no match" to grep and friends, not failure.
+    "{ $shell; } || [ \$? = 1 ]"
+    "$BB run -t 1 $flags $f $input"
+    "$BB run $flags $f $input"
+    "$BIN/$name -t 1 $input"
+    "$BIN/$name $input"
+  )
+
+  # Every variant must print what the shell pipeline prints.
+  bash -c "${cmds[0]}" > "$RES/$name.expected"
+  for i in 1 2 3 4; do
+    bash -c "${cmds[$i]}" > "$RES/$name.actual"
+    if [[ $compare == sorted ]]; then
+      same() { cmp -s <(sort "$1") <(sort "$2"); }
+    else
+      same() { cmp -s "$1" "$2"; }
+    fi
+    if ! same "$RES/$name.expected" "$RES/$name.actual"; then
+      echo "bench: $name: '${VARIANTS[$i]}' prints something different from the shell pipeline:" >&2
+      diff <(head -c 100000 "$RES/$name.expected") <(head -c 100000 "$RES/$name.actual") | head -6 >&2 || true
+      failed=1
+    fi
+  done
+  rm -f "$RES/$name.actual"
+
+  say "$name: $shell"
+  args=()
+  # Keep each command's stderr, to explain a failure.
+  log=$RES/$name.stderr
+  : > "$log"
+  for i in "${!cmds[@]}"; do args+=(-n "${VARIANTS[$i]}" "{ ${cmds[$i]}; } 2>>$log"); done
+  # --output=pipe: grep (and others) take shortcuts when writing to /dev/null.
+  if ! hyperfine --shell=bash --output=pipe --style=none --warmup "$WARMUP" --runs "$RUNS" \
+    --export-json "$RES/$name.json" "${args[@]}" >/dev/null; then
+    echo "bench: $name failed; its stderr:" >&2
+    tail -20 "$log" >&2
+    exit 1
+  fi
+  tasks+=("$name")
+done
+
+# ---------- summary ----------
+cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
+{
+  echo "Byte Baker benchmarks: $LINES log lines ($(du -h access.log | cut -f1)), $RUNS runs each"
+  echo "$(nproc) CPUs${cpu:+, $cpu}; bb $("$BB" --version | cut -d' ' -f2)"
+  echo
+  echo "Mean wall-clock time; the last column compares the fastest bb variant with the shell."
+  echo
+  echo "| task | shell | bb run, 1 thread | bb run | bb build, 1 thread | bb build | fastest bb vs shell |"
+  echo "|------|------:|------:|------:|------:|------:|------:|"
+  for name in "${tasks[@]}"; do
+    jq -r --arg name "$name" '
+      def secs: if . < 0.01 then "\(. * 10000 | round / 10) ms" elif . < 0.1 then "\(. * 1000 | round) ms" else "\(. * 100 | round / 100) s" end;
+      (.results | map({key: .name, value: .summary.time_wall_clock.mean}) | from_entries) as $m
+      | ([$m["bb run, 1 thread"], $m["bb run"], $m["bb build, 1 thread"], $m["bb build"]] | min) as $best
+      | ($m["shell"] / $best) as $x
+      | "| \($name) | \($m["shell"] | secs) | \($m["bb run, 1 thread"] | secs) | \($m["bb run"] | secs) | \($m["bb build, 1 thread"] | secs) | \($m["bb build"] | secs) | "
+        + (if $x >= 1 then "\($x * 10 | round / 10)× faster" else "\(1 / $x * 10 | round / 10)× slower" end) + " |"
+    ' "$RES/$name.json"
+  done
+  echo
+  echo "Peak memory (resident set):"
+  echo
+  echo "| task | shell | bb run, 1 thread | bb run | bb build, 1 thread | bb build |"
+  echo "|------|------:|------:|------:|------:|------:|"
+  for name in "${tasks[@]}"; do
+    jq -r --arg name "$name" '
+      def mb: "\(. / 1048576 | round) MB";
+      (.results | map({key: .name, value: .summary.memory_peak_resident.max}) | from_entries) as $m
+      | "| \($name) | \($m["shell"] | mb) | \($m["bb run, 1 thread"] | mb) | \($m["bb run"] | mb) | \($m["bb build, 1 thread"] | mb) | \($m["bb build"] | mb) |"
+    ' "$RES/$name.json"
+  done
+  echo
+  echo "Shell commands per task:"
+  echo
+  for f in "${recipes[@]}"; do
+    # shellcheck disable=SC2016 # the backticks are Markdown
+    printf -- '- %s: `%s`\n' "$(basename "$f" .bb)" "$(header "$f" shell)"
+  done
+} | tee "$RES/summary.md"
+
+if ((failed)); then
+  echo "bench: some outputs differed from the shell pipeline (see above)" >&2
+  exit 1
+fi

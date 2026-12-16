@@ -3,6 +3,9 @@ rust = { version = "1.100.1", targets = "wasm32-unknown-unknown", components = "
 "github:trunk-rs/trunk" = "latest"
 mdbook = "0.5"
 prek = "0.6"
+# For `mise run bench`.
+hyperfine = "2"
+jq = "1.8"
 
 [env]
 RUST_BACKTRACE = "1"
@@ -44,6 +47,10 @@ run = [
 [tasks."release:check"]
 description = "Package and build every published crate as crates.io would (no upload)"
 run = "cargo publish --dry-run --workspace"
+
+[tasks.bench]
+description = "Benchmark bb against shell pipelines: bb run vs bb build, one thread vs all (args: task names)"
+run = "bash bench/run.sh"
 
 [tasks.hooks]
 description = "Install the git pre-commit hooks (prek)"
