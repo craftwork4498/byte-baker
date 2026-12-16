@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/bb-core", "crates/bb-cli"]
+members = ["crates/bb-core", "crates/bb-cli", "crates/bb-web"]
 default-members = ["crates/bb-core", "crates/bb-cli"]
 
 [workspace.package]
@@ -19,3 +19,5 @@ thiserror = "2"
 lto = true
 codegen-units = 1
 
+[profile.release.package.bb-web]
+opt-level = "z"

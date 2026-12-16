@@ -1,0 +1,16 @@
+[package]
+name = "bb-web"
+description = "Byte Baker web UI (Leptos CSR)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bb-core.workspace = true
+serde_json.workspace = true
+leptos = { version = "0.8", features = ["csr"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["DataTransfer", "DragEvent", "File", "FileList", "Blob", "HtmlInputElement", "HtmlTextAreaElement", "HtmlSelectElement", "Storage", "Window", "Location", "Navigator", "Clipboard", "Url", "HtmlAnchorElement", "BlobPropertyBag", "History"] }

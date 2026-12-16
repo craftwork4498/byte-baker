@@ -1,0 +1,367 @@
+//! Byte Baker web UI.
+
+mod panes;
+mod recipe;
+mod util;
+
+use std::time::Duration;
+
+use bb_core::{Category, ExecError, Node, NodePath, Recipe, Value, dsl, registry};
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+const STORAGE_KEY: &str = "byte-baker.recipe";
+
+const SAMPLE: &str = r#"# Sample: decode base64, then pretty-print JSON or hexdump binary
+trim
+from_base64
+if is_utf8 {
+  try {
+    json_parse
+    json_stringify(pretty=true)
+  }
+} else {
+  to_hex(delimiter=" ")
+}
+"#;
+
+/// What is being dragged.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Drag {
+    New(Node),
+    Move(NodePath),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    Text(String),
+    File { name: String, bytes: Vec<u8> },
+}
+
+impl Input {
+    fn to_value(&self) -> Value {
+        match self {
+            Input::Text(s) => Value::Text(s.clone()),
+            Input::File { bytes, .. } => Value::Bytes(bytes.clone()),
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Input::Text(_) => "input".into(),
+            Input::File { name, .. } => name.clone(),
+        }
+    }
+
+    /// Lines as `bb run --lines` would read them.
+    fn records(&self) -> Vec<Value> {
+        let bytes: &[u8] = match self {
+            Input::Text(s) => s.as_bytes(),
+            Input::File { bytes, .. } => bytes,
+        };
+        let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+        if bytes.is_empty() {
+            return vec![];
+        }
+        bytes
+            .split(|&b| b == b'\n')
+            .map(|l| {
+                let l = l.strip_suffix(b"\r").unwrap_or(l);
+                match std::str::from_utf8(l) {
+                    Ok(s) => Value::Text(s.to_string()),
+                    Err(_) => Value::Bytes(l.to_vec()),
+                }
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Output {
+    /// `Ok(None)`: the record was dropped by `where`/`skip`.
+    pub result: Result<Option<Value>, ExecError>,
+    /// In per-line mode: (records kept, records total, failing line).
+    pub lines: Option<(usize, usize, Option<usize>)>,
+    pub ms: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Recipe,
+    Script,
+}
+
+/// Shared UI state. All fields are arena signals, so this is `Copy`.
+#[derive(Clone, Copy)]
+pub struct St {
+    pub recipe: RwSignal<Recipe>,
+    pub input: RwSignal<Input>,
+    pub output: RwSignal<Option<Output>>,
+    pub running: RwSignal<bool>,
+    pub drag: RwSignal<Option<Drag>>,
+    pub hover_zone: RwSignal<Option<(NodePath, usize)>>,
+    pub tab: RwSignal<Tab>,
+    pub allow_net: RwSignal<bool>,
+    pub auto_run: RwSignal<bool>,
+    /// Run the recipe once per input line, like `bb run --lines`.
+    pub per_line: RwSignal<bool>,
+    run_gen: StoredValue<u64>,
+}
+
+impl St {
+    pub fn err_path(&self) -> Option<NodePath> {
+        self.output.with(|o| o.as_ref().and_then(|o| o.result.as_ref().err().map(|e| e.path.clone())))
+    }
+
+    pub fn edit(&self, f: impl FnOnce(&mut Recipe)) {
+        self.recipe.update(f);
+    }
+
+    /// Complete a drop into `list` at `idx`.
+    pub fn drop_at(&self, list: NodePath, idx: usize) {
+        match self.drag.get_untracked() {
+            Some(Drag::New(n)) => self.edit(|r| {
+                r.insert(&list, idx, n);
+            }),
+            Some(Drag::Move(from)) => self.edit(|r| {
+                r.move_node(&from, &list, idx);
+            }),
+            None => {}
+        }
+        self.drag.set(None);
+        self.hover_zone.set(None);
+    }
+
+    /// Run the recipe now (cancelling any in-flight result).
+    pub fn run_now(&self) {
+        let st = *self;
+        let generation = st.run_gen.get_value() + 1;
+        st.run_gen.set_value(generation);
+        let recipe = st.recipe.get_untracked();
+        let per_line = st.per_line.get_untracked();
+        let name = st.input.with_untracked(Input::name);
+        let records = if per_line { st.input.with_untracked(Input::records) } else { vec![] };
+        let input = if per_line { Value::Null } else { st.input.with_untracked(Input::to_value) };
+        let allow_net = st.allow_net.get_untracked();
+        st.running.set(true);
+        spawn_local(async move {
+            let ctx = bb_core::Ctx::new(allow_net);
+            let t0 = util::now_ms();
+            let vars = |line: Option<usize>| {
+                let mut v = vec![
+                    ("file".to_string(), Value::Text(name.clone())),
+                    ("name".to_string(), Value::Text(name.clone())),
+                    ("index".to_string(), Value::Int(line.unwrap_or(1) as i64)),
+                ];
+                if let Some(l) = line {
+                    v.push(("line".to_string(), Value::Int(l as i64)));
+                }
+                bb_core::Env::new(v)
+            };
+            let out = if per_line {
+                // Render exactly like the CLI: one output per line, lists one item per line.
+                let total = records.len();
+                let mut rendered = Vec::new();
+                let mut kept = 0;
+                let mut failure = None;
+                for (i, rec) in records.into_iter().enumerate() {
+                    match bb_core::run_with(&recipe, rec, &ctx, &vars(Some(i + 1))).await {
+                        Ok(Some(v)) => {
+                            kept += 1;
+                            rendered.extend(v.render_record(b"\n"));
+                            rendered.push(b'\n');
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            failure = Some((e, i + 1));
+                            break;
+                        }
+                    }
+                }
+                match failure {
+                    Some((e, line)) => Output { result: Err(e), lines: Some((kept, total, Some(line))), ms: 0.0 },
+                    None => {
+                        Output { result: Ok(Some(Value::Bytes(rendered))), lines: Some((kept, total, None)), ms: 0.0 }
+                    }
+                }
+            } else {
+                Output { result: bb_core::run_with(&recipe, input, &ctx, &vars(None)).await, lines: None, ms: 0.0 }
+            };
+            if st.run_gen.get_value() == generation {
+                st.output.set(Some(Output { ms: util::now_ms() - t0, ..out }));
+                st.running.set(false);
+            }
+        });
+    }
+}
+
+fn initial_recipe() -> Recipe {
+    [util::url_hash().recipe, util::local_get(STORAGE_KEY), Some(SAMPLE.to_string())]
+        .into_iter()
+        .flatten()
+        .find_map(|src| dsl::parse(&src).ok())
+        .unwrap_or_default()
+}
+
+#[component]
+fn App() -> impl IntoView {
+    let st = St {
+        recipe: RwSignal::new(initial_recipe()),
+        input: RwSignal::new(Input::Text("eyJoZWxsbyI6ICJ3b3JsZCIsICJuIjogWzEsIDIsIDNdfQ==".into())),
+        output: RwSignal::new(None),
+        running: RwSignal::new(false),
+        drag: RwSignal::new(None),
+        hover_zone: RwSignal::new(None),
+        tab: RwSignal::new(Tab::Recipe),
+        allow_net: RwSignal::new(true),
+        auto_run: RwSignal::new(true),
+        per_line: RwSignal::new(util::url_hash().per_line),
+        run_gen: StoredValue::new(0),
+    };
+
+    // Persist the recipe.
+    Effect::new(move |_| {
+        let src = st.recipe.with(dsl::print);
+        util::local_set(STORAGE_KEY, &src);
+        util::set_url_hash(&src, st.per_line.get());
+    });
+
+    // Debounced auto-run on any change to the recipe, input or settings.
+    Effect::new(move |_| {
+        st.recipe.track();
+        st.input.track();
+        st.allow_net.track();
+        st.per_line.track();
+        if !st.auto_run.get() {
+            return;
+        }
+        let generation = st.run_gen.get_value() + 1;
+        st.run_gen.set_value(generation);
+        set_timeout(
+            move || {
+                if st.run_gen.get_value() == generation {
+                    st.run_now();
+                }
+            },
+            Duration::from_millis(120),
+        );
+    });
+
+    view! {
+        <div class="app" class:dragging=move || st.drag.with(Option::is_some)
+            on:dragend=move |_| { st.drag.set(None); st.hover_zone.set(None); }>
+            <header>
+                <h1>"Byte Baker"</h1>
+                <span class="tagline">"build a recipe here, run it anywhere with " <code>"bb"</code></span>
+                <div class="spacer"></div>
+                <label title="Allow dns_lookup / http_* operations">
+                    <input type="checkbox" prop:checked=move || st.allow_net.get()
+                        on:change=move |ev| st.allow_net.set(event_target_checked(&ev)) />
+                    " network"
+                </label>
+                <label>
+                    <input type="checkbox" prop:checked=move || st.auto_run.get()
+                        on:change=move |ev| st.auto_run.set(event_target_checked(&ev)) />
+                    " auto-run"
+                </label>
+                <button on:click=move |_| st.run_now()>"Run ▶"</button>
+            </header>
+            <main>
+                <Palette st />
+                <section class="recipe-col">
+                    <div class="tabs">
+                        <button class:active=move || st.tab.get() == Tab::Recipe
+                            on:click=move |_| st.tab.set(Tab::Recipe)>"Recipe"</button>
+                        <button class:active=move || st.tab.get() == Tab::Script
+                            on:click=move |_| st.tab.set(Tab::Script)>"Script"</button>
+                        <div class="spacer"></div>
+                        <button class="subtle" title="Remove all steps"
+                            on:click=move |_| st.recipe.set(Recipe::default())>"Clear"</button>
+                    </div>
+                    {move || match st.tab.get() {
+                        Tab::Recipe => recipe::recipe_view(st).into_any(),
+                        Tab::Script => view! { <panes::ScriptPane st /> }.into_any(),
+                    }}
+                </section>
+                <section class="io-col">
+                    <panes::InputPane st />
+                    <panes::OutputPane st />
+                </section>
+            </main>
+        </div>
+    }
+}
+
+/// (label, description, constructor) for a control-flow palette entry.
+type ControlItem = (&'static str, &'static str, fn() -> Node);
+
+#[component]
+fn Palette(st: St) -> impl IntoView {
+    let filter = RwSignal::new(String::new());
+    let control: Vec<ControlItem> = vec![
+        ("if", "Branch on a condition (if / elif / else)", Node::empty_if),
+        ("fork", "Run branches on copies of the value; result is a list", Node::empty_fork),
+        ("map", "Run steps on each item of a list", Node::empty_map),
+        ("filter", "Keep list items where the condition is true", Node::empty_filter),
+        ("try", "Run steps; on error run the catch steps on the original value ($error is set)", Node::empty_try),
+        ("where", "Drop the record unless the condition holds (like grep)", Node::empty_where),
+        ("skip", "Drop the record (no output)", || Node::Skip),
+    ];
+
+    let item = move |label: &'static str,
+                     desc: &'static str,
+                     make: std::sync::Arc<dyn Fn() -> Node + Send + Sync>,
+                     control: bool| {
+        let make2 = make.clone();
+        view! {
+            <li class="op-item" class:control=control draggable="true" title=desc
+                on:dragstart=move |ev: leptos::ev::DragEvent| {
+                    if let Some(dt) = ev.data_transfer() { let _ = dt.set_data("text/plain", label); }
+                    st.drag.set(Some(Drag::New(make())));
+                }
+                on:dblclick=move |_| st.edit(|r| r.steps.push(make2()))>
+                {label}
+            </li>
+        }
+    };
+
+    view! {
+        <aside class="palette">
+            <input type="search" placeholder="Search operations…"
+                prop:value=move || filter.get()
+                on:input=move |ev| filter.set(event_target_value(&ev)) />
+            <div class="hint">"Drag into the recipe, or double-click to append."</div>
+            {move || {
+                let f = filter.get().to_lowercase();
+                let matches = |name: &str, desc: &str| f.is_empty() || name.contains(&f) || desc.to_lowercase().contains(&f);
+                let ctl: Vec<_> = control.iter()
+                    .filter(|(n, d, _)| matches(n, d))
+                    .map(|&(n, d, mk)| item(n, d, std::sync::Arc::new(mk), true))
+                    .collect();
+                let mut groups = vec![];
+                if !ctl.is_empty() {
+                    groups.push(view! { <div class="group"><h3>"Control flow"</h3><ul>{ctl}</ul></div> }.into_any());
+                }
+                for cat in Category::ALL {
+                    let ops: Vec<_> = registry().by_category(*cat)
+                        .filter(|o| matches(o.name, o.description))
+                        .map(|o| {
+                            let name = o.name;
+                            item(name, o.description, std::sync::Arc::new(move || Node::op(name)), false)
+                        })
+                        .collect();
+                    if !ops.is_empty() {
+                        groups.push(view! { <div class="group"><h3>{cat.to_string()}</h3><ul>{ops}</ul></div> }.into_any());
+                    }
+                }
+                groups
+            }}
+        </aside>
+    }
+}
+
+fn main() {
+    console_error_panic_hook::set_once();
+    mount_to_body(App);
+}

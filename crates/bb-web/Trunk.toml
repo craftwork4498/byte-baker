@@ -1,0 +1,5 @@
+[build]
+target = "index.html"
+dist = "dist"
+# Relative asset URLs so dist/ can be hosted under any path.
+public_url = "./"
