@@ -269,3 +269,64 @@ fn internal_dependency_versions_match_workspace() {
         assert!(line.contains(&format!("version = \"={}\"", env!("CARGO_PKG_VERSION"))), "out of date: {line}");
     }
 }
+
+#[test]
+fn threads_match_single_threaded_output() {
+    // Enough lines for many batches, with failing records spread through.
+    let mut input = String::new();
+    for i in 0..30_000 {
+        input.push_str(&if i % 7919 == 0 { "not hex\n".to_string() } else { format!("{i:04x}\n") });
+    }
+    let dir = tmpdir();
+    let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+    std::fs::write(&a, &input).unwrap();
+    std::fs::write(&b, "61\n62\n").unwrap();
+    let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+    let recipe = r#"from_hex | to_text | format("{$file}:{$line}:{$index}: {}")"#;
+    for args in [
+        vec!["--lines", "-k", "-e", recipe, a, b],
+        vec!["--lines", "-k", "--jsonl", "-e", recipe, a, b],
+        vec!["--lines", "-e", recipe, b, a, b],
+        vec!["-e", "sha256", a, b, a],
+    ] {
+        let run = |threads: &str| {
+            let mut full = vec!["run", "-t", threads];
+            full.extend(&args);
+            bb(&full, b"")
+        };
+        let one = run("1");
+        assert!(!one.stdout.is_empty(), "{args:?}");
+        for threads in ["2", "8"] {
+            let many = run(threads);
+            assert_eq!(many.status.code(), one.status.code(), "{args:?} with {threads} threads");
+            assert!(many.stdout == one.stdout, "{args:?}: output differs with {threads} threads");
+            assert_eq!(String::from_utf8_lossy(&many.stderr), String::from_utf8_lossy(&one.stderr), "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn threads_stream_records_as_they_arrive() {
+    // Batching must not hold back a record while the input is idle.
+    use std::io::BufRead;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))
+        .args(["run", "-t", "4", "--line-buffered", "--lines", "-e", "upper"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"first\n").unwrap();
+    stdin.flush().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let _ = tx.send(line.unwrap());
+        }
+    });
+    let first = rx.recv_timeout(std::time::Duration::from_secs(10));
+    drop(stdin);
+    child.wait().unwrap();
+    assert_eq!(first.as_deref(), Ok("FIRST"), "the first record waited for more input");
+}

@@ -1,13 +1,15 @@
 //! `bb run`: stream records from files/stdin through a recipe.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, mpsc};
 
 use anyhow::{Context, Result, bail};
-use bb_core::{Ctx, Env, Options, Outcome, Recipe, RecordMeta, Value, dsl};
+use bb_core::{Ctx, Env, Options, Outcome, Plan, Recipe, RecordMeta, Value, dsl};
 use futures::{Stream, StreamExt};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 
@@ -52,9 +54,14 @@ pub struct RunArgs {
     /// Emit one JSON object per record: {source, line, input, output|error}.
     #[arg(long, conflicts_with = "json")]
     pub jsonl: bool,
-    /// Number of records processed concurrently (output order is preserved).
+    /// Records in flight at once for recipes with network or exec steps
+    /// (output order is preserved).
     #[arg(short, long, default_value_t = 8)]
     pub jobs: usize,
+    /// Worker threads for other recipes (0: one per CPU; 1: no threads).
+    /// Output order is preserved.
+    #[arg(short = 't', long, default_value_t = 0)]
+    pub threads: usize,
     /// Report per-record errors and continue (exit code 2 if any failed).
     #[arg(short, long)]
     pub keep_going: bool,
@@ -74,7 +81,6 @@ pub struct RunArgs {
 
 /// One record read from an input.
 struct Item {
-    file: std::rc::Rc<str>,
     file_idx: usize,
     line: Option<usize>,
     index: usize,
@@ -90,20 +96,7 @@ fn parse_var(s: &str) -> Result<(String, String), String> {
 }
 
 /// `-v name=value` variables, shared by all records.
-type Globals = Option<std::rc::Rc<std::collections::BTreeMap<String, Value>>>;
-
-impl Item {
-    fn env(&self, globals: &Globals) -> Env {
-        Env::for_record(RecordMeta { file: self.file.clone(), line: self.line, index: self.index }, globals.clone())
-    }
-
-    fn location(&self) -> String {
-        match self.line {
-            Some(l) => format!("{}:{l}", self.file),
-            None => self.file.to_string(),
-        }
-    }
-}
+type Globals = Option<Rc<BTreeMap<String, Value>>>;
 
 fn display_name(p: &Path) -> String {
     if p == Path::new("-") { "<stdin>".into() } else { p.display().to_string() }
@@ -117,15 +110,10 @@ struct OpenInput {
     line: usize,
 }
 
-/// A processed record: the item, its JSON input (for --jsonl), and the result.
-type Done = (Item, Option<serde_json::Value>, Outcome);
-
 /// Lazily reads records: whole files, or delimiter-separated records.
 struct Source {
     queue: VecDeque<(usize, PathBuf)>,
     cur: Option<OpenInput>,
-    /// Display name of the current file, shared by its records.
-    cur_name: std::rc::Rc<str>,
     delim: Option<u8>,
     index: usize,
 }
@@ -153,16 +141,7 @@ impl Source {
                             Ok(s) => Value::Text(s),
                             Err(e) => Value::Bytes(e.into_bytes()),
                         };
-                        if **name != *self.cur_name {
-                            self.cur_name = name.as_str().into();
-                        }
-                        return Some(Ok(Item {
-                            file: self.cur_name.clone(),
-                            file_idx: *idx,
-                            line: Some(*line),
-                            index: self.index,
-                            value,
-                        }));
+                        return Some(Ok(Item { file_idx: *idx, line: Some(*line), index: self.index, value }));
                     }
                     Err(e) => return Some(Err(anyhow::Error::new(e).context(format!("reading {name}")))),
                 }
@@ -189,14 +168,8 @@ impl Source {
             };
             self.index += 1;
             return Some(
-                data.map(|d| Item {
-                    file: name.as_str().into(),
-                    file_idx: idx,
-                    line: None,
-                    index: self.index,
-                    value: Value::Bytes(d),
-                })
-                .with_context(|| format!("reading {name}")),
+                data.map(|d| Item { file_idx: idx, line: None, index: self.index, value: Value::Bytes(d) })
+                    .with_context(|| format!("reading {name}")),
             );
         }
     }
@@ -214,7 +187,7 @@ fn record_value(buf: Vec<u8>) -> Value {
 }
 
 /// (input index, display name, reader, current line number)
-type SyncInput = (usize, std::rc::Rc<str>, Box<dyn std::io::BufRead>, usize);
+type SyncInput = (usize, String, std::io::BufReader<Box<dyn std::io::Read + Send>>, usize);
 
 /// Synchronous counterpart of [`Source`] using std I/O, for recipes without
 /// async ops. Avoids the async runtime's per-read overhead.
@@ -247,30 +220,25 @@ impl Iterator for SyncSource {
                         }
                         *line += 1;
                         self.index += 1;
-                        let item = Item {
-                            file: name.clone(),
-                            file_idx: *idx,
-                            line: Some(*line),
-                            index: self.index,
-                            value: record_value(buf),
-                        };
+                        let item =
+                            Item { file_idx: *idx, line: Some(*line), index: self.index, value: record_value(buf) };
                         return Some(Ok(item));
                     }
                     Err(e) => return Some(Err(anyhow::Error::new(e).context(format!("reading {name}")))),
                 }
             }
             let (idx, path) = self.queue.pop_front()?;
-            let name: std::rc::Rc<str> = display_name(&path).into();
+            let name = display_name(&path);
             if self.delim.is_some() {
-                let reader: Box<dyn std::io::BufRead> = if path == Path::new("-") {
-                    Box::new(std::io::BufReader::with_capacity(1 << 16, std::io::stdin()))
+                let reader: Box<dyn std::io::Read + Send> = if path == Path::new("-") {
+                    Box::new(std::io::stdin())
                 } else {
                     match std::fs::File::open(&path) {
-                        Ok(f) => Box::new(std::io::BufReader::with_capacity(1 << 16, f)),
+                        Ok(f) => Box::new(f),
                         Err(e) => return Some(Err(anyhow::Error::new(e).context(format!("opening {name}")))),
                     }
                 };
-                self.cur = Some((idx, name, reader, 0));
+                self.cur = Some((idx, name, std::io::BufReader::with_capacity(1 << 16, reader), 0));
                 continue;
             }
             let data = if path == Path::new("-") {
@@ -281,16 +249,19 @@ impl Iterator for SyncSource {
             };
             self.index += 1;
             return Some(
-                data.map(|d| Item {
-                    file: name.clone(),
-                    file_idx: idx,
-                    line: None,
-                    index: self.index,
-                    value: Value::Bytes(d),
-                })
-                .with_context(|| format!("reading {name}")),
+                data.map(|d| Item { file_idx: idx, line: None, index: self.index, value: Value::Bytes(d) })
+                    .with_context(|| format!("reading {name}")),
             );
         }
+    }
+}
+
+impl SyncSource {
+    /// Whether the next record can be read without waiting on the OS. When it
+    /// can't, the parallel reader hands over what it has, so slow streams
+    /// (`tail -f | bb run ...`) aren't held back waiting for a full batch.
+    fn has_buffered(&self) -> bool {
+        self.cur.as_ref().is_some_and(|(_, _, r, _)| !r.buffer().is_empty())
     }
 }
 
@@ -362,6 +333,271 @@ impl Sink {
     }
 }
 
+/// How results are written; the same for every thread.
+#[derive(Clone, Copy)]
+struct Render {
+    jsonl: bool,
+    json: bool,
+    record_mode: bool,
+    sep: &'static [u8],
+}
+
+/// A record's result, ready to write: rendering happens on the thread that
+/// ran the record, so the writer only copies bytes.
+struct Rendered {
+    file_idx: usize,
+    /// Output bytes, or the JSONL line (which can accompany an error).
+    out: Option<Vec<u8>>,
+    /// The record's error, prefixed with its location.
+    error: Option<String>,
+    /// An input that couldn't be read: stops the run.
+    fatal: Option<anyhow::Error>,
+}
+
+impl Render {
+    fn record(&self, item: &Item, file: &str, input: Option<serde_json::Value>, outcome: Outcome) -> Rendered {
+        let mut r = Rendered { file_idx: item.file_idx, out: None, error: None, fatal: None };
+        if let Err(e) = &outcome {
+            r.error = Some(match item.line {
+                Some(l) => format!("{file}:{l}: {e}"),
+                None => format!("{file}: {e}"),
+            });
+        }
+        if self.jsonl {
+            // Skipped records produce no JSONL line.
+            if !outcome.as_ref().is_ok_and(Option::is_none) {
+                let mut rec = serde_json::Map::new();
+                rec.insert("source".into(), file.into());
+                if let Some(l) = item.line {
+                    rec.insert("line".into(), l.into());
+                }
+                if let Some(i) = input {
+                    rec.insert("input".into(), i);
+                }
+                match &outcome {
+                    Ok(Some(v)) => {
+                        rec.insert("output".into(), v.to_json());
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        rec.insert("error".into(), e.to_string().into());
+                    }
+                }
+                r.out = Some(format!("{}\n", serde_json::Value::Object(rec)).into_bytes());
+            }
+            return r;
+        }
+        if let Ok(Some(v)) = outcome {
+            let mut bytes = if self.json { v.render_json(false).into_bytes() } else { v.render_record(self.sep) };
+            if self.record_mode || self.json {
+                bytes.extend_from_slice(self.sep);
+            } else if !matches!(v, Value::Bytes(_)) && !bytes.ends_with(b"\n") {
+                bytes.push(b'\n');
+            }
+            r.out = Some(bytes);
+        }
+        r
+    }
+}
+
+/// Writes results in order and tracks failures.
+struct Out {
+    sink: Sink,
+    failed_files: Vec<bool>,
+    failed: usize,
+    keep_going: bool,
+}
+
+impl Out {
+    /// Write one result. `Some(code)` means stop now and exit with `code`.
+    fn handle(&mut self, r: Rendered) -> Result<Option<ExitCode>> {
+        if let Some(e) = r.fatal {
+            return Err(e);
+        }
+        if let Some(bytes) = r.out
+            && !self.sink.write(r.file_idx, &bytes)?
+        {
+            return Ok(Some(ExitCode::SUCCESS)); // stdout closed
+        }
+        if let Some(e) = r.error {
+            self.failed += 1;
+            self.failed_files[r.file_idx] = true;
+            self.sink.flush()?;
+            eprintln!("bb: {e}");
+            if !self.keep_going {
+                return Ok(Some(ExitCode::FAILURE));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Runs the recipe on records. Not `Send`: each thread builds its own.
+struct Worker {
+    plan: Plan,
+    ctx: Ctx,
+    globals: Globals,
+    /// Recipes that never touch variables share one empty environment.
+    shared_env: Option<Env>,
+    /// Display names of the inputs, by index (`$file`).
+    files: Vec<Rc<str>>,
+    render: Render,
+}
+
+impl Worker {
+    fn new(plan: Plan, ctx: Ctx, vars: &[(String, String)], files: &[String], render: Render) -> Worker {
+        let globals: Globals = (!vars.is_empty())
+            .then(|| Rc::new(vars.iter().map(|(k, v)| (k.clone(), Value::Text(v.clone()))).collect()));
+        let shared_env = (!plan.uses_vars()).then(Env::default);
+        let files = files.iter().map(|f| Rc::from(f.as_str())).collect();
+        Worker { plan, ctx, globals, shared_env, files, render }
+    }
+
+    fn record_env(&self, item: &Item) -> Env {
+        let meta = RecordMeta { file: self.files[item.file_idx].clone(), line: item.line, index: item.index };
+        Env::for_record(meta, self.globals.clone())
+    }
+
+    async fn run(&self, item: Item) -> Rendered {
+        let env = match &self.shared_env {
+            Some(e) => e.clone(),
+            None => self.record_env(&item),
+        };
+        self.run_in(item, env).await
+    }
+
+    async fn run_in(&self, mut item: Item, env: Env) -> Rendered {
+        let value = std::mem::replace(&mut item.value, Value::Null);
+        let input = (self.render.jsonl && item.line.is_some()).then(|| value.to_json());
+        let outcome = self.plan.run(value, &self.ctx, &env).await;
+        self.render.record(&item, &self.files[item.file_idx], input, outcome)
+    }
+
+    /// Run a record through a plan without async ops.
+    fn run_sync(&self, item: Item) -> Rendered {
+        use futures::FutureExt;
+        self.run(item).now_or_never().expect("a sync plan completes without waiting")
+    }
+}
+
+/// Records, or the error that ended the input.
+type Batch = Vec<Result<Item>>;
+
+/// Most records, and bytes, per batch handed to a worker thread.
+const BATCH_RECORDS: usize = 1024;
+const BATCH_BYTES: usize = 1 << 16;
+
+/// Run a sync recipe on `threads` worker threads. One thread reads records
+/// into numbered batches, the workers run and render them, and this thread
+/// writes them back in order. Returns `Some(code)` to stop early.
+/// What each worker thread needs to build its own [`Worker`].
+#[derive(Clone)]
+struct WorkerSetup {
+    recipe: Recipe,
+    opts: Options,
+    vars: Vec<(String, String)>,
+    files: Vec<String>,
+    render: Render,
+}
+
+fn run_parallel(threads: usize, setup: WorkerSetup, mut source: SyncSource, out: &mut Out) -> Result<Option<ExitCode>> {
+    let (work_tx, work_rx) = mpsc::sync_channel::<(u64, Batch)>(threads * 2);
+    let work_rx = Arc::new(Mutex::new(work_rx));
+    let (done_tx, done_rx) = mpsc::channel::<(u64, Vec<Rendered>)>();
+    // Bounds the batches between reader and writer (read but not yet
+    // written), so a slow record can't make the others pile up in memory.
+    let (permit_tx, permit_rx) = mpsc::sync_channel::<()>(threads * 4);
+
+    // The threads aren't joined: on an early exit the reader may be blocked
+    // on stdin, and leaving `main` ends the process anyway. Otherwise they
+    // finish once their channels close.
+    std::thread::Builder::new().name("bb-reader".into()).spawn(move || {
+        let mut seq = 0u64;
+        let mut send = |batch: Batch| {
+            let sent = permit_tx.send(()).is_ok() && work_tx.send((seq, batch)).is_ok();
+            seq += 1;
+            sent
+        };
+        let (mut batch, mut bytes) = (Vec::new(), 0);
+        while let Some(r) = source.next() {
+            let stop = r.is_err();
+            if let Ok(item) = &r {
+                bytes += match &item.value {
+                    Value::Text(t) => t.len(),
+                    Value::Bytes(b) => b.len(),
+                    _ => 16,
+                };
+            }
+            batch.push(r);
+            if stop || batch.len() >= BATCH_RECORDS || bytes >= BATCH_BYTES || !source.has_buffered() {
+                if !send(std::mem::take(&mut batch)) || stop {
+                    return;
+                }
+                bytes = 0;
+            }
+        }
+        if !batch.is_empty() {
+            send(batch);
+        }
+    })?;
+
+    for i in 0..threads {
+        let WorkerSetup { recipe, opts, vars, files, render } = setup.clone();
+        let (work_rx, done_tx) = (work_rx.clone(), done_tx.clone());
+        std::thread::Builder::new().name(format!("bb-worker-{i}")).spawn(move || {
+            let plan = Plan::new(&recipe).expect("the recipe compiled on the main thread");
+            let worker = Worker::new(plan, Ctx::with_options(opts), &vars, &files, render);
+            loop {
+                let next = work_rx.lock().map_err(drop).and_then(|rx| rx.recv().map_err(drop));
+                let Ok((seq, batch)) = next else { return };
+                let mut done: Vec<Rendered> = Vec::new();
+                for r in batch {
+                    let r = match r {
+                        Ok(item) => worker.run_sync(item),
+                        Err(e) => Rendered { file_idx: 0, out: None, error: None, fatal: Some(e) },
+                    };
+                    // Join plain outputs for the same file into one buffer,
+                    // so the writer handles a few writes per batch, not one per record.
+                    if let (Some(last), None, None) = (done.last_mut(), &r.error, &r.fatal)
+                        && last.error.is_none()
+                        && last.fatal.is_none()
+                        && last.file_idx == r.file_idx
+                    {
+                        if let Some(bytes) = r.out {
+                            last.out.get_or_insert_with(Vec::new).extend_from_slice(&bytes);
+                        }
+                        continue;
+                    }
+                    done.push(r);
+                }
+                if done_tx.send((seq, done)).is_err() {
+                    return;
+                }
+            }
+        })?;
+    }
+    drop(done_tx);
+
+    let mut pending: BTreeMap<u64, Vec<Rendered>> = BTreeMap::new();
+    let mut next = 0u64;
+    for (seq, done) in done_rx {
+        pending.insert(seq, done);
+        while let Some(done) = pending.remove(&next) {
+            for r in done {
+                if let Some(code) = out.handle(r)? {
+                    return Ok(Some(code));
+                }
+            }
+            let _ = permit_rx.recv();
+            next += 1;
+        }
+    }
+    if !pending.is_empty() {
+        bail!("a worker thread stopped unexpectedly");
+    }
+    Ok(None)
+}
+
 /// Run `a`. With `embedded`, the recipe is built in and every positional
 /// argument is an input.
 pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
@@ -398,131 +634,79 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
 
-    let ctx = Ctx::with_options(Options { allow_net: !a.no_net, allow_exec: a.allow_exec, doh_url: a.doh.clone() });
     let source = Source {
         queue: inputs.iter().cloned().enumerate().collect(),
         cur: None,
-        cur_name: "".into(),
         delim: record_mode.then_some(if a.null { 0 } else { b'\n' }),
         index: 0,
     };
 
-    let mut sink = if a.in_place || a.out_dir.is_some() {
+    let sink = if a.in_place || a.out_dir.is_some() {
         Sink::Files(vec![Vec::new(); inputs.len()])
     } else {
         let flush_each = a.line_buffered || std::io::stdout().is_terminal();
         Sink::Stdout { out: std::io::BufWriter::new(std::io::stdout().lock()), flush_each }
     };
 
-    let plan = bb_core::Plan::new(&recipe).map_err(|e| anyhow::anyhow!("{e}"))?;
-    // Recipes that never touch variables share one empty environment.
-    let shared_env = (!plan.uses_vars()).then(Env::default);
-    let plan = &plan;
-    let shared_env = &shared_env;
-    let ctx = &ctx;
-    let globals: Globals = (!a.vars.is_empty())
-        .then(|| std::rc::Rc::new(a.vars.iter().map(|(k, v)| (k.clone(), Value::Text(v.clone()))).collect()));
-    let user_vars = &globals;
-    let jsonl = a.jsonl;
-    let process = move |item: Item| async move {
-        let env = match shared_env {
-            Some(e) => e.clone(),
-            None => item.env(user_vars),
-        };
-        let input = (jsonl && item.line.is_some()).then(|| item.value.to_json());
-        let outcome: Outcome = plan.run(item.value.clone(), ctx, &env).await;
-        (item, input, outcome)
+    let plan = Plan::new(&recipe).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let render = Render { jsonl: a.jsonl, json: a.json, record_mode, sep };
+    let files: Vec<String> = inputs.iter().map(|p| display_name(p)).collect();
+    let opts = Options { allow_net: !a.no_net, allow_exec: a.allow_exec, doh_url: a.doh.clone() };
+    let mut out = Out { sink, failed_files: vec![false; inputs.len()], failed: 0, keep_going: a.keep_going };
+    let threads = match a.threads {
+        0 => std::thread::available_parallelism().map_or(1, usize::from),
+        n => n,
     };
+    // Threads pay off for CPU-bound (sync) recipes over many records. Network
+    // and exec steps are I/O-bound and already overlap with -j.
+    let parallel = threads > 1 && plan.is_sync() && !a.slurp && (record_mode || inputs.len() > 1);
 
-    let mut stream: Pin<Box<dyn Stream<Item = Result<Done>>>> =
-        if a.slurp {
+    if parallel {
+        let source = SyncSource { queue: source.queue, cur: None, delim: source.delim, index: 0 };
+        let setup = WorkerSetup { recipe, opts, vars: a.vars.clone(), files, render };
+        if let Some(code) = run_parallel(threads, setup, source, &mut out)? {
+            return Ok(code);
+        }
+    } else {
+        // A slurped run is one record with no file of its own ($files lists them).
+        let files = if a.slurp { vec![String::new()] } else { files };
+        let worker = Worker::new(plan, Ctx::with_options(opts), &a.vars, &files, render);
+        let worker = &worker;
+        let mut stream: Pin<Box<dyn Stream<Item = Result<Rendered>>>> = if a.slurp {
             let items: Vec<Item> = source.into_stream().collect::<Vec<_>>().await.into_iter().collect::<Result<_>>()?;
             let files: Vec<Value> = inputs.iter().map(|p| Value::Text(display_name(p))).collect();
             let value = Value::List(items.into_iter().map(|i| i.value).collect());
-            let item = Item { file: "".into(), file_idx: 0, line: None, index: 1, value };
+            let item = Item { file_idx: 0, line: None, index: 1, value };
             let one = async move {
-                let env = item.env(user_vars);
+                let env = worker.record_env(&item);
                 env.set("files", Value::List(files));
-                let outcome = plan.run(item.value.clone(), ctx, &env).await;
-                Ok((item, None, outcome))
+                Ok(worker.run_in(item, env).await)
             };
             Box::pin(futures::stream::once(one))
-        } else if plan.is_sync() {
+        } else if worker.plan.is_sync() {
             // No async ops: read with std I/O and complete each record immediately.
-            use futures::FutureExt;
             let sync_source = SyncSource { queue: source.queue, cur: None, delim: source.delim, index: 0 };
-            Box::pin(futures::stream::iter(sync_source.map(move |r| {
-                r.map(|item| process(item).now_or_never().expect("a sync plan completes without waiting"))
-            })))
+            Box::pin(futures::stream::iter(sync_source.map(move |r| r.map(|item| worker.run_sync(item)))))
         } else {
             Box::pin(
                 source
                     .into_stream()
                     .map(move |r| async move {
                         match r {
-                            Ok(item) => Ok(process(item).await),
+                            Ok(item) => Ok(worker.run(item).await),
                             Err(e) => Err(e),
                         }
                     })
                     .buffered(a.jobs.max(1)),
             )
         };
-
-    let mut failed_files = vec![false; inputs.len()];
-    let mut failed = 0usize;
-    while let Some(res) = stream.next().await {
-        let (item, input, outcome) = res?;
-        if jsonl {
-            let mut rec = serde_json::Map::new();
-            rec.insert("source".into(), item.file.to_string().into());
-            if let Some(l) = item.line {
-                rec.insert("line".into(), l.into());
+        while let Some(res) = stream.next().await {
+            if let Some(code) = out.handle(res?)? {
+                return Ok(code);
             }
-            if let Some(i) = input {
-                rec.insert("input".into(), i);
-            }
-            match &outcome {
-                Ok(Some(v)) => {
-                    rec.insert("output".into(), v.to_json());
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    rec.insert("error".into(), e.to_string().into());
-                }
-            }
-            if outcome.as_ref().is_ok_and(Option::is_none) {
-                // Skipped records produce no JSONL line.
-            } else if !sink.write(item.file_idx, format!("{}\n", serde_json::Value::Object(rec)).as_bytes())? {
-                return Ok(ExitCode::SUCCESS);
-            }
-        }
-        let v = match outcome {
-            Ok(Some(v)) => v,
-            Ok(None) => continue,
-            Err(e) => {
-                failed += 1;
-                failed_files[item.file_idx] = true;
-                sink.flush()?;
-                eprintln!("bb: {}: {e}", item.location());
-                if a.keep_going {
-                    continue;
-                }
-                return Ok(ExitCode::FAILURE);
-            }
-        };
-        if jsonl {
-            continue;
-        }
-        let mut bytes = if a.json { v.render_json(false).into_bytes() } else { v.render_record(sep) };
-        if record_mode || a.json {
-            bytes.extend_from_slice(sep);
-        } else if !matches!(v, Value::Bytes(_)) && !bytes.ends_with(b"\n") {
-            bytes.push(b'\n');
-        }
-        if !sink.write(item.file_idx, &bytes)? {
-            return Ok(ExitCode::SUCCESS);
         }
     }
+    let Out { mut sink, failed_files, failed, .. } = out;
     sink.flush()?;
 
     if let Sink::Files(bufs) = sink {

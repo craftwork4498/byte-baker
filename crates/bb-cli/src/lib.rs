@@ -3,6 +3,16 @@
 //! The binary is a thin wrapper around [`main`]. [`run_embedded`] runs a
 //! recipe compiled into a standalone program (see `bb build` and the
 //! `bb-macros` crate).
+//!
+//! With the default `mimalloc` feature, this crate sets mimalloc as the
+//! global allocator.
+
+/// Records are read on one thread and freed on another when `bb run` uses
+/// worker threads; mimalloc handles that several times faster than glibc's
+/// malloc. Turn off the `mimalloc` feature to keep the system allocator.
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod build;
 mod docs;

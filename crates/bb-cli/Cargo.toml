@@ -27,3 +27,11 @@ futures.workspace = true
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "fs"] }
 anyhow = "1"
+# The default allocator: glibc malloc slows multi-threaded runs to a crawl when
+# records are allocated on one thread and freed on another.
+mimalloc = { version = "0.1", default-features = false, optional = true }
+
+[features]
+default = ["mimalloc"]
+## Use mimalloc as the global allocator (in `bb` and programs from `bb build`).
+mimalloc = ["dep:mimalloc"]

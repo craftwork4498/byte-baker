@@ -26,6 +26,9 @@ bb run -l -e 'where jq(r#".level == "error""#) | jq(".msg")' app.jsonl
 # Edit files in place, like sed -i (files with any error are left untouched)
 bb run -i -l -e 'replace(r"\s+$", with="")' src/*.txt
 
+# CPU-bound recipes use every core (-t 1 for one thread); output stays in order
+bb run -l -e 'hash(algorithm="sha3-256")' wordlist.txt
+
 # Run a recipe file; 20 records at a time for network-bound steps
 bb run -j 20 -l examples/dns.bb domains.txt
 
@@ -41,6 +44,13 @@ the operations.
 The [Byte Baker book](https://craftwork4498.github.io/byte-baker/book/) covers
 the recipe language, the CLI, translations of grep/sed/awk/xargs idioms, jq
 filters and the full operation reference.
+
+## Features
+
+- `mimalloc` (default): use mimalloc as the global allocator. It makes
+  multi-threaded runs several times faster than glibc's malloc. Without it
+  (`--no-default-features`) `bb` uses the system allocator. Programs from
+  `bb build` get the same allocator, because the library crate sets it.
 
 ## Safety
 

@@ -19,9 +19,20 @@ bb ops --markdown DIR         # write the operation reference used by these docs
 | `-0`, `--null` | one NUL-separated item |
 | `-s`, `--slurp` | everything: one list of all lines or files, run once |
 
-Records are read lazily and processed up to `-j` at a time (default 8).
-Output keeps the input order, and memory stays bounded however big the
-input is.
+Records are read lazily, and output always keeps the input order. Memory
+stays bounded however big the input is.
+
+- Recipes made only of synchronous operations (everything except network
+  operations and `exec`) **use every CPU core**. One thread reads records
+  in batches, worker threads run the recipe, and the results are written in
+  order. `-t N` sets the number of worker threads (default: one per CPU;
+  `-t 1` runs everything on one thread).
+- Recipes with network or `exec` steps spend their time waiting, not
+  computing. They run up to `-j` records at a time (default 8) on one thread.
+
+Batching doesn't delay a slow stream: a record is handed on as soon as the
+input pauses, so `tail -f log | bb run --line-buffered -l ...` prints each
+line as it arrives.
 
 ## Output
 
@@ -64,11 +75,14 @@ flags as `bb run`. See [Standalone programs](build.md).
 Before running, a recipe is compiled into a plan: operations are looked up
 and constant arguments bound once. Recipes that only use synchronous
 operations (anything except network and `exec`) take a fast path that
-doesn't use the async runtime. As a rough guide, on 2 million lines:
+doesn't use the async runtime, and runs on every core. As a rough guide, on
+2 million lines (80 MB) with 12 cores:
 
-| Task | `bb` | awk |
-|------|------|-----|
-| `upper` every line | 0.52 s | 0.85 s |
-| `where contains("ERROR") \| upper` | 0.55 s | 0.27 s |
-| `fields \| get("2") \| math("*", 2)` | 0.81 s | 0.43 s |
-| `format("{$file}:{$line}: {}")` | 0.92 s | 0.47 s |
+| Task | `bb` | `bb -t 1` | awk |
+|------|------|-----------|-----|
+| `upper` every line | 0.18 s | 0.62 s | 1.40 s |
+| `where contains("user1") \| upper` | 0.20 s | 0.59 s | 0.36 s |
+| `fields \| get("0") \| math("*", 2)` | 0.20 s | 0.85 s | 0.41 s |
+| `format("{$file}:{$line}: {}")` | 0.22 s | 0.73 s | 0.42 s |
+| `sha256` every line | 0.21 s | 0.54 s | |
+| `hash(algorithm="sha3-512") \| to_base85` | 0.34 s | 1.94 s | |

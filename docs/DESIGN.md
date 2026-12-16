@@ -133,9 +133,20 @@ enum Runner {
 - `Args` holds named `Value`s, already checked and filled with defaults before the
   op runs. Ops read them with typed helpers (`args.str("delimiter")`).
 - Async exists for network ops. Futures are `!Send` (`LocalBoxFuture`) because
-  browser futures are `!Send`. The CLI runs a single-threaded tokio runtime and
-  gets concurrency from `buffered(jobs)` across records, which keeps output in
-  order and fits network-bound bulk work.
+  browser futures are `!Send`. For recipes with async ops, the CLI runs a
+  single-threaded tokio runtime and gets concurrency from `buffered(jobs)`
+  across records, which keeps output in order and fits network-bound bulk work.
+- **Multi-core.** Sync recipes (the common, CPU-bound case) run on `-t N`
+  worker threads, one per CPU by default. `Plan`, `Ctx` and `Env` hold `Rc`s,
+  so nothing is shared between threads: each worker compiles its own plan from
+  the `Recipe`. A reader thread cuts the input into numbered batches (up to
+  1024 records or 64 KB, and early whenever its buffer drains, so a slow
+  stream isn't held back). Workers run and render whole batches, joining
+  plain outputs into one buffer, and the main thread writes batches back in
+  order. A bounded permit channel caps the batches in flight, so memory stays
+  flat. The `bb` binary uses mimalloc (a default feature of `bb-cli`): with
+  glibc malloc, freeing on one thread what another allocated made 12 threads
+  *slower* than one.
 
 ### MVP operation set
 
@@ -307,7 +318,8 @@ bb ops [--json] [NAME]           # list / describe operations
 | `-o, --out-dir DIR` | write each file's result to `DIR/<name><--ext>` |
 | `--json` | print outputs as compact JSON |
 | `--jsonl` | emit `{source, line, input, output\|error}` records |
-| `-j, --jobs N` | records processed concurrently (default 8); output order is kept |
+| `-t, --threads N` | worker threads for sync recipes (default: one per CPU; `-t 1` for none); output order is kept |
+| `-j, --jobs N` | records in flight at once for recipes with network or `exec` steps (default 8); output order is kept |
 | `-k, --keep-going` | report per-record errors and continue (exit code 2 if any failed) |
 | `--line-buffered` | flush after every record (automatic on a terminal) |
 | `--no-net` / `--allow-exec` | disable network ops / enable `exec` |
@@ -426,11 +438,10 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 3. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV, magic/auto-detect.
 4. Streaming mode for line-oriented recipes on huge inputs.
 5. Shareable links (recipe compressed into the URL fragment, already partly in place).
-6. Native parallelism across threads for CPU-heavy bulk jobs.
 
 ## Implementation status (2026-12-16)
 
-Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
+Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bb run` for sync recipes (`-t`, with mimalloc), CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
 `to_number`, `compare`, `raw_deflate`/`raw_inflate`), the AST with
 path-addressed editing, the DSL parser and printer (with round-trip tests),
