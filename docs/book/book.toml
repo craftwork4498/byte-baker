@@ -10,3 +10,4 @@ build-dir = "book"
 [output.html]
 default-theme = "navy"
 preferred-dark-theme = "navy"
+additional-js = ["highlight-bb.js"]

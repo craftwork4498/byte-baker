@@ -235,3 +235,14 @@ fn build_standalone_program() {
     let src = Command::new(&exe).arg("--print-recipe").output().unwrap();
     assert_eq!(stdout(&src), std::fs::read_to_string(&recipe).unwrap());
 }
+
+/// The mdbook's highlight.js language hard-codes the DSL keywords.
+#[test]
+fn book_highlighter_knows_all_keywords() {
+    let js = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/book/highlight-bb.js")).unwrap();
+    let line = js.lines().find(|l| l.contains("var KEYWORDS")).unwrap();
+    let words: Vec<&str> = line.split('\'').nth(1).unwrap().split(' ').collect();
+    let mut expected: Vec<&str> = bb_core::dsl::KEYWORDS.to_vec();
+    expected.push("not");
+    assert_eq!(words, expected);
+}
