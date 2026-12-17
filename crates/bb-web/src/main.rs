@@ -207,12 +207,16 @@ impl St {
                 let mut kept = Vec::new();
                 let mut failure = None;
                 for (i, rec) in records.into_iter().enumerate() {
-                    match bb_core::run_with(&head, rec, &ctx, &vars(Some(i + 1))).await {
+                    let env = vars(Some(i + 1));
+                    match bb_core::run_with(&head, rec, &ctx, &env).await {
                         Ok(v) => kept.extend(v),
                         Err(e) => {
                             failure = Some((e, i + 1));
                             break;
                         }
+                    }
+                    if env.stopped() {
+                        break;
                     }
                 }
                 let n = kept.len();
@@ -238,7 +242,8 @@ impl St {
                 let mut kept = 0;
                 let mut failure = None;
                 for (i, rec) in records.into_iter().enumerate() {
-                    match bb_core::run_with(&recipe, rec, &ctx, &vars(Some(i + 1))).await {
+                    let env = vars(Some(i + 1));
+                    match bb_core::run_with(&recipe, rec, &ctx, &env).await {
                         Ok(Some(v)) => {
                             kept += 1;
                             rendered.extend(v.render_record(b"\n"));
@@ -249,6 +254,10 @@ impl St {
                             failure = Some((e, i + 1));
                             break;
                         }
+                    }
+                    // `stop`: like the CLI, no more lines are run.
+                    if env.stopped() {
+                        break;
                     }
                 }
                 match failure {

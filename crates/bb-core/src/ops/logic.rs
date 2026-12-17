@@ -106,6 +106,19 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(|v, _| Ok(std::str::from_utf8(&v.into_bytes()).is_ok().into())),
     },
     OpDef {
+        name: "stop",
+        category: Category::Logic,
+        description: "End the run after this record: no more records are read (like sed's q, or head). \
+                      The record's result is still output; use `stop | skip` to drop it too (like sed's Q).",
+        args: &[],
+        input: Kind::Any,
+        output: Kind::Any,
+        run: Runner::Sync(|v, a| {
+            a.env().stop();
+            Ok(v)
+        }),
+    },
+    OpDef {
         name: "not",
         category: Category::Logic,
         description: "Logical negation of the value's truthiness.",

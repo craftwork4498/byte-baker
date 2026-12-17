@@ -343,6 +343,7 @@ bb ops [--json] [NAME]           # list / describe operations
 | `-t, --threads N` | worker threads for sync recipes (default: one per CPU; `-t 1` for none); output order is kept |
 | `-j, --jobs N` | records (and `map` items) in flight at once for recipes with network or `exec` steps (default 8); output order is kept |
 | `-k, --keep-going` | report per-record errors and continue (exit code 2 if any failed) |
+| `-m, --max-count N` | stop after N records have produced output, without reading the rest (`grep -m`, `head -n`) |
 | `--line-buffered` | flush after every record (automatic on a terminal) |
 | `--no-net` / `--allow-exec` | disable network ops / enable `exec` |
 <!-- ANCHOR_END: cli_flags -->
@@ -360,7 +361,9 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `grep -v '^#'` | `bb run -le 'where not starts_with("#")'` |
 | `grep -oE '[0-9]+'` | `bb run -le 'regex_extract(r"\d+")'` |
 | `sed -i 's/a/b/g' *.txt` | `bb run -i -le 'replace("a", with="b")' *.txt` |
-| `head -n 3` | `bb run -le 'where ($line \| compare("<=", 3))'` |
+| `head -n 3` | `bb run -m 3 -le ''` |
+| `grep -m 5 ERROR` | `bb run -m 5 -le 'where contains("ERROR")'` |
+| `sed '/^END$/q'` / `sed '/^END$/Q'` | `bb run -le 'if equals("END") { stop }'` / `{ stop \| skip }` |
 | `awk '{print $2, $1}'` | `bb run -le 'fields \| format("{1} {0}")'` |
 | `awk '$2 > 28 {print $1}'` | `bb run -le 'fields \| where (get("1") \| compare(">", 28)) \| get("0")'` |
 | `awk '{s+=$3} END {print s}'` | `bb run -le 'fields \| get("2") \| collect \| sum'` |
@@ -376,8 +379,19 @@ results gathered by `collect`, which are held until the end). If stdout is close
 <!-- ANCHOR_END: shell_idioms -->
 
 Not covered yet: state carried across records (sed's `/start/,/end/` ranges,
-awk variables that persist between lines, `uniq` of *adjacent* lines) and
-stopping early (`head` still reads all of its input). See the roadmap.
+awk variables that persist between lines, `uniq` of *adjacent* lines). See
+the roadmap.
+
+**Early exit.** The `stop` op sets a flag in the record's `Env` (shared with
+its `map`/`fork` copies, and it makes the plan use per-record environments).
+The CLI reads it after the record and passes it on with the result; the
+writer, which handles results in input order, finishes the run after that
+record: later records already run by other threads are discarded, and no
+more input is read. `-m N` stops the same way once N records have produced
+output (workers then don't merge records' outputs, so each can be counted).
+After a stop, a `collect` tail still runs on what was gathered, and
+`--in-place` rewrites only the files that were reached (the last one up to
+the stop, like `sed -i q`). The web UI's per-line mode stops the same way.
 
 Because `#` starts a comment, a recipe with `#!/usr/bin/env -S bb run` as its
 first line can be made executable and run directly: `./decode.bb *.txt`.
@@ -456,9 +470,9 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 ## Roadmap after the MVP
 
 1. Per-step intermediate previews and timing in the UI.
-2. State across records (`collect` covers awk's `END`): `BEGIN` blocks, accumulators
-   (`acc_add("k")`), range conditions (`between(start, end)`), and early exit
-   (`stop`, for `head` without reading everything).
+2. State across records (`collect` covers awk's `END`, `stop` covers `q`):
+   `BEGIN` blocks, accumulators (`acc_add("k")`) and range conditions
+   (`between(start, end)`).
 3. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV, magic/auto-detect.
 4. Streaming mode for line-oriented recipes on huge inputs.
 
@@ -470,7 +484,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, file drop).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, file drop), and early exit (`stop`, `-m`).
 
 Known gaps:
 - `bb check --write` keeps only the leading `#` header. Comments inside the

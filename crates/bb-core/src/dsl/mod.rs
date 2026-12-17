@@ -197,6 +197,26 @@ try { json_parse }
     }
 
     #[test]
+    fn stop_reaches_the_record_env() {
+        let stopped = |src: &str| {
+            let env = crate::Env::default();
+            let out = futures::executor::block_on(crate::run_with(
+                &parse(src).unwrap(),
+                "a\nb".into(),
+                &Ctx::new(false),
+                &env,
+            ));
+            (out.unwrap(), env.stopped())
+        };
+        // The value passes through; a stop inside map or fork still counts.
+        assert_eq!(stopped("upper | stop"), (Some("A\nB".into()), true));
+        assert_eq!(stopped("stop | skip"), (None, true));
+        assert!(stopped("lines | map { if equals(\"b\") { stop } } | count").1);
+        assert!(stopped("fork { branch { stop } branch {} }").1);
+        assert_eq!(stopped("if equals(\"zz\") { stop }"), (Some("a\nb".into()), false));
+    }
+
+    #[test]
     fn where_and_skip() {
         assert_eq!(
             roundtrip("where matches(\"x\")\nwhere not $flag\nskip"),

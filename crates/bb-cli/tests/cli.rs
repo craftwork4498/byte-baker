@@ -9,8 +9,18 @@ fn bb(args: &[&str], stdin: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
-    child.wait_with_output().unwrap()
+    // Feed stdin from another thread while this one reads the output, so a
+    // big input and a big output can't block each other. bb may exit before
+    // reading it all (-m, stop), so a closed pipe is fine.
+    let mut pipe = child.stdin.take().unwrap();
+    let data = stdin.to_vec();
+    let feeder = std::thread::spawn(move || match pipe.write_all(&data) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => panic!("writing stdin: {e}"),
+        _ => {}
+    });
+    let out = child.wait_with_output().unwrap();
+    feeder.join().unwrap();
+    out
 }
 
 fn stdout(o: &Output) -> String {
@@ -238,6 +248,84 @@ fn collect_with_failing_records() {
     let o = bb(&["run", "-k", "-le", "from_hex | collect | count"], b"61\nzz\n62\n");
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(stdout(&o), "2\n");
+}
+
+#[test]
+fn stop_ends_the_run_after_the_record() {
+    let input: String = (1..=100_000).map(|i| format!("{i}\n")).collect();
+    let want: String = (1..=50_000).map(|i| format!("{i}\n")).collect();
+    for t in ["1", "4"] {
+        // Kept: like sed 50q.
+        let o = bb(&["run", "-t", t, "-le", r#"if ($line | compare(">=", 50000)) { stop }"#], input.as_bytes());
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(stdout(&o), want, "-t {t}");
+        // Dropped too: like sed 50001Q.
+        let o = bb(&["run", "-t", t, "-le", r#"if ($line | compare(">", 50000)) { stop | skip }"#], input.as_bytes());
+        assert_eq!(stdout(&o), want, "-t {t}");
+    }
+    // Inside map, and before collect: the rest still runs on what was gathered.
+    let o =
+        bb(&["run", "-le", r#"lines | map { if equals("3") { stop } } | first | collect | count"#], input.as_bytes());
+    assert_eq!(stdout(&o), "3\n");
+}
+
+#[test]
+fn max_count_stops_after_n_outputs() {
+    let input: String = (1..=100_000).map(|i| format!("{i}\n")).collect();
+    for t in ["1", "4"] {
+        let o = bb(&["run", "-t", t, "-m", "3", "-le", r#"where ends_with("7")"#], input.as_bytes());
+        assert_eq!(stdout(&o), "7\n17\n27\n", "-t {t}");
+        // Records, not lines: a record printing a list counts once.
+        let o = bb(&["run", "-t", t, "-m", "2", "-le", r#"const("a\nb")"#], input.as_bytes());
+        assert_eq!(stdout(&o), "a\nb\na\nb\n", "-t {t}");
+    }
+    let o = bb(&["run", "-m", "1000", "-le", "collect | count"], input.as_bytes());
+    assert_eq!(stdout(&o), "1000\n");
+    assert!(!bb(&["run", "-m", "0", "-le", "upper"], b"a\n").status.success());
+}
+
+#[test]
+fn early_exit_does_not_wait_for_the_rest_of_the_input() {
+    // stdin stays open, like `tail -f`: bb must exit on its own.
+    for args in [&["-m", "2"][..], &["-e", r#"if ($line | compare(">=", 2)) { stop }"#][..]] {
+        for t in ["1", "4"] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bb"));
+            cmd.args(["run", "-l", "-t", t]).args(args);
+            if !args.contains(&"-e") {
+                cmd.args(["-e", "upper"]);
+            }
+            let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(b"a\nb\nc\n").unwrap();
+            stdin.flush().unwrap();
+            let start = std::time::Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                assert!(start.elapsed() < std::time::Duration::from_secs(10), "bb {args:?} -t {t} kept reading");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let o = child.wait_with_output().unwrap();
+            assert!(o.status.success());
+            assert_eq!(o.stdout.len(), 4, "{:?}", String::from_utf8_lossy(&o.stdout));
+            drop(stdin);
+        }
+    }
+}
+
+#[test]
+fn stop_with_in_place_leaves_unread_files_alone() {
+    let dir = std::env::temp_dir().join(format!("bb-stop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files: Vec<_> = ["a", "b", "c"].iter().map(|n| dir.join(format!("{n}.txt"))).collect();
+    for f in &files {
+        std::fs::write(f, "x\ny\n").unwrap();
+    }
+    let mut args = vec!["run", "-i", "-t", "1", "-le", r#"upper | if ($name | equals("b.txt")) { stop }"#];
+    args.extend(files.iter().map(|f| f.to_str().unwrap()));
+    assert!(bb(&args, b"").status.success());
+    let read = |i: usize| std::fs::read_to_string(&files[i]).unwrap();
+    // a fully, b up to the stop (like sed -i 1q), c never read.
+    assert_eq!((read(0).as_str(), read(1).as_str(), read(2).as_str()), ("X\nY\n", "X\n", "x\ny\n"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

@@ -123,6 +123,9 @@ struct EnvInner {
     vars: RefCell<BTreeMap<String, Value>>,
     meta: Option<RecordMeta>,
     globals: Option<Rc<BTreeMap<String, Value>>>,
+    /// Set by `stop`; shared with `map`/`fork` copies so a stop anywhere in
+    /// the record ends the run.
+    stop: Rc<std::cell::Cell<bool>>,
 }
 
 impl Env {
@@ -132,7 +135,7 @@ impl Env {
 
     /// An environment for one record, sharing `globals` across records.
     pub fn for_record(meta: RecordMeta, globals: Option<Rc<BTreeMap<String, Value>>>) -> Self {
-        Env(Rc::new(EnvInner { vars: RefCell::default(), meta: Some(meta), globals }))
+        Env(Rc::new(EnvInner { vars: RefCell::default(), meta: Some(meta), globals, ..Default::default() }))
     }
 
     pub fn get(&self, name: &str) -> Option<Value> {
@@ -156,7 +159,18 @@ impl Env {
             vars: RefCell::new(self.0.vars.borrow().clone()),
             meta: self.0.meta.clone(),
             globals: self.0.globals.clone(),
+            stop: self.0.stop.clone(),
         }))
+    }
+
+    /// Ask the host to end the run after this record (the `stop` op).
+    pub fn stop(&self) {
+        self.0.stop.set(true);
+    }
+
+    /// Whether `stop` ran for this record.
+    pub fn stopped(&self) -> bool {
+        self.0.stop.get()
     }
 }
 
@@ -271,7 +285,8 @@ fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNo
             // jq filters can read record variables as `$name`.
             let jq_uses_var =
                 def.name == "jq" && call.args.values().any(|v| matches!(v, Value::Text(t) if t.contains('$')));
-            if !call.vars.is_empty() || text_uses_var || jq_uses_var || matches!(def.name, "save" | "load") {
+            // `stop` needs a per-record environment too, to report the stop.
+            if !call.vars.is_empty() || text_uses_var || jq_uses_var || matches!(def.name, "save" | "load" | "stop") {
                 *uses_vars = true;
             }
             let bound = if call.vars.is_empty() { Some(def.bind(&call.args).map_err(fail)?) } else { None };

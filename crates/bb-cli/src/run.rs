@@ -66,6 +66,10 @@ pub struct RunArgs {
     /// Report per-record errors and continue (exit code 2 if any failed).
     #[arg(short, long)]
     pub keep_going: bool,
+    /// Stop after N records have produced output, without reading the rest
+    /// (like grep -m or head -n).
+    #[arg(short = 'm', long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+    pub max_count: Option<u64>,
     /// Flush output after every record (automatic when stdout is a terminal).
     #[arg(long)]
     pub line_buffered: bool,
@@ -343,6 +347,8 @@ struct Render {
     sep: &'static [u8],
     /// Keep results as values for the steps after `collect`, instead of writing them.
     collect: bool,
+    /// Keep one result per record (for `-m`, which counts them).
+    per_record: bool,
 }
 
 /// A record's result, ready to write: rendering happens on the thread that
@@ -357,11 +363,14 @@ struct Rendered {
     error: Option<String>,
     /// An input that couldn't be read: stops the run.
     fatal: Option<anyhow::Error>,
+    /// The record ran `stop`: end the run after it.
+    stop: bool,
 }
 
 impl Render {
     fn record(&self, item: &Item, file: &str, input: Option<serde_json::Value>, outcome: Outcome) -> Rendered {
-        let mut r = Rendered { file_idx: item.file_idx, out: None, values: Vec::new(), error: None, fatal: None };
+        let mut r =
+            Rendered { file_idx: item.file_idx, out: None, values: Vec::new(), error: None, fatal: None, stop: false };
         if let Err(e) = &outcome {
             r.error = Some(match item.line {
                 Some(l) => format!("{file}:{l}: {e}"),
@@ -419,6 +428,13 @@ struct Out {
     keep_going: bool,
     /// Results gathered for the steps after `collect`, in input order.
     collected: Vec<Value>,
+    /// `-m`: records with output to allow, and how many there have been.
+    max_count: Option<u64>,
+    produced: u64,
+    /// A record ran `stop`, or `-m` was reached: read no more records.
+    stopped: bool,
+    /// The last input file a record came from (later ones weren't read).
+    reached: usize,
 }
 
 impl Out {
@@ -427,6 +443,8 @@ impl Out {
         if let Some(e) = r.fatal {
             return Err(e);
         }
+        self.reached = self.reached.max(r.file_idx);
+        let produced = r.error.is_none() && (r.out.is_some() || !r.values.is_empty());
         self.collected.extend(r.values);
         if let Some(bytes) = r.out
             && !self.sink.write(r.file_idx, &bytes)?
@@ -441,6 +459,12 @@ impl Out {
             if !self.keep_going {
                 return Ok(Some(ExitCode::FAILURE));
             }
+        }
+        if produced {
+            self.produced += 1;
+        }
+        if r.stop || self.max_count.is_some_and(|m| self.produced >= m) {
+            self.stopped = true;
         }
         Ok(None)
     }
@@ -484,7 +508,9 @@ impl Worker {
         let value = std::mem::replace(&mut item.value, Value::Null);
         let input = (self.render.jsonl && item.line.is_some()).then(|| value.to_json());
         let outcome = self.plan.run(value, &self.ctx, &env).await;
-        self.render.record(&item, &self.files[item.file_idx], input, outcome)
+        let mut r = self.render.record(&item, &self.files[item.file_idx], input, outcome);
+        r.stop = env.stopped();
+        r
     }
 
     /// Run once on everything gathered from `inputs` (--slurp, or after
@@ -578,13 +604,22 @@ fn run_parallel(threads: usize, setup: WorkerSetup, mut source: SyncSource, out:
                 for r in batch {
                     let r = match r {
                         Ok(item) => worker.run_sync(item),
-                        Err(e) => Rendered { file_idx: 0, out: None, values: Vec::new(), error: None, fatal: Some(e) },
+                        Err(e) => Rendered {
+                            file_idx: 0,
+                            out: None,
+                            values: Vec::new(),
+                            error: None,
+                            fatal: Some(e),
+                            stop: false,
+                        },
                     };
                     // Join plain outputs for the same file into one buffer,
                     // so the writer handles a few writes per batch, not one per record.
-                    if let (Some(last), None, None) = (done.last_mut(), &r.error, &r.fatal)
+                    if let (Some(last), None, None, false) = (done.last_mut(), &r.error, &r.fatal, r.stop)
                         && last.error.is_none()
                         && last.fatal.is_none()
+                        && !last.stop
+                        && !render.per_record
                         && last.file_idx == r.file_idx
                     {
                         if let Some(bytes) = r.out {
@@ -611,6 +646,11 @@ fn run_parallel(threads: usize, setup: WorkerSetup, mut source: SyncSource, out:
             for r in done {
                 if let Some(code) = out.handle(r)? {
                     return Ok(Some(code));
+                }
+                if out.stopped {
+                    // The other threads are left to finish (or block on input);
+                    // the process ends once the run is wrapped up.
+                    return Ok(None);
                 }
             }
             let _ = permit_rx.recv();
@@ -685,7 +725,14 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
         None => (recipe, None),
     };
     let plan = Plan::new(&recipe).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let render = Render { jsonl: a.jsonl, json: a.json, record_mode, sep, collect: tail.is_some() };
+    let render = Render {
+        jsonl: a.jsonl,
+        json: a.json,
+        record_mode,
+        sep,
+        collect: tail.is_some(),
+        per_record: a.max_count.is_some(),
+    };
     let files: Vec<String> = inputs.iter().map(|p| display_name(p)).collect();
     let opts = Options { allow_net: !a.no_net, allow_exec: a.allow_exec, doh_url: a.doh.clone(), map_jobs: a.jobs };
     let mut out = Out {
@@ -694,6 +741,10 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
         failed: 0,
         keep_going: a.keep_going,
         collected: Vec::new(),
+        max_count: a.max_count,
+        produced: 0,
+        stopped: false,
+        reached: 0,
     };
     let threads = match a.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
@@ -740,6 +791,9 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
             if let Some(code) = out.handle(res?)? {
                 return Ok(code);
             }
+            if out.stopped {
+                break; // records in flight are dropped, and no more are read
+            }
         }
     }
     if let Some(tail) = tail {
@@ -750,11 +804,14 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
             return Ok(code);
         }
     }
-    let Out { mut sink, failed_files, failed, .. } = out;
+    let Out { mut sink, failed_files, failed, stopped, reached, .. } = out;
     sink.flush()?;
 
     if let Sink::Files(bufs) = sink {
-        for ((path, data), failed) in inputs.iter().zip(bufs).zip(&failed_files) {
+        for (i, ((path, data), failed)) in inputs.iter().zip(bufs).zip(&failed_files).enumerate() {
+            if stopped && i > reached {
+                break; // never read: leave it alone
+            }
             if a.in_place {
                 if *failed {
                     eprintln!("bb: {}: not modified because some records failed", path.display());
