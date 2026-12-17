@@ -313,8 +313,8 @@ async fn run_with(recipe: &Recipe, input: Value, ctx: &Ctx, env: &Env) -> Outcom
   the UI can highlight the failing step.
 - `Ctx` holds platform `Options` (`allow_net`, `allow_exec`, DoH endpoint) and
   an HTTP client.
-- `trace` mode records the intermediate value after each top-level step. The UI
-  uses this to preview a step when it is clicked.
+- `run_traced` calls back with the value after each top-level step (or `None`
+  where the record was dropped). The UI uses it for per-step previews.
 
 ## CLI (`bb`)
 
@@ -446,6 +446,14 @@ CyberChef-style three-column layout:
    variables are stored in the URL fragment (`var=name%3Dvalue`, repeated) and
    localStorage, and the Script tab's commands include them as `-v` flags.
 
+**Step previews.** Runs go through `run_traced`, so each top-level card gets a
+one-line footer: type, time, and the start of the value (`preview::Tracer`
+keeps only these summaries, plus a clone of the one selected step's value).
+Clicking a footer selects the step; the Output pane then shows its value,
+and selecting re-runs the recipe even with auto-run off. In per-line mode the
+trace is of line 1; with `collect`, the steps after it are traced on the
+gathered list (and their errors are mapped back to whole-recipe paths).
+
 A **Script** tab shows the generated DSL with buttons to copy, download
 `recipe.bb`, and copy the CLI command
 (`bb run recipe.bb --lines input.txt`). The tab is editable: "Apply" parses the
@@ -469,13 +477,12 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 
 ## Roadmap after the MVP
 
-1. Per-step intermediate previews and timing in the UI.
-2. State across records (`collect` covers awk's `END`, `stop` covers `q`):
+1. State across records (`collect` covers awk's `END`, `stop` covers `q`):
    `BEGIN` blocks, accumulators (`acc_add("k")`) and range conditions
    (`between(start, end)`).
-3. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV.
-4. Streaming mode for line-oriented recipes on huge inputs.
-5. Encoding detection ("magic"), in two stages:
+2. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV.
+3. Streaming mode for line-oriented recipes on huge inputs.
+4. Encoding detection ("magic"), in two stages:
    - **Stage 1: suggested next step (do first).** A detector in `bb-core`
      scores how likely a value is to be each encoding the decoders handle
      (base64/32/58/85, hex, hexdump, URL, quoted-printable, charcodes,
@@ -498,7 +505,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, file drop), and early exit (`stop`, `-m`).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, file drop), and early exit (`stop`, `-m`).
 
 Known gaps:
 - `bb check --write` keeps only the leading `#` header. Comments inside the

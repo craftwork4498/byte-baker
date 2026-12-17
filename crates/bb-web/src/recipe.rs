@@ -132,9 +132,51 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
                     on:click=move |_| st.edit(|r| { r.remove(&p_del); })>"✕"</button>
             </div>
             {body}
+            {top_level_index(&path).map(|i| step_preview(st, i))}
         </div>
     }
     .into_any()
+}
+
+/// The step's index if it's a top-level step (only those are previewed).
+fn top_level_index(path: &NodePath) -> Option<usize> {
+    match path.0.as_slice() {
+        [bb_core::PathSeg::Idx(i)] => Some(*i),
+        _ => None,
+    }
+}
+
+/// The value after top-level step `i`: a one-line summary that, when
+/// clicked, shows the whole value in the Output pane (click again to go
+/// back to the final output).
+fn step_preview(st: St, i: usize) -> impl IntoView {
+    let preview = move || st.output.with(|o| o.as_ref().and_then(|o| o.steps.get(i).cloned().flatten()));
+    let selected = move || st.selected.get() == Some(i);
+    move || {
+        preview().map(|p| {
+            let dropped = p.what == "dropped";
+            view! {
+                <div class="preview" class:selected=selected class:dropped=dropped
+                    title=move || if selected() { "Showing this value in Output: click to show the final output" }
+                        else { "Show the value after this step in Output" }
+                    on:click=move |_| st.selected.update(|s| *s = if *s == Some(i) { None } else { Some(i) })>
+                    <span class="pv-what">{p.what}</span>
+                    <span class="pv-ms">{format_ms(p.ms)}</span>
+                    <span class="pv-snip">{p.snippet}</span>
+                </div>
+            }
+        })
+    }
+}
+
+fn format_ms(ms: f64) -> String {
+    if ms < 0.1 {
+        "<0.1 ms".into()
+    } else if ms < 100.0 {
+        format!("{ms:.1} ms")
+    } else {
+        format!("{ms:.0} ms")
+    }
 }
 
 fn cond_label(st: St, text: &'static str, cond: &Cond, path: NodePath, branch: usize) -> AnyView {

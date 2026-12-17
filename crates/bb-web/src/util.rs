@@ -44,8 +44,9 @@ pub fn human_size(n: usize) -> String {
     }
 }
 
+/// Milliseconds from a monotonic clock, with sub-millisecond precision.
 pub fn now_ms() -> f64 {
-    js_sys::Date::now()
+    web_sys::window().and_then(|w| w.performance()).map_or_else(js_sys::Date::now, |p| p.now())
 }
 
 pub fn local_get(key: &str) -> Option<String> {

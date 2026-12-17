@@ -77,9 +77,21 @@ enum View {
     Hex,
 }
 
-/// The current successful output value, if any.
+/// The value the Output pane shows: the selected step's, or the final one.
 fn current_value(st: St) -> Option<Value> {
-    st.output.with_untracked(|o| o.as_ref().and_then(|o| o.result.clone().ok().flatten()))
+    st.output.with_untracked(|o| {
+        let o = o.as_ref()?;
+        match picked(st, o) {
+            Some(v) => v.clone(),
+            None => o.result.clone().ok().flatten(),
+        }
+    })
+}
+
+/// The selected step's value, if a step is selected and it ran.
+fn picked(st: St, o: &crate::Output) -> Option<&Option<Value>> {
+    let sel = st.selected.get_untracked()?;
+    o.picked.as_ref().filter(|(i, _)| *i == sel).map(|(_, v)| v)
 }
 
 #[component]
@@ -104,10 +116,29 @@ pub fn OutputPane(st: St) -> impl IntoView {
         <div class="pane output-pane">
             <div class="pane-head">
                 <h2>"Output"</h2>
+                {move || st.selected.get().map(|i| {
+                    let name = st.recipe.with(|r| r.steps.get(i).map(|n| n.label().to_string())).unwrap_or_default();
+                    view! {
+                        <span class="chip step-chip" title="Showing the value after this step">
+                            {format!("step {} · {name}", i + 1)}
+                            <button class="icon" title="Show the final output"
+                                on:click=move |_| st.selected.set(None)>"✕"</button>
+                        </span>
+                    }
+                })}
                 <span class="meta">{move || {
                     let running = st.running.get();
+                    st.selected.track();
                     st.output.with(|o| match o {
                         None => String::new(),
+                        Some(o) if picked(st, o).is_some() => {
+                            let at = st.selected.get_untracked().and_then(|i| o.steps.get(i).cloned().flatten());
+                            let line = if o.lines.is_some() { "line 1 · " } else { "" };
+                            match at {
+                                Some(p) => format!("{line}{} · {:.1} ms{}", p.what, p.ms, if running { " · running…" } else { "" }),
+                                None => String::new(),
+                            }
+                        }
                         Some(o) => {
                             let what = match (&o.result, o.lines) {
                                 (_, Some((kept, total, _))) => format!("{kept} of {total} lines kept"),
@@ -134,8 +165,20 @@ pub fn OutputPane(st: St) -> impl IntoView {
             </div>
             {move || {
                 let m = mode.get();
+                st.selected.track();
                 st.output.with(|o| match o {
                     None => view! { <pre class="io muted">"…"</pre> }.into_any(),
+                    Some(o) if let Some(v) = picked(st, o) => match v {
+                        Some(v) => view! { <pre class="io">{render(v, m)}</pre> }.into_any(),
+                        None => view! { <pre class="io muted">"(the record was dropped at this step)"</pre> }.into_any(),
+                    },
+                    Some(o) if st.selected.get_untracked().is_some() && o.result.is_err() => {
+                        // The selected step wasn't reached: show why.
+                        let e = o.result.as_ref().unwrap_err();
+                        view! {
+                            <pre class="io err-text">{format!("Not reached: step `{}` at {} failed first:\n\n{}", e.op, e.path, e.error)}</pre>
+                        }.into_any()
+                    }
                     Some(o) => match &o.result {
                         Err(e) => {
                             let at = o.lines.and_then(|l| l.2).map(|l| format!(" on line {l}")).unwrap_or_default();

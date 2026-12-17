@@ -197,6 +197,30 @@ try { json_parse }
     }
 
     #[test]
+    fn traced_runs_report_each_top_level_step() {
+        let trace = |src: &str, input: &str| {
+            let mut steps = Vec::new();
+            let r = parse(src).unwrap();
+            let out = futures::executor::block_on(crate::run_traced(
+                &r,
+                input.into(),
+                &Ctx::new(false),
+                &crate::Env::default(),
+                &mut |i, v| steps.push((i, v.map(|v| v.render_json(false)))),
+            ));
+            (out.map_err(|e| e.path.to_string()), steps)
+        };
+        let s = |x: &str| Some(x.to_string());
+        let (out, steps) = trace("lines\n-upper\nmap { upper }\njoin(\",\")", "a\nb");
+        assert_eq!(out, Ok(Some("A,B".into())));
+        assert_eq!(steps, [(0, s(r#"["a","b"]"#)), (1, s(r#"["a","b"]"#)), (2, s(r#"["A","B"]"#)), (3, s(r#""A,B""#))]);
+        // Stops at a drop, and at an error (which gets no call).
+        assert_eq!(trace("upper | skip | lower", "a").1, [(0, s(r#""A""#)), (1, None)]);
+        let (out, steps) = trace("upper | from_hex | lower", "zz");
+        assert_eq!((out, steps), (Err("1".into()), vec![(0, s(r#""ZZ""#))]));
+    }
+
+    #[test]
     fn stop_reaches_the_record_env() {
         let stopped = |src: &str| {
             let env = crate::Env::default();

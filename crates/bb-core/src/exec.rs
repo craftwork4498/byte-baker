@@ -189,6 +189,20 @@ pub async fn run_with(recipe: &Recipe, input: Value, ctx: &Ctx, env: &Env) -> Ou
     Plan::new(recipe)?.run(input, ctx, env).await
 }
 
+/// Like [`run_with`], calling `on_step(i, value)` after each top-level step
+/// `i` with its result (`None`: the record was dropped there). A step that
+/// fails returns the error without a call; steps after a drop or an error
+/// aren't run. The UI uses this to preview the value at each step.
+pub async fn run_traced(
+    recipe: &Recipe,
+    input: Value,
+    ctx: &Ctx,
+    env: &Env,
+    on_step: &mut dyn FnMut(usize, Option<&Value>),
+) -> Outcome {
+    Plan::new(recipe)?.run_traced(input, ctx, env, on_step).await
+}
+
 /// A recipe compiled for repeated execution: operations are resolved and
 /// constant arguments bound once, synchronous ops run inline without
 /// allocating futures, and node paths are only materialised for errors.
@@ -250,6 +264,30 @@ impl Plan {
 
     pub async fn run(&self, input: Value, ctx: &Ctx, env: &Env) -> Outcome {
         run_list(&self.steps, input, ctx, env).await
+    }
+
+    /// See [`run_traced`].
+    pub async fn run_traced(
+        &self,
+        input: Value,
+        ctx: &Ctx,
+        env: &Env,
+        on_step: &mut dyn FnMut(usize, Option<&Value>),
+    ) -> Outcome {
+        let mut cur = input;
+        for (i, node) in self.steps.iter().enumerate() {
+            match run_list(std::slice::from_ref(node), cur, ctx, env).await? {
+                Some(v) => {
+                    on_step(i, Some(&v));
+                    cur = v;
+                }
+                None => {
+                    on_step(i, None);
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(cur))
     }
 }
 

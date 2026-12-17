@@ -1,6 +1,7 @@
 //! Byte Baker web UI.
 
 mod panes;
+mod preview;
 mod recipe;
 mod share;
 mod util;
@@ -128,6 +129,10 @@ pub struct Output {
     /// In per-line mode: (records kept, records total, failing line).
     pub lines: Option<(usize, usize, Option<usize>)>,
     pub ms: f64,
+    /// Previews of the top-level steps' results (line 1 in per-line mode).
+    pub steps: Vec<Option<preview::StepPreview>>,
+    /// The full value after the selected step, if it ran.
+    pub picked: Option<(usize, Option<Value>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,6 +157,8 @@ pub struct St {
     pub per_line: RwSignal<bool>,
     /// Run-wide variables, like `bb run -v name=value`.
     pub vars: RwSignal<vars::Vars>,
+    /// The top-level step whose value the Output pane shows (None: the final output).
+    pub selected: RwSignal<Option<usize>>,
     run_gen: StoredValue<u64>,
 }
 
@@ -191,6 +198,7 @@ impl St {
         let input = if per_line { Value::Null } else { st.input.with_untracked(Input::to_value) };
         let allow_net = st.allow_net.get_untracked();
         let globals = st.vars.with_untracked(vars::Vars::globals);
+        let selected = st.selected.get_untracked();
         st.running.set(true);
         spawn_local(async move {
             let ctx = bb_core::Ctx::new(allow_net);
@@ -201,14 +209,21 @@ impl St {
                 let meta = bb_core::RecordMeta { file: file.clone(), line, index: line.unwrap_or(1) };
                 bb_core::Env::for_record(meta, globals.clone())
             };
-            let out = if per_line && let Some((head, tail)) = recipe.split_collect() {
+            let mut tracer = preview::Tracer::new(selected);
+            let (result, lines) = if per_line && let Some((head, tail)) = recipe.split_collect() {
                 // Like the CLI: lines run the steps before `collect`, the rest runs once on their results.
+                // Previews show line 1 up to `collect`, then the gathered list.
                 let total = records.len();
                 let mut kept = Vec::new();
                 let mut failure = None;
                 for (i, rec) in records.into_iter().enumerate() {
                     let env = vars(Some(i + 1));
-                    match bb_core::run_with(&head, rec, &ctx, &env).await {
+                    let res = if i == 0 {
+                        bb_core::run_traced(&head, rec, &ctx, &env, &mut |s, v| tracer.step(s, v)).await
+                    } else {
+                        bb_core::run_with(&head, rec, &ctx, &env).await
+                    };
+                    match res {
                         Ok(v) => kept.extend(v),
                         Err(e) => {
                             failure = Some((e, i + 1));
@@ -221,9 +236,22 @@ impl St {
                 }
                 let n = kept.len();
                 match failure {
-                    Some((e, line)) => Output { result: Err(e), lines: Some((n, total, Some(line))), ms: 0.0 },
+                    Some((e, line)) => (Err(e), Some((n, total, Some(line)))),
                     None => {
-                        let result = bb_core::run_with(&tail, Value::List(kept), &ctx, &vars(None)).await;
+                        let at = head.steps.len();
+                        let gathered = Value::List(kept);
+                        tracer.record(at, Some(&gathered), util::now_ms() - t0);
+                        tracer.start(at + 1);
+                        let result =
+                            bb_core::run_traced(&tail, gathered, &ctx, &vars(None), &mut |s, v| tracer.step(s, v))
+                                .await;
+                        // Errors point at the step in the whole recipe, not in its tail.
+                        let result = result.map_err(|mut e| {
+                            if let Some(bb_core::PathSeg::Idx(i)) = e.path.0.first_mut() {
+                                *i += at + 1;
+                            }
+                            e
+                        });
                         // Printed as `bb run --lines` prints its one result.
                         let result = result.map(|v| {
                             v.map(|v| {
@@ -232,18 +260,24 @@ impl St {
                                 Value::Bytes(out)
                             })
                         });
-                        Output { result, lines: Some((n, total, None)), ms: 0.0 }
+                        (result, Some((n, total, None)))
                     }
                 }
             } else if per_line {
                 // Render exactly like the CLI: one output per line, lists one item per line.
+                // Previews show line 1.
                 let total = records.len();
                 let mut rendered = Vec::new();
                 let mut kept = 0;
                 let mut failure = None;
                 for (i, rec) in records.into_iter().enumerate() {
                     let env = vars(Some(i + 1));
-                    match bb_core::run_with(&recipe, rec, &ctx, &env).await {
+                    let res = if i == 0 {
+                        bb_core::run_traced(&recipe, rec, &ctx, &env, &mut |s, v| tracer.step(s, v)).await
+                    } else {
+                        bb_core::run_with(&recipe, rec, &ctx, &env).await
+                    };
+                    match res {
                         Ok(Some(v)) => {
                             kept += 1;
                             rendered.extend(v.render_record(b"\n"));
@@ -261,14 +295,14 @@ impl St {
                     }
                 }
                 match failure {
-                    Some((e, line)) => Output { result: Err(e), lines: Some((kept, total, Some(line))), ms: 0.0 },
-                    None => {
-                        Output { result: Ok(Some(Value::Bytes(rendered))), lines: Some((kept, total, None)), ms: 0.0 }
-                    }
+                    Some((e, line)) => (Err(e), Some((kept, total, Some(line)))),
+                    None => (Ok(Some(Value::Bytes(rendered))), Some((kept, total, None))),
                 }
             } else {
-                Output { result: bb_core::run_with(&recipe, input, &ctx, &vars(None)).await, lines: None, ms: 0.0 }
+                let res = bb_core::run_traced(&recipe, input, &ctx, &vars(None), &mut |s, v| tracer.step(s, v)).await;
+                (res, None)
             };
+            let out = Output { result, lines, ms: 0.0, steps: tracer.steps, picked: tracer.picked };
             if st.run_gen.get_value() == generation {
                 st.output.set(Some(Output { ms: util::now_ms() - t0, ..out }));
                 st.running.set(false);
@@ -312,6 +346,7 @@ fn App() -> impl IntoView {
         auto_run: RwSignal::new(true),
         per_line: RwSignal::new(util::url_hash().per_line),
         vars: RwSignal::new(initial_vars()),
+        selected: RwSignal::new(None),
         run_gen: StoredValue::new(0),
     };
 
@@ -328,6 +363,16 @@ fn App() -> impl IntoView {
     Effect::new(move |_| match st.input.with(Input::to_saved) {
         Some(saved) => util::local_set(INPUT_KEY, &saved),
         None => util::local_remove(INPUT_KEY),
+    });
+
+    // Showing another step's value needs a run (even with auto-run off).
+    Effect::watch(move || st.selected.get(), move |_, _, _| st.run_now(), false);
+    // Forget the selection when its step is removed.
+    Effect::new(move |_| {
+        let len = st.recipe.with(|r| r.steps.len());
+        if st.selected.get_untracked().is_some_and(|i| i >= len) {
+            st.selected.set(None);
+        }
     });
 
     // Debounced auto-run on any change to the recipe, input or settings.

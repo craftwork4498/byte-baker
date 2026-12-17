@@ -12,6 +12,13 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   conditions, `fork` branches and so on. Arguments get form fields generated
   from each operation's definition. In text fields, `\n` and `\t` mean
   newline and tab. The step that failed is outlined in red.
+- **Step previews**: under each top-level step, a line shows its result's
+  type, how long the step took, and the start of the value. Click it to see
+  the whole value in Output (with the text, JSON and hexdump views, Copy and
+  Save); click it again, or the ✕ by the step name, to go back to the final
+  output. In per-line mode the previews show line 1, and steps after a
+  `collect` show the gathered list. Steps inside `if`, `map` and the like
+  aren't previewed separately.
 - **Variables** (top right): values for `$name` and `{$name}`, like
   `bb run -v name=value`. Values are text. If the recipe reads a variable
   that isn't set, the pane lists it; click it to add a row. The built-ins
