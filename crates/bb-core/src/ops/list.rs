@@ -96,7 +96,7 @@ pub static OPS: &[OpDef] = &[
     OpDef {
         name: "sort",
         category: Category::List,
-        description: "Sort a list. Numbers sort numerically, everything else by text; numeric=true parses text as numbers (like sort -n).",
+        description: "Sort a list. Numbers sort numerically, everything else by text; numeric=true parses text as numbers (like sort -n). Stable: equal keys keep their order, also with reverse=true (like sort -s).",
         args: &[
             ArgSpec::bool("reverse", false, "Descending order"),
             ArgSpec::bool("numeric", false, "Compare as numbers (non-numbers sort last)"),
@@ -272,21 +272,47 @@ fn cmp(a: &Value, b: &Value) -> Ordering {
 fn sort(v: Value, a: &Args) -> Result<Value> {
     let mut l = v.into_list()?;
     let by = a.str("by");
+    let reverse = a.bool("reverse");
+    // Reversing the comparison (not the result) keeps ties in input order,
+    // like `sort -rs`.
+    let dir = |o: Ordering| if reverse { o.reverse() } else { o };
     if a.bool("numeric") {
-        let key = |x: &Value| key_of(x, by).as_f64().ok().filter(|f| !f.is_nan());
-        l.sort_by(|x, y| match (key(x), key(y)) {
-            (Some(p), Some(q)) => p.total_cmp(&q),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => cmp(x, y),
+        // Keys are worked out once per item, not once per comparison.
+        let mut keyed: Vec<(NumKey, Value)> = l
+            .into_iter()
+            .map(|x| {
+                let k = if by.is_empty() { Some(&x) } else { super::data::get_path(&x, by) };
+                let num = k.and_then(|k| k.as_f64().ok()).filter(|f| !f.is_nan());
+                let key = match num {
+                    Some(f) => NumKey::Num(f),
+                    None => NumKey::Other(k.cloned().unwrap_or(Value::Null)),
+                };
+                (key, x)
+            })
+            .collect();
+        keyed.sort_by(|(p, _), (q, _)| {
+            dir(match (p, q) {
+                (NumKey::Num(p), NumKey::Num(q)) => p.total_cmp(q),
+                (NumKey::Num(_), NumKey::Other(_)) => Ordering::Less,
+                (NumKey::Other(_), NumKey::Num(_)) => Ordering::Greater,
+                (NumKey::Other(p), NumKey::Other(q)) => cmp(p, q),
+            })
         });
+        l = keyed.into_iter().map(|(_, x)| x).collect();
+    } else if by.is_empty() {
+        l.sort_by(|x, y| dir(cmp(x, y)));
     } else {
-        l.sort_by(|x, y| cmp(&key_of(x, by), &key_of(y, by)));
-    }
-    if a.bool("reverse") {
-        l.reverse();
+        let mut keyed: Vec<(Value, Value)> = l.into_iter().map(|x| (key_of(&x, by), x)).collect();
+        keyed.sort_by(|(p, _), (q, _)| dir(cmp(p, q)));
+        l = keyed.into_iter().map(|(_, x)| x).collect();
     }
     Ok(Value::List(l))
+}
+
+/// A numeric sort key: numbers first, then everything else in text order.
+enum NumKey {
+    Num(f64),
+    Other(Value),
 }
 
 fn key_of(item: &Value, by: &str) -> Value {
@@ -500,5 +526,18 @@ mod tests {
             Value::List(vec![Value::List(vec!["a".into(), "5".into()]), Value::List(vec!["b".into(), "40".into()])]);
         let s = op("sort", rows, &[("by", "1".into()), ("numeric", true.into()), ("reverse", true.into())]);
         assert_eq!(s.render_json(false), r#"[["b","40"],["a","5"]]"#);
+
+        // Stable both ways: ties keep their input order (like sort -s / sort -rs).
+        let rows = crate::Value::from_json(serde_json::json!([["a", 2], ["b", 1], ["c", 2], ["d", "x"], ["e", 1]]));
+        let names =
+            |v: Value| v.into_list().unwrap().into_iter().map(|r| r.render_json(false)).collect::<Vec<_>>().join(" ");
+        let sorted = |args: &[(&'static str, Value)]| names(op("sort", rows.clone(), args));
+        let by1 = ("by", Value::from("1"));
+        assert_eq!(sorted(&[by1.clone(), ("numeric", true.into())]), r#"["b",1] ["e",1] ["a",2] ["c",2] ["d","x"]"#);
+        assert_eq!(
+            sorted(&[by1.clone(), ("numeric", true.into()), ("reverse", true.into())]),
+            r#"["d","x"] ["a",2] ["c",2] ["b",1] ["e",1]"#
+        );
+        assert_eq!(sorted(&[by1, ("reverse", true.into())]), r#"["d","x"] ["a",2] ["c",2] ["b",1] ["e",1]"#);
     }
 }
