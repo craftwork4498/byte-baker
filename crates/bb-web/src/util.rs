@@ -58,6 +58,12 @@ pub fn local_set(key: &str, val: &str) {
     }
 }
 
+pub fn local_remove(key: &str) {
+    if let Some(Ok(Some(s))) = web_sys::window().map(|w| w.local_storage()) {
+        let _ = s.remove_item(key);
+    }
+}
+
 /// Parsed URL fragment: `#lines=1&var=<name=value>&...&recipe=<dsl>`.
 #[derive(Default)]
 pub struct HashState {

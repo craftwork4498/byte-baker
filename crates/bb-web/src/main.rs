@@ -13,6 +13,10 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 const STORAGE_KEY: &str = "byte-baker.recipe";
+const INPUT_KEY: &str = "byte-baker.input";
+/// Larger inputs aren't saved: localStorage holds about 5 MB per site.
+const MAX_SAVED_INPUT: usize = 1 << 20;
+const SAMPLE_INPUT: &str = "eyJoZWxsbyI6ICJ3b3JsZCIsICJuIjogWzEsIDIsIDNdfQ==";
 
 const SAMPLE: &str = r#"# Sample: decode base64, then pretty-print JSON or hexdump binary
 trim
@@ -46,6 +50,30 @@ impl Input {
             Input::Text(s) => Value::Text(s.clone()),
             Input::File { bytes, .. } => Value::Bytes(bytes.clone()),
         }
+    }
+
+    /// Saved form for localStorage: `{"text": ...}` or `{"file": name,
+    /// "latin1": ...}` (one char per byte, so any bytes survive as JSON).
+    /// `None` when the input is too big to keep.
+    fn to_saved(&self) -> Option<String> {
+        let j = match self {
+            Input::Text(s) if s.len() <= MAX_SAVED_INPUT => serde_json::json!({ "text": s }),
+            Input::File { name, bytes } if bytes.len() <= MAX_SAVED_INPUT => {
+                serde_json::json!({ "file": name, "latin1": bytes.iter().map(|&b| b as char).collect::<String>() })
+            }
+            _ => return None,
+        };
+        Some(j.to_string())
+    }
+
+    fn from_saved(s: &str) -> Option<Input> {
+        let j: serde_json::Value = serde_json::from_str(s).ok()?;
+        if let Some(t) = j.get("text").and_then(|t| t.as_str()) {
+            return Some(Input::Text(t.to_string()));
+        }
+        let name = j.get("file")?.as_str()?.to_string();
+        let bytes = j.get("latin1")?.as_str()?.chars().map(|c| u8::try_from(c).ok()).collect::<Option<_>>()?;
+        Some(Input::File { name, bytes })
     }
 
     pub fn name(&self) -> String {
@@ -233,6 +261,10 @@ fn initial_recipe() -> Recipe {
         .unwrap_or_default()
 }
 
+fn initial_input() -> Input {
+    util::local_get(INPUT_KEY).and_then(|s| Input::from_saved(&s)).unwrap_or_else(|| Input::Text(SAMPLE_INPUT.into()))
+}
+
 /// A link's variables go with its recipe; otherwise use the saved ones.
 fn initial_vars() -> vars::Vars {
     let h = util::url_hash();
@@ -243,7 +275,7 @@ fn initial_vars() -> vars::Vars {
 fn App() -> impl IntoView {
     let st = St {
         recipe: RwSignal::new(initial_recipe()),
-        input: RwSignal::new(Input::Text("eyJoZWxsbyI6ICJ3b3JsZCIsICJuIjogWzEsIDIsIDNdfQ==".into())),
+        input: RwSignal::new(initial_input()),
         output: RwSignal::new(None),
         running: RwSignal::new(false),
         drag: RwSignal::new(None),
@@ -262,6 +294,13 @@ fn App() -> impl IntoView {
         util::local_set(STORAGE_KEY, &src);
         st.vars.with(vars::Vars::save);
         util::set_url_hash(&src, st.per_line.get(), &st.vars.with(vars::Vars::pairs));
+    });
+
+    // Persist the input, when it's small enough. A bigger one clears the
+    // saved copy, so a reload doesn't bring back an older input.
+    Effect::new(move |_| match st.input.with(Input::to_saved) {
+        Some(saved) => util::local_set(INPUT_KEY, &saved),
+        None => util::local_remove(INPUT_KEY),
     });
 
     // Debounced auto-run on any change to the recipe, input or settings.
@@ -405,4 +444,19 @@ fn Palette(st: St) -> impl IntoView {
 fn main() {
     console_error_panic_hook::set_once();
     mount_to_body(App);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Input, MAX_SAVED_INPUT};
+
+    #[test]
+    fn saved_input_round_trips() {
+        let text = Input::Text("héllo\n\"quoted\"".into());
+        assert_eq!(Input::from_saved(&text.to_saved().unwrap()), Some(text));
+        let file = Input::File { name: "x.bin".into(), bytes: (0..=255).collect() };
+        assert_eq!(Input::from_saved(&file.to_saved().unwrap()), Some(file));
+        assert_eq!(Input::Text("a".repeat(MAX_SAVED_INPUT + 1)).to_saved(), None);
+        assert_eq!(Input::from_saved("{\"file\": \"x\", \"latin1\": \"\u{100}\"}"), None);
+    }
 }

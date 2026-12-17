@@ -27,6 +27,8 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
 The recipe, variables and per-line setting are saved in the URL, so a link
 reproduces your setup, and in localStorage. A link with a recipe brings its
 own variables; opening the bare address restores the ones you last used.
+The input (text, or a dropped file up to 1 MB) is kept in localStorage only,
+so a reload brings it back but a link doesn't carry it.
 
 Differences from the CLI: the browser applies CORS to `http_*` operations,
 `exec` and the system DNS resolver aren't available, and per-line mode runs

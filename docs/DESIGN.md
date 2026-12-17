@@ -208,7 +208,9 @@ changed by a condition. So `if contains("PK")`, `if is_base64` and
 `if (from_base64 | length | ...)` all work the same way.
 
 The AST is `serde`-serializable. The UI keeps it as its state and persists it
-(as DSL text) in the URL fragment and in localStorage.
+(as DSL text) in the URL fragment and in localStorage. The input is saved in
+localStorage only (`byte-baker.input`, up to 1 MB; files as one char per
+byte), so it survives a reload but isn't part of a link.
 
 ## The DSL (`.bb` files)
 
