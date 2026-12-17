@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Benchmark common text-processing jobs: the shell pipeline vs `bb run` with
-# the recipe vs the recipe compiled with `bb build`, each on one thread and
-# on all cores.
+# Benchmark common text-processing jobs. Each job is timed as:
+#   - the shell pipeline, run inline and as an executable shell script
+#   - `bb run` with the recipe, on one thread and on all cores
+#   - the recipe compiled with `bb build`, on one thread and on all cores
 #
 # Usage: bench/run.sh [TASK...]    (or: mise run bench [TASK...])
 #
@@ -16,20 +17,30 @@
 #   BENCH_LINES   lines of generated log data (default 1000000)
 #   BENCH_RUNS    timed runs per command (default 5)
 #   BENCH_WARMUP  untimed runs first (default 1)
+#   BENCH_OUT     working directory (default target/bench)
 #
-# Results go to target/bench/results (hyperfine JSON and summary.md).
+# Results go to $BENCH_OUT/results (hyperfine JSON and summary.md).
 set -euo pipefail
 trap 'echo "bench: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT=$ROOT/target/bench
+OUT=${BENCH_OUT:-$ROOT/target/bench}
 DATA=$OUT/data
 BIN=$OUT/bin
+SCRIPTS=$OUT/scripts
 RES=$OUT/results
 LINES=${BENCH_LINES:-1000000}
 RUNS=${BENCH_RUNS:-5}
 WARMUP=${BENCH_WARMUP:-1}
 
+# mise shims pick versions by the current directory, and the commands run in
+# the data directory (possibly outside the project), so put the project's real
+# tool directories first on PATH.
+if command -v mise >/dev/null; then
+  for tool in hyperfine jq; do
+    if bin=$(cd "$ROOT" && mise which "$tool" 2>/dev/null); then PATH=$(dirname "$bin"):$PATH; fi
+  done
+fi
 for tool in hyperfine jq awk sed grep sort; do
   command -v "$tool" >/dev/null || { echo "bench: $tool is required (try: mise install)" >&2; exit 1; }
 done
@@ -63,7 +74,7 @@ say "Building bb (release)"
 cargo build --release --quiet -p byte-baker --manifest-path "$ROOT/Cargo.toml"
 BB=$ROOT/target/release/bb
 
-mkdir -p "$BIN" "$RES"
+mkdir -p "$BIN" "$SCRIPTS" "$RES"
 say "Compiling the recipes with bb build (the first build compiles the dependencies)"
 for f in "${recipes[@]}"; do
   name=$(basename "$f" .bb)
@@ -105,7 +116,7 @@ fi
 cd "$DATA"
 
 # ---------- run ----------
-VARIANTS=("shell" "bb run, 1 thread" "bb run" "bb build, 1 thread" "bb build")
+VARIANTS=("shell" "shell script" "bb run, 1 thread" "bb run" "bb build, 1 thread" "bb build")
 failed=0
 tasks=()
 for f in "${recipes[@]}"; do
@@ -114,9 +125,14 @@ for f in "${recipes[@]}"; do
   input=$(header "$f" input)
   compare=$(header "$f" compare)
   flags=$(bb_flags "$f")
+  # The pipeline as a script, the counterpart of running a .bb file.
+  printf '#!/usr/bin/env bash\n%s\n' "$shell" > "$SCRIPTS/$name.sh"
+  chmod +x "$SCRIPTS/$name.sh"
+  # Exit status 1 means "no match" to grep and friends, not failure.
+  ok1() { printf '{ %s; } || [ $? = 1 ]' "$1"; }
   cmds=(
-    # Exit status 1 means "no match" to grep and friends, not failure.
-    "{ $shell; } || [ \$? = 1 ]"
+    "$(ok1 "$shell")"
+    "$(ok1 "$SCRIPTS/$name.sh")"
     "$BB run -t 1 $flags $f $input"
     "$BB run $flags $f $input"
     "$BIN/$name -t 1 $input"
@@ -125,7 +141,7 @@ for f in "${recipes[@]}"; do
 
   # Every variant must print what the shell pipeline prints.
   bash -c "${cmds[0]}" > "$RES/$name.expected"
-  for i in 1 2 3 4; do
+  for ((i = 1; i < ${#cmds[@]}; i++)); do
     bash -c "${cmds[$i]}" > "$RES/$name.actual"
     if [[ $compare == sorted ]]; then
       same() { cmp -s <(sort "$1") <(sort "$2"); }
@@ -162,30 +178,32 @@ cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
   echo "Byte Baker benchmarks: $LINES log lines ($(du -h access.log | cut -f1)), $RUNS runs each"
   echo "$(nproc) CPUs${cpu:+, $cpu}; bb $("$BB" --version | cut -d' ' -f2)"
   echo
-  echo "Mean wall-clock time; the last column compares the fastest bb variant with the shell."
+  variants=$(printf '%s\n' "${VARIANTS[@]}" | jq -R . | jq -sc .)
+  row() { printf '| %s ' "$@"; echo '|'; }
+  rule() { printf '|------'; for _ in "$@"; do printf '|-----:'; done; echo '|'; }
+  echo "Mean wall-clock time. The last column compares the fastest bb variant with the inline shell."
   echo
-  echo "| task | shell | bb run, 1 thread | bb run | bb build, 1 thread | bb build | fastest bb vs shell |"
-  echo "|------|------:|------:|------:|------:|------:|------:|"
+  row task "${VARIANTS[@]}" "fastest bb vs shell"
+  rule "${VARIANTS[@]}" ratio
   for name in "${tasks[@]}"; do
-    jq -r --arg name "$name" '
+    jq -r --arg name "$name" --argjson variants "$variants" '
       def secs: if . < 0.01 then "\(. * 10000 | round / 10) ms" elif . < 0.1 then "\(. * 1000 | round) ms" else "\(. * 100 | round / 100) s" end;
       (.results | map({key: .name, value: .summary.time_wall_clock.mean}) | from_entries) as $m
-      | ([$m["bb run, 1 thread"], $m["bb run"], $m["bb build, 1 thread"], $m["bb build"]] | min) as $best
+      | ([$variants[] | select(startswith("bb")) | $m[.]] | min) as $best
       | ($m["shell"] / $best) as $x
-      | "| \($name) | \($m["shell"] | secs) | \($m["bb run, 1 thread"] | secs) | \($m["bb run"] | secs) | \($m["bb build, 1 thread"] | secs) | \($m["bb build"] | secs) | "
+      | "| \($name) | " + ([$variants[] | $m[.] | secs] | join(" | ")) + " | "
         + (if $x >= 1 then "\($x * 10 | round / 10)× faster" else "\(1 / $x * 10 | round / 10)× slower" end) + " |"
     ' "$RES/$name.json"
   done
   echo
   echo "Peak memory (resident set):"
   echo
-  echo "| task | shell | bb run, 1 thread | bb run | bb build, 1 thread | bb build |"
-  echo "|------|------:|------:|------:|------:|------:|"
+  row task "${VARIANTS[@]}"
+  rule "${VARIANTS[@]}"
   for name in "${tasks[@]}"; do
-    jq -r --arg name "$name" '
-      def mb: "\(. / 1048576 | round) MB";
+    jq -r --arg name "$name" --argjson variants "$variants" '
       (.results | map({key: .name, value: .summary.memory_peak_resident.max}) | from_entries) as $m
-      | "| \($name) | \($m["shell"] | mb) | \($m["bb run, 1 thread"] | mb) | \($m["bb run"] | mb) | \($m["bb build, 1 thread"] | mb) | \($m["bb build"] | mb) |"
+      | "| \($name) | " + ([$variants[] | $m[.] / 1048576 | "\(round) MB"] | join(" | ")) + " |"
     ' "$RES/$name.json"
   done
   echo
