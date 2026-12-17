@@ -473,8 +473,22 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 2. State across records (`collect` covers awk's `END`, `stop` covers `q`):
    `BEGIN` blocks, accumulators (`acc_add("k")`) and range conditions
    (`between(start, end)`).
-3. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV, magic/auto-detect.
+3. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV.
 4. Streaming mode for line-oriented recipes on huge inputs.
+5. Encoding detection ("magic"), in two stages:
+   - **Stage 1: suggested next step (do first).** A detector in `bb-core`
+     scores how likely a value is to be each encoding the decoders handle
+     (base64/32/58/85, hex, hexdump, URL, quoted-printable, charcodes,
+     gzip/zlib, JSON, …). It uses heuristics: the character set, length and
+     padding rules, known patterns and magic bytes, a trial decode, and how
+     plausible the decoded result looks (UTF-8 validity, printable ratio,
+     entropy). The web UI shows the best matches after the last step's
+     output (or under a clicked step) as one-click "add `from_base64`"
+     chips. An op such as `detect_encoding` returns the ranked list, so the
+     CLI can use it too.
+   - **Stage 2: brute-force block.** Like CyberChef's Magic: search chains of
+     decoders, a few levels deep, keeping branches whose output scores well,
+     and report the best chains as recipes the user can insert.
 
 ## Implementation status (2026-12-17)
 
