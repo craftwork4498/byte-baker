@@ -185,14 +185,32 @@ pub(crate) fn get_path<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     Some(cur)
 }
 
+/// Like [`get_path`], but moves the value out of `v` instead of cloning it
+/// (`get` owns its input, and a clone of a big field is costly).
+fn take_path(mut v: Value, path: &str) -> Option<Value> {
+    for key in path.split('.').filter(|k| !k.is_empty()) {
+        v = match v {
+            Value::Map(mut m) => m.remove(key)?,
+            Value::List(mut l) => {
+                let i: i64 = key.parse().ok()?;
+                let i = if i < 0 { l.len() as i64 + i } else { i };
+                let i = usize::try_from(i).ok().filter(|&i| i < l.len())?;
+                l.swap_remove(i)
+            }
+            _ => return None,
+        };
+    }
+    Some(v)
+}
+
 fn get(v: Value, a: &Args) -> Result<Value> {
     // Allow `get` directly on JSON text.
     let v = match v {
         Value::Text(s) => serde_json::from_str(&s).map(Value::from_json).unwrap_or(Value::Text(s)),
         v => v,
     };
-    match get_path(&v, a.str("path")) {
-        Some(x) => Ok(x.clone()),
+    match take_path(v, a.str("path")) {
+        Some(x) => Ok(x),
         None => match a.get("default") {
             Value::Null => Err(Error::op(format!("path {:?} not found", a.str("path")))),
             d => Ok(d.clone()),

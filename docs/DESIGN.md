@@ -366,7 +366,7 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `awk '{s+=$3} END {print s}'` | `bb run -le 'fields \| get("2") \| collect \| sum'` |
 | `awk '{s[$1]+=$3} END {for (k in s) print k, s[k]}'` | `bb run -le 'fields \| collect \| aggregate(by="0", value="2") \| map { format("{key} {value}") }'` |
 | `sort \| uniq -c \| sort -rn` | `bb run -le 'collect \| frequencies \| map { format("{count} {value}") }'` |
-| `sort -k2n` | `bb run -le 'fields \| collect \| sort(numeric=true, by="1") \| map { join(" ") }'` |
+| `sort -s -k2n` | `bb run -le 'fork { branch {} branch { fields \| get("1") } } \| collect \| sort(numeric=true, by="1") \| map { get("0") }'` |
 | `tr ' ' '\n' \| sort \| uniq -c \| sort -rn` | `bb run -e 'fields \| frequencies \| map { format("{count} {value}") }'` |
 | `find . -print0 \| xargs -0 sha256sum` | `find . -type f -print0 \| bb run -0 -f - -e 'sha256 \| format("{} {$file}")'` |
 | `xxd file` / `xxd -r` | `bb run -e to_hexdump file` / `bb run -e from_hexdump` |
