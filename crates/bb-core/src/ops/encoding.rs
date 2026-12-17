@@ -5,6 +5,17 @@ use super::prelude::*;
 
 pub static OPS: &[OpDef] = &[
     OpDef {
+        name: "detect_encoding",
+        category: Category::Encoding,
+        description: "Guess how the value is encoded, like CyberChef's Magic: tries each decoder whose rules the value fits \
+                      and scores how plausible the result looks. Returns the likely decoding steps as {step, op, score, reason}, \
+                      best first (an empty list when nothing fits).",
+        args: &[],
+        input: Kind::Any,
+        output: Kind::List,
+        run: Runner::Sync(|v, _| Ok(Value::List(crate::detect(&v).iter().map(crate::Guess::to_value).collect()))),
+    },
+    OpDef {
         name: "to_hex",
         category: Category::Encoding,
         description: "Encode bytes as hexadecimal.",

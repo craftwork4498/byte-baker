@@ -6,6 +6,7 @@
 //! - [`dsl`]: parsing and printing the `.bb` recipe language
 //! - [`exec`]: running a recipe against a value
 //! - [`jq`]: the jq filter language used by the `jq` operation
+//! - [`detect`]: guessing how a value is encoded (suggested decoding steps)
 //!
 //! # Example
 //!
@@ -28,6 +29,7 @@
 //! ```
 
 pub mod ast;
+pub mod detect;
 pub mod dsl;
 pub mod error;
 pub mod exec;
@@ -37,6 +39,7 @@ pub mod registry;
 pub mod value;
 
 pub use ast::{BUILTIN_VARS, Cond, Node, NodePath, PathSeg, Recipe};
+pub use detect::{Guess, detect};
 pub use error::{Error, ExecError, Result};
 pub use exec::{Ctx, Env, Options, Outcome, Plan, RecordMeta, run, run_traced, run_with};
 pub use registry::{ArgSpec, Args, Category, OpDef, Registry, registry, search_matches};

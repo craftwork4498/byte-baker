@@ -20,6 +20,12 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   `collect` show the gathered list. Steps inside `if`, `map` and the like
   aren't previewed separately. The **previews** checkbox above the recipe
   hides or shows them (remembered in this browser).
+- **Looks like**: when the output (or the selected step's value) seems to
+  be encoded, the Output pane suggests decoding steps, most likely first,
+  e.g. `from_base64 81%`. Hover for the reason; click to add the step after
+  the selected one, or at the end. The same guesses are available anywhere
+  with the `detect_encoding` operation:
+  `echo aGVsbG8= | bb run -e detect_encoding`.
 - **Variables** (top right): values for `$name` and `{$name}`, like
   `bb run -v name=value`. Values are text. If the recipe reads a variable
   that isn't set, the pane lists it; click it to add a row. The built-ins

@@ -152,7 +152,7 @@ enum Runner {
 
 | Category    | Ops |
 |-------------|-----|
-| Encoding    | `to_hex`, `from_hex`, `to_base64`, `from_base64` (standard/url, padding), `to_base32`, `from_base32`, `url_encode`, `url_decode`, `to_binary`, `from_binary`, `html_escape`, `html_unescape`, `decode_text`, `encode_text`; and in `ops/codecs.rs`: Base58 (bitcoin/ripple/flickr), Base62, Base85 (Ascii85/Z85/RFC 1924), Base45, octal, decimal, char codes (any base), hexdump (`hexdump -C` out; `hexdump -C`/`xxd` in), quoted-printable, string and Unicode escapes, Punycode (and IDN), Morse, `swap_endianness` |
+| Encoding    | `detect_encoding` (see below), `to_hex`, `from_hex`, `to_base64`, `from_base64` (standard/url, padding), `to_base32`, `from_base32`, `url_encode`, `url_decode`, `to_binary`, `from_binary`, `html_escape`, `html_unescape`, `decode_text`, `encode_text`; and in `ops/codecs.rs`: Base58 (bitcoin/ripple/flickr), Base62, Base85 (Ascii85/Z85/RFC 1924), Base45, octal, decimal, char codes (any base), hexdump (`hexdump -C` out; `hexdump -C`/`xxd` in), quoted-printable, string and Unicode escapes, Punycode (and IDN), Morse, `swap_endianness` |
 | Text        | `upper`, `lower`, `reverse`, `trim`, `replace` (regex), `regex_extract`, `split`, `fields` (awk-style), `substring` (cut -c), `join`, `lines`, `length`, `rot13`, `rot47`, `prepend`, `append`, `format` (template: `{}`, `{0}`, `{key}`, `{$var}`) |
 | Hashing     | `md5`, `sha1`, `sha256`, `sha512`, `crc32`; `hash(algorithm)` (MD4/5, SHA-1, SHA-2, SHA-3, Keccak, BLAKE2b/s, BLAKE3, RIPEMD-160, Whirlpool, SM3), `all_hashes`, `shake`, `hmac`, `checksum` (Adler-32, Fletcher, CRC-8/16/32/64 variants), `ntlm` |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
@@ -446,6 +446,21 @@ CyberChef-style three-column layout:
    variables are stored in the URL fragment (`var=name%3Dvalue`, repeated) and
    localStorage, and the Script tab's commands include them as `-v` flags.
 
+**Encoding detection** (`bb_core::detect`). For each decoder there is a cheap
+check of whether the value fits its rules: character set, length and
+padding, markers such as `<~ ~>`, `xn--`, `%XX`, `\uXXXX` or `&lt;`, the
+hexdump layout, and gzip/zlib headers for bytes. A fit gives a prior (lower
+for alphabets that overlap, e.g. base58/62/85, or base64 that is also valid
+hex). Values that fit are decoded with the real op, and the result is
+judged: printable UTF-8 text, JSON or a known file signature (gzip, PNG,
+PDF, ZIP, ELF, …) is plausible, noise isn't, and high-entropy bytes are in
+between. The score is prior × plausibility; guesses under 0.3 are dropped
+and the best five are kept. Text over 64 KiB is judged on its start, cut at
+a line end. `detect_encoding` returns the guesses as `{step, op, score,
+reason}`; the web UI shows them above the output as a "Looks like:" row.
+Clicking one inserts it after the selected step (and selects it, so the
+next suggestions follow the chain) or appends it.
+
 **Step previews.** Runs go through `run_traced`, so each top-level card gets a
 one-line footer: type, time, and the start of the value (`preview::Tracer`
 keeps only these summaries, plus a clone of the one selected step's value).
@@ -484,20 +499,13 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
    (`between(start, end)`).
 2. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV.
 3. Streaming mode for line-oriented recipes on huge inputs.
-4. Encoding detection ("magic"), in two stages:
-   - **Stage 1: suggested next step (do first).** A detector in `bb-core`
-     scores how likely a value is to be each encoding the decoders handle
-     (base64/32/58/85, hex, hexdump, URL, quoted-printable, charcodes,
-     gzip/zlib, JSON, …). It uses heuristics: the character set, length and
-     padding rules, known patterns and magic bytes, a trial decode, and how
-     plausible the decoded result looks (UTF-8 validity, printable ratio,
-     entropy). The web UI shows the best matches after the last step's
-     output (or under a clicked step) as one-click "add `from_base64`"
-     chips. An op such as `detect_encoding` returns the ranked list, so the
-     CLI can use it too.
-   - **Stage 2: brute-force block.** Like CyberChef's Magic: search chains of
-     decoders, a few levels deep, keeping branches whose output scores well,
-     and report the best chains as recipes the user can insert.
+4. Encoding detection, stage 2 (stage 1 is done; see "Encoding detection"
+   above): a brute-force block like CyberChef's Magic that searches chains
+   of decoders a few levels deep, keeps branches whose output scores well,
+   and offers the best chains as steps to insert. Stage 1 also misses some
+   things a smarter judge would catch: base58check (Bitcoin addresses: check
+   the checksum), ROT13 and other ciphers of English (needs an
+   "English-likeness" score), and `+`-for-space form encoding.
 
 ## Implementation status (2026-12-17)
 

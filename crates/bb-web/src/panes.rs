@@ -1,6 +1,6 @@
 //! Input, output and script panes.
 
-use bb_core::{Value, dsl};
+use bb_core::{Node, NodePath, Value, dsl};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -94,6 +94,63 @@ fn picked(st: St, o: &crate::Output) -> Option<&Option<Value>> {
     o.picked.as_ref().filter(|(i, _)| *i == sel).map(|(_, v)| v)
 }
 
+/// The value the Output pane shows, by reference.
+fn shown(st: St, o: &crate::Output) -> Option<&Value> {
+    match picked(st, o) {
+        Some(v) => v.as_ref(),
+        None => o.result.as_ref().ok().and_then(Option::as_ref),
+    }
+}
+
+/// Add a suggested step after the selected one (and select it, so the
+/// suggestions follow the chain), or at the end of the recipe.
+fn add_step(st: St, node: Node) {
+    match st.selected.get_untracked() {
+        Some(i) => {
+            st.edit(|r| {
+                r.insert(&NodePath::root(), i + 1, node);
+            });
+            st.selected.set(Some(i + 1));
+        }
+        None => st.edit(|r| r.steps.push(node)),
+    }
+}
+
+/// "Looks like: from_base64 92%": likely decoding steps for the shown value.
+fn suggestions(st: St) -> impl IntoView {
+    let guesses = Memo::new(move |_| {
+        st.selected.track();
+        st.output.with(|o| o.as_ref().and_then(|o| shown(st, o)).map(bb_core::detect).unwrap_or_default())
+    });
+    move || {
+        let gs = guesses.get();
+        (!gs.is_empty()).then(|| {
+            view! {
+                <div class="suggest">
+                    <span class="suggest-label"
+                        title="Decoding steps that fit this value, most likely first. Click one to add it.">
+                        "Looks like:"
+                    </span>
+                    {gs
+                        .into_iter()
+                        .map(|g| {
+                            let node = g.node();
+                            let pct = format!("{:.0}%", g.score * 100.0);
+                            let title = format!("Add {} ({pct} likely)\n{}", g.step(), g.reason);
+                            view! {
+                                <button class="suggest-chip" title=title on:click=move |_| add_step(st, node.clone())>
+                                    {g.step()}
+                                    <span class="pct">{pct.clone()}</span>
+                                </button>
+                            }
+                        })
+                        .collect_view()}
+                </div>
+            }
+        })
+    }
+}
+
 #[component]
 pub fn OutputPane(st: St) -> impl IntoView {
     let mode = RwSignal::new(View::Auto);
@@ -163,6 +220,7 @@ pub fn OutputPane(st: St) -> impl IntoView {
                 <button class="subtle" on:click=copy>"Copy"</button>
                 <button class="subtle" on:click=download>"Save"</button>
             </div>
+            {suggestions(st)}
             {move || {
                 let m = mode.get();
                 st.selected.track();
