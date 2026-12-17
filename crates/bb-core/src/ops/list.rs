@@ -135,6 +135,25 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(frequencies),
     },
     OpDef {
+        name: "aggregate",
+        category: Category::List,
+        description: "Group items by a key and fold each group's values in one pass (like awk '{s[$1] += $2}'). \
+                      Returns a list of {key, value}, in first-seen key order.",
+        args: &[
+            ArgSpec::text("by", "", "Path of the group key within each item (empty = one group)"),
+            ArgSpec::text("value", "", "Path of the value within each item (empty = the item itself)"),
+            ArgSpec::choice(
+                "using",
+                &["sum", "count", "min", "max", "mean", "first", "last", "list", "unique"],
+                "sum",
+                "How each group's values are combined",
+            ),
+        ],
+        input: Kind::List,
+        output: Kind::List,
+        run: Runner::Sync(aggregate),
+    },
+    OpDef {
         name: "group_by",
         category: Category::List,
         description: "Group items into a map keyed by a field (path within each item, e.g. \"0\" or \"host\").",
@@ -299,6 +318,91 @@ fn frequencies(v: Value, a: &Args) -> Result<Value> {
     ))
 }
 
+enum Acc {
+    Num(f64),
+    Count(i64),
+    Mean(f64, i64),
+    One(Value),
+    List(Vec<Value>),
+    Unique(Vec<Value>, std::collections::HashSet<String>),
+}
+
+impl Acc {
+    fn new(using: &str, v: Value) -> Result<Acc> {
+        Ok(match using {
+            "sum" | "min" | "max" => Acc::Num(v.as_f64()?),
+            "count" => Acc::Count(1),
+            "mean" => Acc::Mean(v.as_f64()?, 1),
+            "first" | "last" => Acc::One(v),
+            "list" => Acc::List(vec![v]),
+            _ => Acc::Unique(vec![], Default::default()).add(using, v)?,
+        })
+    }
+
+    fn add(mut self, using: &str, v: Value) -> Result<Acc> {
+        match (&mut self, using) {
+            (Acc::Num(s), "sum") => *s += v.as_f64()?,
+            (Acc::Num(s), "min") => *s = s.min(v.as_f64()?),
+            (Acc::Num(s), "max") => *s = s.max(v.as_f64()?),
+            (Acc::Count(n), _) => *n += 1,
+            (Acc::Mean(s, n), _) => {
+                *s += v.as_f64()?;
+                *n += 1;
+            }
+            (Acc::One(_), "first") => {}
+            (Acc::One(x), _) => *x = v,
+            (Acc::List(l), _) => l.push(v),
+            (Acc::Unique(l, seen), _) => {
+                if seen.insert(item_key(&v)) {
+                    l.push(v);
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(self)
+    }
+
+    fn finish(self) -> Value {
+        match self {
+            Acc::Num(x) => super::math::num(x),
+            Acc::Count(n) => Value::Int(n),
+            Acc::Mean(s, n) => super::math::num(s / n as f64),
+            Acc::One(v) => v,
+            Acc::List(l) | Acc::Unique(l, _) => Value::List(l),
+        }
+    }
+}
+
+fn aggregate(v: Value, a: &Args) -> Result<Value> {
+    let (by, path, using) = (a.str("by"), a.str("value"), a.str("using"));
+    let mut groups: Vec<(Value, Option<Acc>)> = Vec::new();
+    let mut index: std::collections::HashMap<Vec<u8>, usize> = std::collections::HashMap::new();
+    for item in v.into_list()? {
+        let k = if by.is_empty() { Value::Null } else { key_of(&item, by) };
+        let val = if path.is_empty() { item } else { key_of(&item, path) };
+        let i = *index.entry(k.render_bytes(false)).or_insert_with(|| {
+            groups.push((k, None));
+            groups.len() - 1
+        });
+        let acc = &mut groups[i].1;
+        *acc = Some(match acc.take() {
+            None => Acc::new(using, val)?,
+            Some(acc) => acc.add(using, val)?,
+        });
+    }
+    Ok(Value::List(
+        groups
+            .into_iter()
+            .map(|(key, acc)| {
+                Value::Map(std::collections::BTreeMap::from([
+                    ("key".to_string(), key),
+                    ("value".to_string(), acc.map_or(Value::Null, Acc::finish)),
+                ]))
+            })
+            .collect(),
+    ))
+}
+
 fn group_by(v: Value, a: &Args) -> Result<Value> {
     let mut out: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
     for item in v.into_list()? {
@@ -328,6 +432,21 @@ mod tests {
         let lists = Value::List(vec![ints(&[1, 2, 3, 2]), ints(&[3, 4, 2]), ints(&[2, 5, 3])]);
         assert_eq!(op("union", lists.clone(), &[]), ints(&[1, 2, 3, 4, 5]));
         assert_eq!(op("intersection", lists.clone(), &[]), ints(&[2, 3]));
+        let rows = crate::Value::from_json(serde_json::json!([["a", 1], ["b", "2"], ["a", 3.5], ["b", 2]]));
+        let agg = |using: &str| {
+            let v =
+                op("aggregate", rows.clone(), &[("by", "0".into()), ("value", "1".into()), ("using", using.into())]);
+            v.to_json().to_string()
+        };
+        assert_eq!(agg("sum"), r#"[{"key":"a","value":4.5},{"key":"b","value":4}]"#);
+        assert_eq!(agg("count"), r#"[{"key":"a","value":2},{"key":"b","value":2}]"#);
+        assert_eq!(agg("max"), r#"[{"key":"a","value":3.5},{"key":"b","value":2}]"#);
+        assert_eq!(agg("last"), r#"[{"key":"a","value":3.5},{"key":"b","value":2}]"#);
+        assert_eq!(agg("unique"), r#"[{"key":"a","value":[1,3.5]},{"key":"b","value":["2",2]}]"#);
+        assert_eq!(
+            op("aggregate", ints(&[1, 2, 3]), &[("using", "mean".into())]).to_json().to_string(),
+            r#"[{"key":null,"value":2}]"#
+        );
         assert_eq!(op("difference", lists.clone(), &[]), ints(&[1]));
         assert_eq!(op("symmetric_difference", lists, &[]), ints(&[1, 4, 5]));
         assert!(try_op("union", ints(&[1]), &[]).is_err());

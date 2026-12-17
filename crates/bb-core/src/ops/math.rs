@@ -120,7 +120,7 @@ pub static OPS: &[OpDef] = &[
 ];
 
 /// Integral floats become Int so `3 + 4` prints as `7`, not `7.0`.
-fn num(x: f64) -> Value {
+pub(crate) fn num(x: f64) -> Value {
     if x.fract() == 0.0 && x.abs() < 9.0e15 { Value::Int(x as i64) } else { Value::Float(x) }
 }
 

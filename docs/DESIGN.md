@@ -346,6 +346,7 @@ hold results). If stdout is closed (`| head`), `bb` exits quietly.
 | `awk '{print $2, $1}'` | `bb run -le 'fields \| format("{1} {0}")'` |
 | `awk '$2 > 28 {print $1}'` | `bb run -le 'fields \| where (get("1") \| compare(">", 28)) \| get("0")'` |
 | `awk '{s+=$3} END {print s}'` | `bb run -sle 'map { fields \| get("2") } \| sum'` |
+| `awk '{s[$1]+=$3} END {for (k in s) print k, s[k]}'` | `bb run -sle 'map { fields } \| aggregate(by="0", value="2") \| map { format("{key} {value}") }'` |
 | `sort -k2n` | `bb run -sle 'map { fields } \| sort(numeric=true, by="1") \| map { join(" ") }'` |
 | `tr ' ' '\n' \| sort \| uniq -c \| sort -rn` | `bb run -e 'fields \| frequencies \| map { format("{count} {value}") }'` |
 | `find . -print0 \| xargs -0 sha256sum` | `find . -type f -print0 \| bb run -0 -f - -e 'sha256 \| format("{} {$file}")'` |
@@ -445,7 +446,7 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 
 ## Implementation status (2026-12-16)
 
-Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bb run` for sync recipes (`-t`, with mimalloc), CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
+Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bb run` for sync recipes (`-t`, with mimalloc), one-pass grouped aggregation (`aggregate`), CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
 `to_number`, `compare`, `raw_deflate`/`raw_inflate`), the AST with
 path-addressed editing, the DSL parser and printer (with round-trip tests),
