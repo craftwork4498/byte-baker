@@ -64,12 +64,15 @@ pub fn local_remove(key: &str) {
     }
 }
 
-/// Parsed URL fragment: `#lines=1&var=<name=value>&...&recipe=<dsl>`.
+/// Parsed URL fragment: `#lines=1&var=<name=value>&...&recipe=<dsl>`, as the
+/// address bar keeps it, or a share link's `#z=<data>` (see [`crate::share`]).
 #[derive(Default)]
 pub struct HashState {
     pub recipe: Option<String>,
     pub per_line: bool,
     pub vars: Vec<(String, String)>,
+    /// Only share links carry the input.
+    pub input: Option<crate::Input>,
 }
 
 pub fn url_hash() -> HashState {
@@ -77,6 +80,11 @@ pub fn url_hash() -> HashState {
     let Some(h) = web_sys::window().and_then(|w| w.location().hash().ok()) else { return st };
     for part in h.trim_start_matches('#').split('&') {
         match part.split_once('=') {
+            Some(("z", v)) => {
+                if let Some(s) = crate::share::decode(v) {
+                    return HashState { recipe: Some(s.recipe), per_line: s.per_line, vars: s.vars, input: s.input };
+                }
+            }
             Some(("recipe", v)) => st.recipe = js_sys::decode_uri_component(v).ok().map(String::from),
             Some(("lines", v)) => st.per_line = v == "1",
             Some(("var", v)) => {

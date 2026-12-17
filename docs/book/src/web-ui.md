@@ -27,8 +27,14 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
 The recipe, variables and per-line setting are saved in the URL, so a link
 reproduces your setup, and in localStorage. A link with a recipe brings its
 own variables; opening the bare address restores the ones you last used.
-The input (text, or a dropped file up to 1 MB) is kept in localStorage only,
-so a reload brings it back but a link doesn't carry it.
+The input (text, or a dropped file up to 1 MB) is kept in localStorage, so a
+reload brings it back.
+
+**Share** copies a link with the recipe, variables and per-line setting
+compressed into it. Tick "include input" to put the input in the link as well
+(up to 1 MiB). Everything is in the link itself, after the `#`, which browsers
+don't send to the server, so nothing is uploaded. Very long links (with a big
+input) may be cut off by some chat apps and mail clients.
 
 Differences from the CLI: the browser applies CORS to `http_*` operations,
 `exec` and the system DNS resolver aren't available, and per-line mode runs

@@ -2,6 +2,7 @@
 
 mod panes;
 mod recipe;
+mod share;
 mod util;
 mod vars;
 
@@ -52,28 +53,45 @@ impl Input {
         }
     }
 
-    /// Saved form for localStorage: `{"text": ...}` or `{"file": name,
-    /// "latin1": ...}` (one char per byte, so any bytes survive as JSON).
-    /// `None` when the input is too big to keep.
-    fn to_saved(&self) -> Option<String> {
-        let j = match self {
-            Input::Text(s) if s.len() <= MAX_SAVED_INPUT => serde_json::json!({ "text": s }),
-            Input::File { name, bytes } if bytes.len() <= MAX_SAVED_INPUT => {
+    /// JSON form, for localStorage and share links: `{"text": ...}` or
+    /// `{"file": name, "latin1": ...}` (one char per byte, so any bytes
+    /// survive as JSON).
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Input::Text(s) => serde_json::json!({ "text": s }),
+            Input::File { name, bytes } => {
                 serde_json::json!({ "file": name, "latin1": bytes.iter().map(|&b| b as char).collect::<String>() })
             }
-            _ => return None,
-        };
-        Some(j.to_string())
+        }
     }
 
-    fn from_saved(s: &str) -> Option<Input> {
-        let j: serde_json::Value = serde_json::from_str(s).ok()?;
+    pub fn from_json(j: &serde_json::Value) -> Option<Input> {
         if let Some(t) = j.get("text").and_then(|t| t.as_str()) {
             return Some(Input::Text(t.to_string()));
         }
         let name = j.get("file")?.as_str()?.to_string();
         let bytes = j.get("latin1")?.as_str()?.chars().map(|c| u8::try_from(c).ok()).collect::<Option<_>>()?;
         Some(Input::File { name, bytes })
+    }
+
+    pub fn size(&self) -> usize {
+        self.bytes().len()
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Input::Text(s) => s.as_bytes(),
+            Input::File { bytes, .. } => bytes,
+        }
+    }
+
+    /// Saved form for localStorage; `None` when the input is too big to keep.
+    fn to_saved(&self) -> Option<String> {
+        (self.size() <= MAX_SAVED_INPUT).then(|| self.to_json().to_string())
+    }
+
+    fn from_saved(s: &str) -> Option<Input> {
+        Input::from_json(&serde_json::from_str(s).ok()?)
     }
 
     pub fn name(&self) -> String {
@@ -85,10 +103,7 @@ impl Input {
 
     /// Lines as `bb run --lines` would read them.
     fn records(&self) -> Vec<Value> {
-        let bytes: &[u8] = match self {
-            Input::Text(s) => s.as_bytes(),
-            Input::File { bytes, .. } => bytes,
-        };
+        let bytes = self.bytes();
         let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
         if bytes.is_empty() {
             return vec![];
@@ -262,7 +277,10 @@ fn initial_recipe() -> Recipe {
 }
 
 fn initial_input() -> Input {
-    util::local_get(INPUT_KEY).and_then(|s| Input::from_saved(&s)).unwrap_or_else(|| Input::Text(SAMPLE_INPUT.into()))
+    util::url_hash()
+        .input
+        .or_else(|| util::local_get(INPUT_KEY).and_then(|s| Input::from_saved(&s)))
+        .unwrap_or_else(|| Input::Text(SAMPLE_INPUT.into()))
 }
 
 /// A link's variables go with its recipe; otherwise use the saved ones.
@@ -345,6 +363,7 @@ fn App() -> impl IntoView {
                         on:change=move |ev| st.auto_run.set(event_target_checked(&ev)) />
                     " auto-run"
                 </label>
+                <share::ShareButton st />
                 <button on:click=move |_| st.run_now()>"Run ▶"</button>
             </header>
             <main>

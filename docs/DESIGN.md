@@ -210,7 +210,15 @@ changed by a condition. So `if contains("PK")`, `if is_base64` and
 The AST is `serde`-serializable. The UI keeps it as its state and persists it
 (as DSL text) in the URL fragment and in localStorage. The input is saved in
 localStorage only (`byte-baker.input`, up to 1 MB; files as one char per
-byte), so it survives a reload but isn't part of a link.
+byte), so it survives a reload but isn't part of the address bar's URL.
+
+**Share links.** The Share button builds `#z=<data>`: JSON with the recipe,
+per-line flag, variables and (if "include input" is ticked, up to 1 MiB) the
+input, raw-deflated and base64url-encoded (`bb-web/src/share.rs`). The
+fragment never reaches the server, so sharing uploads nothing. Opening a `z=`
+link restores all of it, including the input; inflating is capped at 64 MiB.
+After that the address bar goes back to the readable `#recipe=` form, which
+links still accept.
 
 ## The DSL (`.bb` files)
 
@@ -448,14 +456,13 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 ## Roadmap after the MVP
 
 1. Per-step intermediate previews and timing in the UI.
-2. State across records: `BEGIN`/`END` blocks and accumulators
+2. State across records (`collect` covers awk's `END`): `BEGIN` blocks, accumulators
    (`acc_add("k")`), range conditions (`between(start, end)`), and early exit
    (`stop`, for `head` without reading everything).
 3. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV, magic/auto-detect.
 4. Streaming mode for line-oriented recipes on huge inputs.
-5. Shareable links (recipe compressed into the URL fragment, already partly in place).
 
-## Implementation status (2026-12-16)
+## Implementation status (2026-12-17)
 
 Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bb run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
@@ -463,7 +470,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, file drop).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, file drop).
 
 Known gaps:
 - `bb check --write` keeps only the leading `#` header. Comments inside the
