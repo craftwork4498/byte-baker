@@ -186,6 +186,61 @@ fn map_with_exec_is_bounded_by_jobs() {
 }
 
 #[test]
+fn collect_runs_the_rest_once_on_all_results() {
+    let input: String = (1..=5000).map(|i| format!("k{} {i}\n", i % 3)).collect();
+    let recipe = r#"fields | where not (get("0") | equals("k0")) | collect
+        | aggregate(by="0", value="1") | map { format("{key}={value}") }"#;
+    let want = "k1=4167500\nk2=4169167\n";
+    for t in ["1", "4"] {
+        let o = bb(&["run", "-l", "-t", t, "-e", recipe], input.as_bytes());
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(stdout(&o), want, "-t {t}");
+    }
+    // Same answer as --slurp with the per-record part in a map.
+    let slurp = r#"map { fields | where not (get("0") | equals("k0")) }
+        | aggregate(by="0", value="1") | map { format("{key}={value}") }"#;
+    assert_eq!(stdout(&bb(&["run", "-sl", "-e", slurp], input.as_bytes())), want);
+}
+
+#[test]
+fn collect_over_files_and_single_values() {
+    let dir = std::env::temp_dir().join(format!("bb-collect-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+    std::fs::write(&a, "x").unwrap();
+    std::fs::write(&b, "yz").unwrap();
+    let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+    // Each file is a record; after collect, $files lists the inputs.
+    let o = bb(&["run", "-e", r#"length | collect | sum | format("{} bytes in {$files}")"#, a, b], b"");
+    assert_eq!(stdout(&o), format!("3 bytes in [\"{a}\",\"{b}\"]\n"));
+    // A single value becomes a one-item list.
+    let o = bb(&["run", "-e", "upper | collect | count"], b"hi");
+    assert_eq!(stdout(&o), "1\n");
+    // Dropped records are left out.
+    let o = bb(&["run", "-le", "where contains(\"a\") | collect | count"], b"a\nb\nca\n");
+    assert_eq!(stdout(&o), "2\n");
+    // Options that don't fit are refused.
+    let o = bb(&["run", "-sle", "collect"], b"a\n");
+    assert!(!o.status.success());
+    let o = bb(&["run", "-i", "-e", "collect", a], b"");
+    assert!(!o.status.success());
+    assert_eq!(std::fs::read_to_string(a).unwrap(), "x");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn collect_with_failing_records() {
+    // Without -k the run stops at the first failure and prints nothing.
+    let o = bb(&["run", "-le", "from_hex | collect | count"], b"61\nzz\n62\n");
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(stdout(&o), "");
+    // With -k the rest still runs on the records that succeeded.
+    let o = bb(&["run", "-k", "-le", "from_hex | collect | count"], b"61\nzz\n62\n");
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(stdout(&o), "2\n");
+}
+
+#[test]
 fn closed_pipe_is_not_an_error() {
     let input: Vec<u8> = (0..200_000).map(|i| format!("{i}\n")).collect::<String>().into_bytes();
     let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))

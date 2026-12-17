@@ -135,6 +135,17 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(frequencies),
     },
     OpDef {
+        name: "collect",
+        category: Category::List,
+        description: "Gather records: with `bb run --lines` (or several files) the steps before run on each record, \
+                      in parallel, and the steps after run once on the list of their results (like awk's END). \
+                      Unlike --slurp, the input is never held in memory whole. On a single value it makes a one-item list.",
+        args: &[],
+        input: Kind::Any,
+        output: Kind::List,
+        run: Runner::Sync(|v, _| Ok(Value::List(vec![v]))),
+    },
+    OpDef {
         name: "aggregate",
         category: Category::List,
         description: "Group items by a key and fold each group's values in one pass (like awk '{s[$1] += $2}'). \

@@ -158,7 +158,37 @@ impl St {
                 let meta = bb_core::RecordMeta { file: file.clone(), line, index: line.unwrap_or(1) };
                 bb_core::Env::for_record(meta, globals.clone())
             };
-            let out = if per_line {
+            let out = if per_line && let Some((head, tail)) = recipe.split_collect() {
+                // Like the CLI: lines run the steps before `collect`, the rest runs once on their results.
+                let total = records.len();
+                let mut kept = Vec::new();
+                let mut failure = None;
+                for (i, rec) in records.into_iter().enumerate() {
+                    match bb_core::run_with(&head, rec, &ctx, &vars(Some(i + 1))).await {
+                        Ok(v) => kept.extend(v),
+                        Err(e) => {
+                            failure = Some((e, i + 1));
+                            break;
+                        }
+                    }
+                }
+                let n = kept.len();
+                match failure {
+                    Some((e, line)) => Output { result: Err(e), lines: Some((n, total, Some(line))), ms: 0.0 },
+                    None => {
+                        let result = bb_core::run_with(&tail, Value::List(kept), &ctx, &vars(None)).await;
+                        // Printed as `bb run --lines` prints its one result.
+                        let result = result.map(|v| {
+                            v.map(|v| {
+                                let mut out = v.render_record(b"\n");
+                                out.push(b'\n');
+                                Value::Bytes(out)
+                            })
+                        });
+                        Output { result, lines: Some((n, total, None)), ms: 0.0 }
+                    }
+                }
+            } else if per_line {
                 // Render exactly like the CLI: one output per line, lists one item per line.
                 let total = records.len();
                 let mut rendered = Vec::new();

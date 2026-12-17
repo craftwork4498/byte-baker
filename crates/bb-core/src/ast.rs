@@ -228,6 +228,14 @@ impl fmt::Display for NodePath {
 }
 
 impl Recipe {
+    /// Split at the first top-level, enabled `collect` step: the steps to
+    /// run per record, and the steps to run once on the list of their results.
+    pub fn split_collect(&self) -> Option<(Recipe, Recipe)> {
+        let at = self.steps.iter().position(|n| matches!(n, Node::Op(c) if c.op == "collect" && !c.disabled))?;
+        let (head, tail) = self.steps.split_at(at);
+        Some((Recipe { steps: head.to_vec() }, Recipe { steps: tail[1..].to_vec() }))
+    }
+
     pub fn list(&self, path: &NodePath) -> Option<&Vec<Node>> {
         let mut cur = &self.steps;
         let mut node: Option<&Node> = None;

@@ -284,10 +284,18 @@ async fn run_with(recipe: &Recipe, input: Value, ctx: &Ctx, env: &Env) -> Outcom
   one after another, so only one item's intermediate values are alive at a
   time. A body with network or `exec` steps runs up to `Options::map_jobs`
   items at once (the CLI's `-j`), keeping their order.
+- **`collect`.** In the CLI, a top-level `collect` step splits the recipe
+  (`Recipe::split_collect`): records run the steps before it, on every core
+  when they're sync, and the steps after it run once on the list of their
+  results, with `$files` set (awk's `END`). Unlike `--slurp`, the raw input
+  and each record's intermediate values are never held all at once. Run on a
+  single value, as an ordinary op, it makes a one-item list, so a recipe
+  means the same with one input as with many.
   Inside `fork`, a dropped branch gives `null`, so positions stay stable. Inside
   a condition, dropping counts as false.
 - **Variables (`Env`).** These are per record. The CLI sets `$file`, `$name`
-  (basename), `$line` and `$index`, plus `$files` with `--slurp`. `catch` sets
+  (basename), `$line` and `$index`, plus `$files` with `--slurp` and after
+  `collect`. `catch` sets
   `$error`. `save("x")` stores a value and `$x` / `{$x.path}` read it. `map`
   items and `fork` branches get a copy of the variables, so their writes don't
   leak out and concurrent items can't race.
@@ -316,7 +324,7 @@ bb ops [--json] [NAME]           # list / describe operations
 | (default) | each input file is one record (bytes) |
 | `-l, --lines` | each line is a record, **streamed** (works with `tail -f`), one output line each |
 | `-0, --null` | NUL-separated records in and out (`find -print0`, `xargs -0`) |
-| `-s, --slurp` | collect every record into one list and run once (aggregation: awk `END`, `sort \| uniq -c`) |
+| `-s, --slurp` | gather every record into one list and run once. Usually a top-level `collect` step is better: it runs the steps before it per record, in parallel |
 | `-f, --files-from FILE` | read input paths from FILE or `-` (newline- or NUL-separated) |
 | `-i, --in-place` | rewrite each input file (atomically; `--backup SUFFIX`). Files with a failing record are left unchanged |
 | `-o, --out-dir DIR` | write each file's result to `DIR/<name><--ext>` |
@@ -330,8 +338,8 @@ bb ops [--json] [NAME]           # list / describe operations
 <!-- ANCHOR_END: cli_flags -->
 
 Records are read lazily, and at most `jobs` are in flight at once, so memory is
-bounded for large inputs (except `--slurp`, `--in-place` and `--out-dir`, which
-hold results). If stdout is closed (`| head`), `bb` exits quietly.
+bounded for large inputs (except `--slurp`, `--in-place`, `--out-dir` and the
+results gathered by `collect`, which are held until the end). If stdout is closed (`| head`), `bb` exits quietly.
 
 ### Shell idioms
 
@@ -345,9 +353,10 @@ hold results). If stdout is closed (`| head`), `bb` exits quietly.
 | `head -n 3` | `bb run -le 'where ($line \| compare("<=", 3))'` |
 | `awk '{print $2, $1}'` | `bb run -le 'fields \| format("{1} {0}")'` |
 | `awk '$2 > 28 {print $1}'` | `bb run -le 'fields \| where (get("1") \| compare(">", 28)) \| get("0")'` |
-| `awk '{s+=$3} END {print s}'` | `bb run -sle 'map { fields \| get("2") } \| sum'` |
-| `awk '{s[$1]+=$3} END {for (k in s) print k, s[k]}'` | `bb run -sle 'map { fields } \| aggregate(by="0", value="2") \| map { format("{key} {value}") }'` |
-| `sort -k2n` | `bb run -sle 'map { fields } \| sort(numeric=true, by="1") \| map { join(" ") }'` |
+| `awk '{s+=$3} END {print s}'` | `bb run -le 'fields \| get("2") \| collect \| sum'` |
+| `awk '{s[$1]+=$3} END {for (k in s) print k, s[k]}'` | `bb run -le 'fields \| collect \| aggregate(by="0", value="2") \| map { format("{key} {value}") }'` |
+| `sort \| uniq -c \| sort -rn` | `bb run -le 'collect \| frequencies \| map { format("{count} {value}") }'` |
+| `sort -k2n` | `bb run -le 'fields \| collect \| sort(numeric=true, by="1") \| map { join(" ") }'` |
 | `tr ' ' '\n' \| sort \| uniq -c \| sort -rn` | `bb run -e 'fields \| frequencies \| map { format("{count} {value}") }'` |
 | `find . -print0 \| xargs -0 sha256sum` | `find . -type f -print0 \| bb run -0 -f - -e 'sha256 \| format("{} {$file}")'` |
 | `xxd file` / `xxd -r` | `bb run -e to_hexdump file` / `bb run -e from_hexdump` |
@@ -446,7 +455,7 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 
 ## Implementation status (2026-12-16)
 
-Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bb run` for sync recipes (`-t`, with mimalloc), one-pass grouped aggregation (`aggregate`), CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
+Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bb run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
 `to_number`, `compare`, `raw_deflate`/`raw_inflate`), the AST with
 path-addressed editing, the DSL parser and printer (with round-trip tests),
@@ -462,7 +471,7 @@ Known gaps:
 - No per-step previews yet.
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
-  list ops instead).
+  list ops, or `collect`, instead).
 - The release wasm is about 2.6 MB, 980 KB gzipped (regex, reqwest, Leptos,
   ICU data for IDNA; the CyberChef group 1 ops added 230 KB). Size hasn't been
   optimised yet.

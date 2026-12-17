@@ -1,6 +1,7 @@
-#!/usr/bin/env -S bb run --slurp --lines
+#!/usr/bin/env -S bb run --lines
 # Sum a column.
 # shell: awk '{s += $10} END {print s}' access.log
 # input: access.log
-map { fields | get("9") }
+fields | get("9")
+collect
 sum

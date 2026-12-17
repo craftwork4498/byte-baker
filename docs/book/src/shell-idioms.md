@@ -47,5 +47,5 @@ How it works:
 
 State carried from one record to the next: sed's `/start/,/end/` ranges,
 awk variables that persist between lines, and `uniq` of adjacent lines.
-Also, a `head`-style recipe still reads all of its input. With `--slurp` you
-can work on all records at once instead.
+Also, a `head`-style recipe still reads all of its input. To work on all
+records at once, put a `collect` step where awk would start its `END` block.

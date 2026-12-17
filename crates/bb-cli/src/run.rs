@@ -341,6 +341,8 @@ struct Render {
     json: bool,
     record_mode: bool,
     sep: &'static [u8],
+    /// Keep results as values for the steps after `collect`, instead of writing them.
+    collect: bool,
 }
 
 /// A record's result, ready to write: rendering happens on the thread that
@@ -349,6 +351,8 @@ struct Rendered {
     file_idx: usize,
     /// Output bytes, or the JSONL line (which can accompany an error).
     out: Option<Vec<u8>>,
+    /// Results kept for the steps after `collect`.
+    values: Vec<Value>,
     /// The record's error, prefixed with its location.
     error: Option<String>,
     /// An input that couldn't be read: stops the run.
@@ -357,12 +361,18 @@ struct Rendered {
 
 impl Render {
     fn record(&self, item: &Item, file: &str, input: Option<serde_json::Value>, outcome: Outcome) -> Rendered {
-        let mut r = Rendered { file_idx: item.file_idx, out: None, error: None, fatal: None };
+        let mut r = Rendered { file_idx: item.file_idx, out: None, values: Vec::new(), error: None, fatal: None };
         if let Err(e) = &outcome {
             r.error = Some(match item.line {
                 Some(l) => format!("{file}:{l}: {e}"),
                 None => format!("{file}: {e}"),
             });
+        }
+        if self.collect {
+            if let Ok(Some(v)) = outcome {
+                r.values.push(v);
+            }
+            return r;
         }
         if self.jsonl {
             // Skipped records produce no JSONL line.
@@ -407,6 +417,8 @@ struct Out {
     failed_files: Vec<bool>,
     failed: usize,
     keep_going: bool,
+    /// Results gathered for the steps after `collect`, in input order.
+    collected: Vec<Value>,
 }
 
 impl Out {
@@ -415,6 +427,7 @@ impl Out {
         if let Some(e) = r.fatal {
             return Err(e);
         }
+        self.collected.extend(r.values);
         if let Some(bytes) = r.out
             && !self.sink.write(r.file_idx, &bytes)?
         {
@@ -472,6 +485,16 @@ impl Worker {
         let input = (self.render.jsonl && item.line.is_some()).then(|| value.to_json());
         let outcome = self.plan.run(value, &self.ctx, &env).await;
         self.render.record(&item, &self.files[item.file_idx], input, outcome)
+    }
+
+    /// Run once on everything gathered from `inputs` (--slurp, or after
+    /// `collect`): a record with no file of its own; `$files` lists them.
+    async fn run_gathered(&self, value: Value, inputs: &[PathBuf]) -> Rendered {
+        let files: Vec<Value> = inputs.iter().map(|p| Value::Text(display_name(p))).collect();
+        let item = Item { file_idx: 0, line: None, index: 1, value };
+        let env = self.record_env(&item);
+        env.set("files", Value::List(files));
+        self.run_in(item, env).await
     }
 
     /// Run a record through a plan without async ops.
@@ -555,7 +578,7 @@ fn run_parallel(threads: usize, setup: WorkerSetup, mut source: SyncSource, out:
                 for r in batch {
                     let r = match r {
                         Ok(item) => worker.run_sync(item),
-                        Err(e) => Rendered { file_idx: 0, out: None, error: None, fatal: Some(e) },
+                        Err(e) => Rendered { file_idx: 0, out: None, values: Vec::new(), error: None, fatal: Some(e) },
                     };
                     // Join plain outputs for the same file into one buffer,
                     // so the writer handles a few writes per batch, not one per record.
@@ -567,6 +590,7 @@ fn run_parallel(threads: usize, setup: WorkerSetup, mut source: SyncSource, out:
                         if let Some(bytes) = r.out {
                             last.out.get_or_insert_with(Vec::new).extend_from_slice(&bytes);
                         }
+                        last.values.extend(r.values);
                         continue;
                     }
                     done.push(r);
@@ -649,11 +673,28 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
         Sink::Stdout { out: std::io::BufWriter::new(std::io::stdout().lock()), flush_each }
     };
 
+    // With `collect`, records run the steps before it; the rest runs once at the end.
+    let (recipe, tail) = match recipe.split_collect() {
+        Some(_) if a.slurp => {
+            bail!("--slurp can't be combined with a top-level collect step, which gathers records itself")
+        }
+        Some(_) if a.in_place || a.out_dir.is_some() => {
+            bail!("a recipe with a top-level collect step has one output, so --in-place and --out-dir don't apply")
+        }
+        Some((head, tail)) => (head, Some(Plan::new(&tail).map_err(|e| anyhow::anyhow!("{e}"))?)),
+        None => (recipe, None),
+    };
     let plan = Plan::new(&recipe).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let render = Render { jsonl: a.jsonl, json: a.json, record_mode, sep };
+    let render = Render { jsonl: a.jsonl, json: a.json, record_mode, sep, collect: tail.is_some() };
     let files: Vec<String> = inputs.iter().map(|p| display_name(p)).collect();
     let opts = Options { allow_net: !a.no_net, allow_exec: a.allow_exec, doh_url: a.doh.clone(), map_jobs: a.jobs };
-    let mut out = Out { sink, failed_files: vec![false; inputs.len()], failed: 0, keep_going: a.keep_going };
+    let mut out = Out {
+        sink,
+        failed_files: vec![false; inputs.len()],
+        failed: 0,
+        keep_going: a.keep_going,
+        collected: Vec::new(),
+    };
     let threads = match a.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
         n => n,
@@ -664,26 +705,20 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
 
     if parallel {
         let source = SyncSource { queue: source.queue, cur: None, delim: source.delim, index: 0 };
-        let setup = WorkerSetup { recipe, opts, vars: a.vars.clone(), files, render };
+        let setup = WorkerSetup { recipe, opts: opts.clone(), vars: a.vars.clone(), files, render };
         if let Some(code) = run_parallel(threads, setup, source, &mut out)? {
             return Ok(code);
         }
     } else {
-        // A slurped run is one record with no file of its own ($files lists them).
+        // A slurped run is one record with no file of its own.
         let files = if a.slurp { vec![String::new()] } else { files };
-        let worker = Worker::new(plan, Ctx::with_options(opts), &a.vars, &files, render);
+        let worker = Worker::new(plan, Ctx::with_options(opts.clone()), &a.vars, &files, render);
         let worker = &worker;
         let mut stream: Pin<Box<dyn Stream<Item = Result<Rendered>>>> = if a.slurp {
             let items: Vec<Item> = source.into_stream().collect::<Vec<_>>().await.into_iter().collect::<Result<_>>()?;
-            let files: Vec<Value> = inputs.iter().map(|p| Value::Text(display_name(p))).collect();
             let value = Value::List(items.into_iter().map(|i| i.value).collect());
-            let item = Item { file_idx: 0, line: None, index: 1, value };
-            let one = async move {
-                let env = worker.record_env(&item);
-                env.set("files", Value::List(files));
-                Ok(worker.run_in(item, env).await)
-            };
-            Box::pin(futures::stream::once(one))
+            let inputs = &inputs;
+            Box::pin(futures::stream::once(async move { Ok(worker.run_gathered(value, inputs).await) }))
         } else if worker.plan.is_sync() {
             // No async ops: read with std I/O and complete each record immediately.
             let sync_source = SyncSource { queue: source.queue, cur: None, delim: source.delim, index: 0 };
@@ -705,6 +740,14 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
             if let Some(code) = out.handle(res?)? {
                 return Ok(code);
             }
+        }
+    }
+    if let Some(tail) = tail {
+        let values = std::mem::take(&mut out.collected);
+        let render = Render { collect: false, ..render };
+        let worker = Worker::new(tail, Ctx::with_options(opts), &a.vars, &[String::new()], render);
+        if let Some(code) = out.handle(worker.run_gathered(Value::List(values), &inputs).await)? {
+            return Ok(code);
         }
     }
     let Out { mut sink, failed_files, failed, .. } = out;

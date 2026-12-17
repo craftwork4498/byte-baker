@@ -1,8 +1,9 @@
-#!/usr/bin/env -S bb run --slurp --lines
+#!/usr/bin/env -S bb run --lines
 # Count log line shapes after masking numbers: sed | sort | uniq -c | sort.
 # shell: sed -E 's/[0-9]+/N/g' access.log | sort | uniq -c | sort -rn | sed -E 's/^ *//'
 # input: access.log
 # compare: sorted
-map { replace(r"[0-9]+", with="N") }
+replace(r"[0-9]+", with="N")
+collect
 frequencies
 map { format("{count} {value}") }

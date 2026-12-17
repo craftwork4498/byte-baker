@@ -77,7 +77,7 @@ if $verbose { format("{$line}: {}") }            # a variable as a condition
 | `$file`, `$name` | the input file's path and basename (`bb run`) |
 | `$line` | line number in `--lines` / `-0` mode |
 | `$index` | record number across all inputs |
-| `$files` | the list of input files (with `--slurp`) |
+| `$files` | the list of input files (with `--slurp`, and after `collect`) |
 | `$error` | the error message, inside `catch` |
 | `-v name=value` | the command line, like `awk -v` |
 | `save("name")` | the recipe: stores the current value and passes it on |

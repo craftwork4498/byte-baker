@@ -19,8 +19,23 @@ bb ops --markdown DIR         # write the operation reference used by these docs
 | `-0`, `--null` | one NUL-separated item |
 | `-s`, `--slurp` | everything: one list of all lines or files, run once |
 
+To aggregate, prefer a **`collect`** step over `--slurp`. Records run the steps
+before `collect`, in parallel, and the steps after it run once on the list of
+their results, like awk's `END` block:
+
+```sh
+# awk '{s[$9] += $10} END {for (k in s) print k, s[k]}' access.log
+bb run -l -e 'fields | slice(8, 10) | collect
+  | aggregate(by="0", value="1", using="sum")
+  | map { format("{key} {value}") }' access.log
+```
+
+`--slurp` reads the whole input into memory before the recipe starts, and its
+`map` steps run on one core. With `collect`, only each record's result is kept.
+
 Records are read lazily, and output always keeps the input order. Memory
-stays bounded however big the input is.
+stays bounded however big the input is (except for what `--slurp` and
+`collect` gather).
 
 - Recipes made only of synchronous operations (everything except network
   operations and `exec`) **use every CPU core**. One thread reads records
@@ -87,3 +102,4 @@ doesn't use the async runtime, and runs on every core. As a rough guide, on
 | `format("{$file}:{$line}: {}")` | 0.22 s | 0.73 s | 0.42 s |
 | `sha256` every line | 0.21 s | 0.54 s | |
 | `hash(algorithm="sha3-512") \| to_base85` | 0.34 s | 1.94 s | |
+| `fields \| get("9") \| collect \| sum` | 0.29 s | 0.96 s | 0.50 s |
