@@ -18,7 +18,8 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   Save); click it again, or the ✕ by the step name, to go back to the final
   output. In per-line mode the previews show line 1, and steps after a
   `collect` show the gathered list. Steps inside `if`, `map` and the like
-  aren't previewed separately.
+  aren't previewed separately. The **previews** checkbox above the recipe
+  hides or shows them (remembered in this browser).
 - **Variables** (top right): values for `$name` and `{$name}`, like
   `bb run -v name=value`. Values are text. If the recipe reads a variable
   that isn't set, the pane lists it; click it to add a row. The built-ins

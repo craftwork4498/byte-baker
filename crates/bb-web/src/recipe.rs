@@ -153,7 +153,7 @@ fn step_preview(st: St, i: usize) -> impl IntoView {
     let preview = move || st.output.with(|o| o.as_ref().and_then(|o| o.steps.get(i).cloned().flatten()));
     let selected = move || st.selected.get() == Some(i);
     move || {
-        preview().map(|p| {
+        st.show_previews.get().then(preview).flatten().map(|p| {
             let dropped = p.what == "dropped";
             view! {
                 <div class="preview" class:selected=selected class:dropped=dropped

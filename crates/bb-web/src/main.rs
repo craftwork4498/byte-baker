@@ -16,6 +16,7 @@ use leptos::task::spawn_local;
 
 const STORAGE_KEY: &str = "byte-baker.recipe";
 const INPUT_KEY: &str = "byte-baker.input";
+const PREVIEWS_KEY: &str = "byte-baker.previews";
 /// Larger inputs aren't saved: localStorage holds about 5 MB per site.
 const MAX_SAVED_INPUT: usize = 1 << 20;
 const SAMPLE_INPUT: &str = "eyJoZWxsbyI6ICJ3b3JsZCIsICJuIjogWzEsIDIsIDNdfQ==";
@@ -159,6 +160,8 @@ pub struct St {
     pub vars: RwSignal<vars::Vars>,
     /// The top-level step whose value the Output pane shows (None: the final output).
     pub selected: RwSignal<Option<usize>>,
+    /// Show the per-step previews under the recipe's steps.
+    pub show_previews: RwSignal<bool>,
     run_gen: StoredValue<u64>,
 }
 
@@ -347,6 +350,7 @@ fn App() -> impl IntoView {
         per_line: RwSignal::new(util::url_hash().per_line),
         vars: RwSignal::new(initial_vars()),
         selected: RwSignal::new(None),
+        show_previews: RwSignal::new(util::local_get(PREVIEWS_KEY).as_deref() != Some("0")),
         run_gen: StoredValue::new(0),
     };
 
@@ -363,6 +367,15 @@ fn App() -> impl IntoView {
     Effect::new(move |_| match st.input.with(Input::to_saved) {
         Some(saved) => util::local_set(INPUT_KEY, &saved),
         None => util::local_remove(INPUT_KEY),
+    });
+
+    // Remember whether previews are shown; hiding them also goes back to the final output.
+    Effect::new(move |_| {
+        let show = st.show_previews.get();
+        util::local_set(PREVIEWS_KEY, if show { "1" } else { "0" });
+        if !show {
+            st.selected.set(None);
+        }
     });
 
     // Showing another step's value needs a run (even with auto-run off).
@@ -429,6 +442,11 @@ fn App() -> impl IntoView {
                         <button class:active=move || st.tab.get() == Tab::Script
                             on:click=move |_| st.tab.set(Tab::Script)>"Script"</button>
                         <div class="spacer"></div>
+                        <label class="tab-opt" title="Show each step's result under it; click one to see it in Output">
+                            <input type="checkbox" prop:checked=move || st.show_previews.get()
+                                on:change=move |ev| st.show_previews.set(event_target_checked(&ev)) />
+                            " previews"
+                        </label>
                         <button class="subtle" title="Remove all steps"
                             on:click=move |_| st.recipe.set(Recipe::default())>"Clear"</button>
                     </div>

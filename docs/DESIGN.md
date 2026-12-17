@@ -450,7 +450,9 @@ CyberChef-style three-column layout:
 one-line footer: type, time, and the start of the value (`preview::Tracer`
 keeps only these summaries, plus a clone of the one selected step's value).
 Clicking a footer selects the step; the Output pane then shows its value,
-and selecting re-runs the recipe even with auto-run off. In per-line mode the
+and selecting re-runs the recipe even with auto-run off. A "previews"
+checkbox in the recipe tab bar hides them (kept in localStorage as
+`byte-baker.previews`); hiding also goes back to the final output. In per-line mode the
 trace is of line 1; with `collect`, the steps after it are traced on the
 gathered list (and their errors are mapped back to whole-recipe paths).
 
