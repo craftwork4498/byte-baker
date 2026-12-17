@@ -28,7 +28,8 @@ stays bounded however big the input is.
   order. `-t N` sets the number of worker threads (default: one per CPU;
   `-t 1` runs everything on one thread).
 - Recipes with network or `exec` steps spend their time waiting, not
-  computing. They run up to `-j` records at a time (default 8) on one thread.
+  computing. They run up to `-j` records at a time (default 8) on one thread,
+  and a `map` over such steps runs up to `-j` items at a time.
 
 Batching doesn't delay a slow stream: a record is handed on as soon as the
 input pauses, so `tail -f log | bb run --line-buffered -l ...` prints each

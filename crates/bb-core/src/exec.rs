@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use futures::future::{LocalBoxFuture, try_join_all};
+use futures::stream::{self, StreamExt, TryStreamExt};
 
 use crate::ast::{Cond, Node, NodePath, Recipe, Slot};
 use crate::error::{Error, ExecError};
@@ -22,11 +23,18 @@ pub struct Options {
     pub allow_exec: bool,
     /// DNS-over-HTTPS JSON endpoint.
     pub doh_url: String,
+    /// Items a `map` block with network or exec steps runs at once.
+    pub map_jobs: usize,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { allow_net: true, allow_exec: false, doh_url: "https://cloudflare-dns.com/dns-query".into() }
+        Options {
+            allow_net: true,
+            allow_exec: false,
+            doh_url: "https://cloudflare-dns.com/dns-query".into(),
+            map_jobs: 8,
+        }
     }
 }
 
@@ -64,6 +72,9 @@ impl Ctx {
     }
     pub fn doh_url(&self) -> &str {
         &self.0.opts.doh_url
+    }
+    pub fn map_jobs(&self) -> usize {
+        self.0.opts.map_jobs.max(1)
     }
     pub fn http(&self) -> &reqwest::Client {
         self.0.http.get_or_init(reqwest::Client::new)
@@ -180,7 +191,8 @@ enum PNode {
     Where(PCond),
     If(Vec<(PCond, Vec<PNode>)>, Vec<PNode>),
     Fork(Vec<Vec<PNode>>),
-    Map(Vec<PNode>, NodePath),
+    /// Body, location, and whether the body is all synchronous (cached).
+    Map(Vec<PNode>, NodePath, bool),
     Filter(PCond, NodePath),
     Try(Vec<PNode>, Vec<PNode>),
 }
@@ -236,7 +248,7 @@ fn all_sync(nodes: &[PNode]) -> bool {
             branches.iter().all(|(c, b)| all_sync(&c.steps) && all_sync(b)) && all_sync(otherwise)
         }
         PNode::Fork(branches) => branches.iter().all(|b| all_sync(b)),
-        PNode::Map(body, _) => all_sync(body),
+        PNode::Map(_, _, sync) => *sync,
         PNode::Try(body, catch) => all_sync(body) && all_sync(catch),
     })
 }
@@ -293,7 +305,11 @@ fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNo
                 .map(|(i, b)| compile_list(b, &path.slot(Slot::Branch(i)), uses_vars))
                 .collect::<Result<_, ExecError>>()?,
         ),
-        Node::Map { body } => PNode::Map(compile_list(body, &path.slot(Slot::Main), uses_vars)?, path),
+        Node::Map { body } => {
+            let body = compile_list(body, &path.slot(Slot::Main), uses_vars)?;
+            let sync = all_sync(&body);
+            PNode::Map(body, path, sync)
+        }
         Node::Filter { cond } => PNode::Filter(compile_cond(cond, path.slot(Slot::Cond(0)), uses_vars)?, path),
         Node::Try { body, catch } => {
             // `catch` may read $error.
@@ -395,14 +411,25 @@ fn run_control<'a>(node: &'a PNode, input: Value, ctx: &'a Ctx, env: &'a Env) ->
                 let vals = try_join_all(futs).await?;
                 Ok(Some(Value::List(vals.into_iter().map(|v| v.unwrap_or(Value::Null)).collect())))
             }
-            PNode::Map(body, path) => {
+            PNode::Map(body, path, sync) => {
                 let items = input.into_list().map_err(|e| fail(path, "map", e))?;
+                // Items that are dropped are removed: `map` doubles as filter-map.
+                if *sync {
+                    // Nothing to overlap: run items one by one so only one
+                    // item's intermediate values are alive at a time.
+                    let mut out = Vec::with_capacity(items.len());
+                    for v in items {
+                        if let Some(v) = run_list(body, v, ctx, &env.fork()).await? {
+                            out.push(v);
+                        }
+                    }
+                    return Ok(Some(Value::List(out)));
+                }
                 let futs = items.into_iter().map(|v| {
                     let env = env.fork();
                     async move { run_list(body, v, ctx, &env).await }
                 });
-                // Items that are dropped are removed: `map` doubles as filter-map.
-                let vals = try_join_all(futs).await?;
+                let vals: Vec<Option<Value>> = stream::iter(futs).buffered(ctx.map_jobs()).try_collect().await?;
                 Ok(Some(Value::List(vals.into_iter().flatten().collect())))
             }
             PNode::Filter(cond, path) => {

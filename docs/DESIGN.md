@@ -280,6 +280,10 @@ async fn run_with(recipe: &Recipe, input: Value, ctx: &Ctx, env: &Env) -> Outcom
 - **Dropping records.** `skip` and a failed `where` end the current record with
   `None`, and the CLI prints nothing for it (grep semantics). Inside `map`, a
   dropped item is removed from the result, so `map` doubles as filter-map.
+- **`map` scheduling.** A `map` whose body is all synchronous runs its items
+  one after another, so only one item's intermediate values are alive at a
+  time. A body with network or `exec` steps runs up to `Options::map_jobs`
+  items at once (the CLI's `-j`), keeping their order.
   Inside `fork`, a dropped branch gives `null`, so positions stay stable. Inside
   a condition, dropping counts as false.
 - **Variables (`Env`).** These are per record. The CLI sets `$file`, `$name`
@@ -319,7 +323,7 @@ bb ops [--json] [NAME]           # list / describe operations
 | `--json` | print outputs as compact JSON |
 | `--jsonl` | emit `{source, line, input, output\|error}` records |
 | `-t, --threads N` | worker threads for sync recipes (default: one per CPU; `-t 1` for none); output order is kept |
-| `-j, --jobs N` | records in flight at once for recipes with network or `exec` steps (default 8); output order is kept |
+| `-j, --jobs N` | records (and `map` items) in flight at once for recipes with network or `exec` steps (default 8); output order is kept |
 | `-k, --keep-going` | report per-record errors and continue (exit code 2 if any failed) |
 | `--line-buffered` | flush after every record (automatic on a terminal) |
 | `--no-net` / `--allow-exec` | disable network ops / enable `exec` |

@@ -169,6 +169,23 @@ fn exec_requires_flag() {
 }
 
 #[test]
+fn map_with_exec_is_bounded_by_jobs() {
+    // Each item marks itself running, waits, then reports how many items are running.
+    let dir = std::env::temp_dir().join(format!("bb-map-jobs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.display();
+    let cmd = format!(r#"touch {d}/$1; sleep 0.2; ls {d} | wc -l; rm {d}/$1"#);
+    let recipe = format!(r#"lines | map {{ exec("{cmd}", shell=true) }} | join(",")"#);
+    let o = bb(&["run", "--allow-exec", "-j", "2", "-e", &recipe], b"a\nb\nc\nd\ne\nf");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let counts: Vec<usize> = stdout(&o).trim().split(',').map(|n| n.trim().parse().unwrap()).collect();
+    assert_eq!(counts.len(), 6);
+    assert!(counts.iter().all(|&n| n <= 2), "{counts:?}");
+    assert!(counts.contains(&2), "items should overlap: {counts:?}");
+}
+
+#[test]
 fn closed_pipe_is_not_an_error() {
     let input: Vec<u8> = (0..200_000).map(|i| format!("{i}\n")).collect::<String>().into_bytes();
     let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))

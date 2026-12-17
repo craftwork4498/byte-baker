@@ -54,8 +54,9 @@ pub struct RunArgs {
     /// Emit one JSON object per record: {source, line, input, output|error}.
     #[arg(long, conflicts_with = "json")]
     pub jsonl: bool,
-    /// Records in flight at once for recipes with network or exec steps
-    /// (output order is preserved).
+    /// Records in flight at once for recipes with network or exec steps,
+    /// and items in flight at once in such a `map` block (output order is
+    /// preserved).
     #[arg(short, long, default_value_t = 8)]
     pub jobs: usize,
     /// Worker threads for other recipes (0: one per CPU; 1: no threads).
@@ -651,7 +652,7 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
     let plan = Plan::new(&recipe).map_err(|e| anyhow::anyhow!("{e}"))?;
     let render = Render { jsonl: a.jsonl, json: a.json, record_mode, sep };
     let files: Vec<String> = inputs.iter().map(|p| display_name(p)).collect();
-    let opts = Options { allow_net: !a.no_net, allow_exec: a.allow_exec, doh_url: a.doh.clone() };
+    let opts = Options { allow_net: !a.no_net, allow_exec: a.allow_exec, doh_url: a.doh.clone(), map_jobs: a.jobs };
     let mut out = Out { sink, failed_files: vec![false; inputs.len()], failed: 0, keep_going: a.keep_going };
     let threads = match a.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
