@@ -473,6 +473,11 @@ checkbox in the recipe tab bar hides them (kept in localStorage as
 `byte-baker.previews`); hiding also goes back to the final output. In per-line mode the
 trace is of line 1; with `collect`, the steps after it are traced on the
 gathered list (and their errors are mapped back to whole-recipe paths).
+When a step fails, the steps before it keep their previews. That includes a
+step that can't even be set up (an unknown op, or a missing or invalid
+argument, as with a block just dropped in): `run_traced` then runs the steps
+before it on their own and returns the setup error, unless one of those
+steps fails first.
 
 A **Script** tab shows the generated DSL with buttons to copy, download
 `recipe.bb`, and copy the CLI command

@@ -198,11 +198,10 @@ try { json_parse }
 
     #[test]
     fn traced_runs_report_each_top_level_step() {
-        let trace = |src: &str, input: &str| {
+        let trace_recipe = |r: &crate::Recipe, input: &str| {
             let mut steps = Vec::new();
-            let r = parse(src).unwrap();
             let out = futures::executor::block_on(crate::run_traced(
-                &r,
+                r,
                 input.into(),
                 &Ctx::new(false),
                 &crate::Env::default(),
@@ -210,6 +209,7 @@ try { json_parse }
             ));
             (out.map_err(|e| e.path.to_string()), steps)
         };
+        let trace = |src: &str, input: &str| trace_recipe(&parse(src).unwrap(), input);
         let s = |x: &str| Some(x.to_string());
         let (out, steps) = trace("lines\n-upper\nmap { upper }\njoin(\",\")", "a\nb");
         assert_eq!(out, Ok(Some("A,B".into())));
@@ -218,6 +218,20 @@ try { json_parse }
         assert_eq!(trace("upper | skip | lower", "a").1, [(0, s(r#""A""#)), (1, None)]);
         let (out, steps) = trace("upper | from_hex | lower", "zz");
         assert_eq!((out, steps), (Err("1".into()), vec![(0, s(r#""ZZ""#))]));
+        // A step that can't be set up (here, a missing argument, as when a
+        // block has just been dropped in the web UI) still lets the steps
+        // before it run; an error among them is reported first.
+        let with_bad_step = |src: &str, at: usize| {
+            let mut r = parse(src).unwrap();
+            r.steps.insert(at, crate::Node::op_with("aes_encrypt", std::iter::empty()));
+            r
+        };
+        let (out, steps) = trace_recipe(&with_bad_step("upper | reverse | lower", 2), "ab");
+        assert_eq!((out, steps), (Err("2".into()), vec![(0, s(r#""AB""#)), (1, s(r#""BA""#))]));
+        let (out, steps) = trace_recipe(&with_bad_step("upper | from_hex", 2), "zz");
+        assert_eq!((out, steps), (Err("1".into()), vec![(0, s(r#""ZZ""#))]));
+        let (out, steps) = trace_recipe(&with_bad_step("upper", 0), "a");
+        assert_eq!((out, steps), (Err("0".into()), vec![]));
     }
 
     #[test]

@@ -18,7 +18,9 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   Save); click it again, or the ✕ by the step name, to go back to the final
   output. In per-line mode the previews show line 1, and steps after a
   `collect` show the gathered list. Steps inside `if`, `map` and the like
-  aren't previewed separately. The **previews** checkbox above the recipe
+  aren't previewed separately. When a step fails (or is missing an
+  argument), the steps before it still show their previews, so you can see
+  what reached it. The **previews** checkbox above the recipe
   hides or shows them (remembered in this browser).
 - **Looks like**: when the output (or the selected step's value) seems to
   be encoded, the Output pane suggests decoding steps, most likely first,

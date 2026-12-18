@@ -10,7 +10,7 @@ use std::rc::Rc;
 use futures::future::{LocalBoxFuture, try_join_all};
 use futures::stream::{self, StreamExt, TryStreamExt};
 
-use crate::ast::{Cond, Node, NodePath, Recipe, Slot};
+use crate::ast::{Cond, Node, NodePath, PathSeg, Recipe, Slot};
 use crate::error::{Error, ExecError};
 use crate::registry::{Args, OpDef, Runner, registry};
 use crate::value::Value;
@@ -200,7 +200,26 @@ pub async fn run_traced(
     env: &Env,
     on_step: &mut dyn FnMut(usize, Option<&Value>),
 ) -> Outcome {
-    Plan::new(recipe)?.run_traced(input, ctx, env, on_step).await
+    match Plan::new(recipe) {
+        Ok(plan) => plan.run_traced(input, ctx, env, on_step).await,
+        // A step that can't be set up (an unknown op, a bad or missing
+        // argument) would stop the whole run before it starts. Run the steps
+        // before it anyway, so their results can be shown; an error among
+        // them comes first, otherwise the setup error is returned.
+        Err(e) => {
+            let at = match e.path.0.first() {
+                Some(PathSeg::Idx(i)) => (*i).min(recipe.steps.len()),
+                _ => 0,
+            };
+            if at > 0 {
+                let head = Recipe { steps: recipe.steps[..at].to_vec() };
+                if let Ok(plan) = Plan::new(&head) {
+                    plan.run_traced(input, ctx, env, on_step).await?;
+                }
+            }
+            Err(e)
+        }
+    }
 }
 
 /// A recipe compiled for repeated execution: operations are resolved and
