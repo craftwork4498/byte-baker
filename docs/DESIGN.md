@@ -506,6 +506,13 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
    things a smarter judge would catch: base58check (Bitcoin addresses: check
    the checksum), ROT13 and other ciphers of English (needs an
    "English-likeness" score), and `+`-for-space form encoding.
+5. Saved and favourite recipes. In the web UI, a library of named recipes:
+   save the current recipe (with its variables and per-line setting) under
+   a name, star favourites so they sort first, then load, rename, delete or
+   duplicate them. Stored in localStorage, with export/import as `.bb` files
+   (or one JSON bundle) so a library can move between browsers. Possibly a
+   CLI side too: recipes in `~/.config/byte-baker/recipes/`, run by name
+   (`bb run @name`) and listed with `bb recipes`.
 
 ## Implementation status (2026-12-17)
 
