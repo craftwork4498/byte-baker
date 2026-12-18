@@ -163,3 +163,23 @@ button.suggest-chip {
 }
 button.suggest-chip:hover { border-color: var(--accent); }
 .suggest-chip .pct { color: var(--muted); margin-left: 6px; }
+
+/* Saved recipes */
+.library { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.library .hint { color: var(--muted); font-size: 12px; margin: 0; }
+.library .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.save-row input { flex: 1; min-width: 0; }
+.ok-text { color: #6cc070; font-size: 12px; }
+.saved-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.saved { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
+.saved.current { border-color: var(--accent); }
+.saved .star { background: none; color: var(--muted); padding: 0 2px; font-size: 16px; font-weight: 400; line-height: 1.2; }
+.saved .star.on { color: var(--accent); }
+.saved-main { flex: 1; min-width: 0; cursor: pointer; }
+.saved-main:hover .saved-name { color: var(--accent); }
+.saved-name { font-weight: 600; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.saved-name .tag { font-weight: 400; font-size: 11px; color: var(--accent-2); border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
+.saved-sum { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saved-actions { display: flex; gap: 3px; }
+.saved-actions button { padding: 1px 6px; font-size: 12px; }
+.saved-actions button.danger:hover { color: var(--error); border-color: var(--error); }

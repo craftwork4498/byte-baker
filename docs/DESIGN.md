@@ -476,6 +476,28 @@ A **Script** tab shows the generated DSL with buttons to copy, download
 (`bb run recipe.bb --lines input.txt`). The tab is editable: "Apply" parses the
 text back into the visual recipe, with diagnostics shown on failure.
 
+**Saved recipes.** A **Saved** tab keeps a library of named recipes in
+localStorage (`byte-baker.library`, JSON `{"byte-baker":"recipes","version":1,
+"recipes":[{name, recipe, per_line, vars, favourite, updated}]}`). The recipe
+is stored as canonical DSL text, so it survives changes to the AST's JSON
+form, and entries whose recipe no longer parses are skipped on load. Names
+are unique: saving under an existing name updates that entry (keeping its
+star). Favourites sort first, then names case-insensitively. Each entry can
+be loaded (which sets the recipe, per-line setting and variables), renamed,
+copied ("name copy"), downloaded as a `.bb` script, or deleted. Loading asks
+first when the current recipe is non-empty and not in the library. The tab
+shows which entry, if any, has exactly the current recipe, settings and
+variables. Every change re-reads storage before writing, so two open tabs
+don't undo each other's saves.
+
+Export writes the whole library as one JSON file. Import takes that file or
+`.bb` scripts (several at once). An identical entry with the same name is
+skipped and a different one gets a free name ("name (2)"). A `.bb` file is
+named after its file stem, gets per-line mode from `--lines` in its shebang,
+and gets variables from `# var name=value` header lines, which is how `.bb`
+downloads from the library record them. The library logic is plain Rust in
+`library.rs` with unit tests; the component is a thin layer over it.
+
 State is reactive (Leptos signals). The recipe AST is a `RwSignal<Recipe>`, and
 edits go through path-addressed mutations (`NodePath = Vec<PathSeg>`), so nested
 editing and drag-and-drop share one code path.
@@ -506,15 +528,12 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
    things a smarter judge would catch: base58check (Bitcoin addresses: check
    the checksum), ROT13 and other ciphers of English (needs an
    "English-likeness" score), and `+`-for-space form encoding.
-5. Saved and favourite recipes. In the web UI, a library of named recipes:
-   save the current recipe (with its variables and per-line setting) under
-   a name, star favourites so they sort first, then load, rename, delete or
-   duplicate them. Stored in localStorage, with export/import as `.bb` files
-   (or one JSON bundle) so a library can move between browsers. Possibly a
-   CLI side too: recipes in `~/.config/byte-baker/recipes/`, run by name
-   (`bb run @name`) and listed with `bb recipes`.
+5. Saved recipes from the CLI (the web UI has a library; see "Saved
+   recipes" above): recipes in `~/.config/byte-baker/recipes/`, run by name
+   (`bb run @name`) and listed with `bb recipes`, reading the web UI's
+   `.bb` downloads as they are.
 
-## Implementation status (2026-12-17)
+## Implementation status (2026-12-18)
 
 Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bb run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
@@ -522,7 +541,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, file drop), and early exit (`stop`, `-m`).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), and early exit (`stop`, `-m`).
 
 Known gaps:
 - `bb check --write` keeps only the leading `#` header. Comments inside the

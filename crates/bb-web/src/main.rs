@@ -1,5 +1,6 @@
 //! Byte Baker web UI.
 
+mod library;
 mod panes;
 mod preview;
 mod recipe;
@@ -140,6 +141,7 @@ pub struct Output {
 pub enum Tab {
     Recipe,
     Script,
+    Saved,
 }
 
 /// Shared UI state. All fields are arena signals, so this is `Copy`.
@@ -441,6 +443,8 @@ fn App() -> impl IntoView {
                             on:click=move |_| st.tab.set(Tab::Recipe)>"Recipe"</button>
                         <button class:active=move || st.tab.get() == Tab::Script
                             on:click=move |_| st.tab.set(Tab::Script)>"Script"</button>
+                        <button class:active=move || st.tab.get() == Tab::Saved
+                            on:click=move |_| st.tab.set(Tab::Saved)>"Saved"</button>
                         <div class="spacer"></div>
                         <label class="tab-opt" title="Show each step's result under it; click one to see it in Output">
                             <input type="checkbox" prop:checked=move || st.show_previews.get()
@@ -453,6 +457,7 @@ fn App() -> impl IntoView {
                     {move || match st.tab.get() {
                         Tab::Recipe => recipe::recipe_view(st).into_any(),
                         Tab::Script => view! { <panes::ScriptPane st /> }.into_any(),
+                        Tab::Saved => view! { <library::LibraryPane st /> }.into_any(),
                     }}
                 </section>
                 <section class="io-col">

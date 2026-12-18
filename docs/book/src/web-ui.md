@@ -38,6 +38,18 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   (Ctrl+Enter) to update the visual editor, or download it to run with `bb`.
   The example commands include your variables as `-v` flags.
 
+- **Saved tab**: your library of recipes, kept in this browser. Type a
+  name and press Save to store the current recipe with its variables and
+  per-line setting; saving under an existing name updates it (the button
+  says **Update**). Click a recipe to load it. ☆ marks a favourite, and
+  favourites are listed first. Each recipe can be renamed, copied,
+  downloaded as a `.bb` script or deleted. The tab says whether the current
+  recipe is saved, and loading asks before replacing an unsaved one.
+  **Export all** downloads the library as one JSON file; **Import…** takes
+  that file or `.bb` scripts, so you can move a library between browsers.
+  Imported recipes never overwrite yours: one with a taken name is added as
+  "name (2)".
+
 The recipe, variables and per-line setting are saved in the URL, so a link
 reproduces your setup, and in localStorage. A link with a recipe brings its
 own variables; opening the bare address restores the ones you last used.
