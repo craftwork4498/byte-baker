@@ -379,6 +379,7 @@ dependencies = [
  "byte-baker-core",
  "clap",
  "futures",
+ "memchr",
  "mimalloc",
  "serde_json",
  "tokio",

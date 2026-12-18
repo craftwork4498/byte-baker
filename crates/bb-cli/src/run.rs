@@ -191,6 +191,19 @@ fn record_value(buf: Vec<u8>) -> Value {
     }
 }
 
+/// The next record when it's all in the reader's buffer: copied out once,
+/// at its exact size plus one byte, so writing it back with a newline needs
+/// no reallocation. `None` when the buffer has no delimiter (the caller
+/// falls back to `read_until`).
+fn read_record(reader: &mut impl std::io::BufRead, delim: u8) -> std::io::Result<Option<Vec<u8>>> {
+    let buf = reader.fill_buf()?;
+    let Some(end) = memchr::memchr(delim, buf) else { return Ok(None) };
+    let mut rec = Vec::with_capacity(end + 2);
+    rec.extend_from_slice(&buf[..=end]);
+    reader.consume(end + 1);
+    Ok(Some(rec))
+}
+
 /// (input index, display name, reader, current line number)
 type SyncInput = (usize, String, std::io::BufReader<Box<dyn std::io::Read + Send>>, usize);
 
@@ -210,8 +223,12 @@ impl Iterator for SyncSource {
         use std::io::BufRead as _;
         loop {
             if let (Some((idx, name, reader, line)), Some(d)) = (&mut self.cur, self.delim) {
-                let mut buf = Vec::new();
-                match reader.read_until(d, &mut buf) {
+                let mut buf = match read_record(reader, d) {
+                    Ok(Some(buf)) => buf,
+                    Ok(None) => Vec::new(),
+                    Err(e) => return Some(Err(anyhow::Error::new(e).context(format!("reading {name}")))),
+                };
+                match if buf.is_empty() { reader.read_until(d, &mut buf) } else { Ok(buf.len()) } {
                     Ok(0) => {
                         self.cur = None;
                         continue;
@@ -408,10 +425,17 @@ impl Render {
             return r;
         }
         if let Ok(Some(v)) = outcome {
-            let mut bytes = if self.json { v.render_json(false).into_bytes() } else { v.render_record(self.sep) };
+            // Text and bytes hand over their buffer rather than being copied.
+            let is_bytes = matches!(v, Value::Bytes(_));
+            let mut bytes = match v {
+                _ if self.json => v.render_json(false).into_bytes(),
+                Value::Text(s) => s.into_bytes(),
+                Value::Bytes(b) => b,
+                v => v.render_record(self.sep),
+            };
             if self.record_mode || self.json {
                 bytes.extend_from_slice(self.sep);
-            } else if !matches!(v, Value::Bytes(_)) && !bytes.ends_with(b"\n") {
+            } else if !is_bytes && !bytes.ends_with(b"\n") {
                 bytes.push(b'\n');
             }
             r.out = Some(bytes);
@@ -712,7 +736,7 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
         Sink::Files(vec![Vec::new(); inputs.len()])
     } else {
         let flush_each = a.line_buffered || std::io::stdout().is_terminal();
-        Sink::Stdout { out: std::io::BufWriter::new(std::io::stdout().lock()), flush_each }
+        Sink::Stdout { out: std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock()), flush_each }
     };
 
     // With `collect`, records run the steps before it; the rest runs once at the end.

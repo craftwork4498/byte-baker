@@ -208,6 +208,12 @@ impl Value {
         }
     }
 
+    /// Parse JSON text straight into a `Value`, without building a
+    /// `serde_json::Value` first. Same result as `from_json(from_str(s))`.
+    pub fn parse_json(s: &str) -> std::result::Result<Value, serde_json::Error> {
+        serde_json::from_str::<JsonValue>(s).map(|j| j.0)
+    }
+
     pub fn from_json(j: serde_json::Value) -> Value {
         use serde_json::Value as J;
         match j {
@@ -295,6 +301,70 @@ impl From<f64> for Value {
     }
 }
 
+/// Deserializes JSON into a [`Value`] directly (see [`Value::parse_json`]).
+struct JsonValue(Value);
+
+impl<'de> Deserialize<'de> for JsonValue {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        d.deserialize_any(JsonVisitor).map(JsonValue)
+    }
+}
+
+struct JsonVisitor;
+
+impl<'de> serde::de::Visitor<'de> for JsonVisitor {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_unit<E>(self) -> std::result::Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, b: bool) -> std::result::Result<Value, E> {
+        Ok(Value::Bool(b))
+    }
+
+    fn visit_i64<E>(self, i: i64) -> std::result::Result<Value, E> {
+        Ok(Value::Int(i))
+    }
+
+    /// Integers beyond `i64` become floats, as [`Value::from_json`] does.
+    fn visit_u64<E>(self, u: u64) -> std::result::Result<Value, E> {
+        Ok(i64::try_from(u).map_or(Value::Float(u as f64), Value::Int))
+    }
+
+    fn visit_f64<E>(self, f: f64) -> std::result::Result<Value, E> {
+        Ok(Value::Float(f))
+    }
+
+    fn visit_str<E>(self, s: &str) -> std::result::Result<Value, E> {
+        Ok(Value::Text(s.to_owned()))
+    }
+
+    fn visit_string<E>(self, s: String) -> std::result::Result<Value, E> {
+        Ok(Value::Text(s))
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Value, A::Error> {
+        let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+        while let Some(JsonValue(v)) = seq.next_element()? {
+            items.push(v);
+        }
+        Ok(Value::List(items))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> std::result::Result<Value, A::Error> {
+        let mut m = BTreeMap::new();
+        while let Some((k, JsonValue(v))) = map.next_entry::<String, JsonValue>()? {
+            m.insert(k, v);
+        }
+        Ok(Value::Map(m))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,5 +385,23 @@ mod tests {
         assert!(Value::from("x").truthy());
         assert!(!Value::Int(0).truthy());
         assert!(!Value::List(vec![]).truthy());
+    }
+
+    #[test]
+    fn parse_json_matches_from_json() {
+        for src in [
+            r#"{"b":[1,-2,3.5,1e3,18446744073709551615,-9223372036854775808],"a":{"x":null,"y":true},"a":"dup"}"#,
+            r#""esc\u00e9\n\"q\"""#,
+            "[]",
+            "{}",
+            "0",
+            "-0.0",
+            "  [1, [2, [3]]]  ",
+        ] {
+            let expected = Value::from_json(serde_json::from_str(src).unwrap());
+            assert_eq!(Value::parse_json(src).unwrap(), expected, "{src}");
+        }
+        assert!(Value::parse_json("{").is_err());
+        assert!(Value::parse_json("[1,]").is_err());
     }
 }

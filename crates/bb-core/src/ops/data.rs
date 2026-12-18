@@ -10,7 +10,7 @@ pub static OPS: &[OpDef] = &[
         output: Kind::Any,
         run: Runner::Sync(|v, _| {
             let s = v.into_text()?;
-            serde_json::from_str(&s).map(Value::from_json).map_err(|e| Error::op(format!("invalid JSON: {e}")))
+            Value::parse_json(&s).map_err(|e| Error::op(format!("invalid JSON: {e}")))
         }),
     },
     OpDef {
@@ -158,9 +158,9 @@ pub static OPS: &[OpDef] = &[
 
 fn json_stringify(v: Value, a: &Args) -> Result<Value> {
     let v = match v {
-        Value::Text(s) => serde_json::from_str(&s).map(Value::from_json).unwrap_or(Value::Text(s)),
+        Value::Text(s) => Value::parse_json(&s).unwrap_or(Value::Text(s)),
         Value::Bytes(b) => match String::from_utf8(b) {
-            Ok(s) => serde_json::from_str(&s).map(Value::from_json).unwrap_or(Value::Text(s)),
+            Ok(s) => Value::parse_json(&s).unwrap_or(Value::Text(s)),
             Err(e) => Value::Bytes(e.into_bytes()),
         },
         v => v,
@@ -203,10 +203,26 @@ fn take_path(mut v: Value, path: &str) -> Option<Value> {
     Some(v)
 }
 
+/// `get` on a borrowed value, for conditions (`where (get("level") | ...)`):
+/// clones only the field instead of the whole record. `None` for text input,
+/// which `get` first parses as JSON.
+pub(crate) fn get_ref(v: &Value, a: &Args) -> Option<Result<Value>> {
+    if matches!(v, Value::Text(_)) {
+        return None;
+    }
+    Some(match get_path(v, a.str("path")) {
+        Some(x) => Ok(x.clone()),
+        None => match a.get("default") {
+            Value::Null => Err(Error::op(format!("path {:?} not found", a.str("path")))),
+            d => Ok(d.clone()),
+        },
+    })
+}
+
 fn get(v: Value, a: &Args) -> Result<Value> {
     // Allow `get` directly on JSON text.
     let v = match v {
-        Value::Text(s) => serde_json::from_str(&s).map(Value::from_json).unwrap_or(Value::Text(s)),
+        Value::Text(s) => Value::parse_json(&s).unwrap_or(Value::Text(s)),
         v => v,
     };
     match take_path(v, a.str("path")) {
@@ -222,9 +238,7 @@ fn jq(v: Value, a: &Args) -> Result<Value> {
     let input = match v {
         Value::Text(_) | Value::Bytes(_) => {
             let s = v.into_text()?;
-            serde_json::from_str(&s)
-                .map(Value::from_json)
-                .map_err(|e| Error::op(format!("input is not valid JSON: {e}")))?
+            Value::parse_json(&s).map_err(|e| Error::op(format!("input is not valid JSON: {e}")))?
         }
         v => v,
     };
@@ -248,7 +262,7 @@ fn constant(_: Value, a: &Args) -> Result<Value> {
                 Runner::Async(_) => unreachable!(),
             })
             .unwrap(),
-        "json" => serde_json::from_str(s).map(Value::from_json).map_err(|e| Error::Arg(format!("invalid JSON: {e}"))),
+        "json" => Value::parse_json(s).map_err(|e| Error::Arg(format!("invalid JSON: {e}"))),
         _ => Ok(Value::from(s)),
     }
 }

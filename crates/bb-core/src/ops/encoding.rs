@@ -227,20 +227,114 @@ fn to_base64(v: Value, a: &Args) -> Result<Value> {
 }
 
 fn from_base64(v: Value, a: &Args) -> Result<Value> {
-    let s = v.into_text()?;
-    let mut clean: String = s.chars().filter(|c| !c.is_whitespace() && *c != '=').collect();
-    let url = match a.str("alphabet") {
-        "url" => true,
-        "standard" => false,
-        _ => {
-            if clean.contains(['-', '_']) {
-                clean = clean.replace('-', "+").replace('_', "/");
-            }
-            false
-        }
+    let table = match a.str("alphabet") {
+        "url" => &B64_URL,
+        "standard" => &B64_STANDARD,
+        _ => &B64_AUTO,
     };
-    let enc = if url { &BASE64URL_NOPAD } else { &BASE64_NOPAD };
-    enc.decode(clean.as_bytes()).map(Value::Bytes).map_err(|e| Error::op(format!("invalid base64: {e}")))
+    let decoded = match &v {
+        Value::Text(s) => decode_base64(s.as_bytes(), table),
+        _ => decode_base64(v.into_text()?.as_bytes(), table),
+    };
+    decoded.map(Value::Bytes).map_err(|e| Error::op(format!("invalid base64: {e}")))
+}
+
+/// In the decoding tables: a byte to skip (whitespace and `=` padding).
+const B64_SKIP: u8 = 64;
+/// In the decoding tables: a byte that isn't base64.
+const B64_BAD: u8 = 255;
+
+const fn b64_table(plus: u8, slash: u8, minus: u8, underscore: u8) -> [u8; 256] {
+    let mut t = [B64_BAD; 256];
+    let mut i = 0;
+    while i < 26 {
+        t[b'A' as usize + i] = i as u8;
+        t[b'a' as usize + i] = 26 + i as u8;
+        i += 1;
+    }
+    let mut d = 0;
+    while d < 10 {
+        t[b'0' as usize + d] = 52 + d as u8;
+        d += 1;
+    }
+    t[b'+' as usize] = plus;
+    t[b'/' as usize] = slash;
+    t[b'-' as usize] = minus;
+    t[b'_' as usize] = underscore;
+    // What `char::is_whitespace` accepts in ASCII, and padding.
+    t[b' ' as usize] = B64_SKIP;
+    t[b'\t' as usize] = B64_SKIP;
+    t[b'\n' as usize] = B64_SKIP;
+    t[b'\r' as usize] = B64_SKIP;
+    t[0x0b] = B64_SKIP;
+    t[0x0c] = B64_SKIP;
+    t[b'=' as usize] = B64_SKIP;
+    t
+}
+
+static B64_STANDARD: [u8; 256] = b64_table(62, 63, B64_BAD, B64_BAD);
+static B64_URL: [u8; 256] = b64_table(B64_BAD, B64_BAD, 62, 63);
+static B64_AUTO: [u8; 256] = b64_table(62, 63, 62, 63);
+
+/// Decode base64 in one pass: whitespace and `=` anywhere are skipped and
+/// padding is optional. A final group of 2 or 3 symbols must have zero
+/// trailing bits, as in canonical base64.
+fn decode_base64(input: &[u8], table: &[u8; 256]) -> std::result::Result<Vec<u8>, String> {
+    let mut out = vec![0u8; input.len() / 4 * 3 + 3];
+    let mut o = 0;
+    let mut i = 0;
+    // Fast path: whole groups of 4 symbols with nothing to skip.
+    while i + 4 <= input.len() {
+        let (a, b, c, d) = (
+            table[input[i] as usize],
+            table[input[i + 1] as usize],
+            table[input[i + 2] as usize],
+            table[input[i + 3] as usize],
+        );
+        if (a | b | c | d) >= 64 {
+            break;
+        }
+        let n = u32::from(a) << 18 | u32::from(b) << 12 | u32::from(c) << 6 | u32::from(d);
+        out[o..o + 3].copy_from_slice(&n.to_be_bytes()[1..]);
+        o += 3;
+        i += 4;
+    }
+    // The rest, one symbol at a time.
+    let (mut acc, mut count) = (0u32, 0);
+    for (pos, &byte) in input.iter().enumerate().skip(i) {
+        match table[byte as usize] {
+            B64_SKIP => continue,
+            B64_BAD => {
+                let shown =
+                    if byte.is_ascii_graphic() { format!("'{}'", byte as char) } else { format!("byte 0x{byte:02x}") };
+                return Err(format!("{shown} at position {pos} isn't base64"));
+            }
+            v => {
+                acc = acc << 6 | u32::from(v);
+                count += 1;
+                if count == 4 {
+                    out[o..o + 3].copy_from_slice(&acc.to_be_bytes()[1..]);
+                    o += 3;
+                    (acc, count) = (0, 0);
+                }
+            }
+        }
+    }
+    match count {
+        0 => {}
+        1 => return Err("a lone final symbol (the length is one more than a multiple of 4)".into()),
+        2 if acc & 0xf == 0 => {
+            out[o] = (acc >> 4) as u8;
+            o += 1;
+        }
+        3 if acc & 0x3 == 0 => {
+            out[o..o + 2].copy_from_slice(&((acc >> 2) as u16).to_be_bytes());
+            o += 2;
+        }
+        _ => return Err("non-zero trailing bits in the last symbol".into()),
+    }
+    out.truncate(o);
+    Ok(out)
 }
 
 fn to_base32(v: Value, a: &Args) -> Result<Value> {
@@ -383,7 +477,9 @@ fn encode_text(v: Value, a: &Args) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::super::test_util::op;
+    use super::{B64_AUTO, B64_STANDARD, B64_URL, decode_base64};
     use crate::Value;
+    use data_encoding::{BASE64, BASE64_NOPAD, BASE64URL_NOPAD};
 
     #[test]
     fn hex() {
@@ -401,6 +497,65 @@ mod tests {
         }
         assert_eq!(op("from_base64", "Zg", &[]), Value::Bytes(b"f".to_vec()));
         assert_eq!(op("from_base64", "-_8", &[]), Value::Bytes(vec![0xfb, 0xff]));
+    }
+
+    /// The table decoder against data_encoding (the previous implementation)
+    /// on random input: valid base64 in either alphabet, with whitespace and
+    /// padding scattered in, truncated, or with a stray character.
+    #[test]
+    fn base64_matches_data_encoding() {
+        fn reference(s: &[u8], alphabet: &str) -> Option<Vec<u8>> {
+            let mut clean: String =
+                String::from_utf8_lossy(s).chars().filter(|c| !c.is_whitespace() && *c != '=').collect();
+            let url = match alphabet {
+                "url" => true,
+                "standard" => false,
+                _ => {
+                    clean = clean.replace('-', "+").replace('_', "/");
+                    false
+                }
+            };
+            let enc = if url { &BASE64URL_NOPAD } else { &BASE64_NOPAD };
+            enc.decode(clean.as_bytes()).ok()
+        }
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut rnd = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for _ in 0..20_000 {
+            let plain: Vec<u8> = (0..rnd(40)).map(|_| rnd(256) as u8).collect();
+            let mut enc = if rnd(2) == 0 { BASE64.encode(&plain) } else { BASE64URL_NOPAD.encode(&plain) }.into_bytes();
+            match rnd(6) {
+                0 => {
+                    let at = rnd(enc.len() + 1);
+                    enc.insert(at, b" \n\t\r="[rnd(5)]);
+                }
+                1 if !enc.is_empty() => {
+                    enc.truncate(rnd(enc.len()));
+                }
+                2 => {
+                    let at = rnd(enc.len() + 1);
+                    enc.insert(at, b"!.*~\x00\xff"[rnd(6)]);
+                }
+                3 if !enc.is_empty() => {
+                    let at = rnd(enc.len());
+                    enc[at] = b"+/-_AZaz09"[rnd(10)];
+                }
+                _ => {}
+            }
+            for alphabet in ["auto", "standard", "url"] {
+                let table = match alphabet {
+                    "url" => &B64_URL,
+                    "standard" => &B64_STANDARD,
+                    _ => &B64_AUTO,
+                };
+                let ours = decode_base64(&enc, table).ok();
+                assert_eq!(ours, reference(&enc, alphabet), "{:?} ({alphabet})", String::from_utf8_lossy(&enc));
+            }
+        }
     }
 
     #[test]

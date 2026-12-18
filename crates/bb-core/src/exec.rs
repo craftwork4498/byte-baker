@@ -533,9 +533,24 @@ async fn run_list(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcom
     Ok(Some(cur))
 }
 
-/// A condition that drops the record counts as false.
-async fn eval_cond(cond: &PCond, input: Value, ctx: &Ctx, env: &Env) -> Result<bool, ExecError> {
-    let v = run_list_boxed(&cond.steps, input, ctx, env).await?;
+/// A condition that drops the record counts as false. Conditions see the
+/// value without changing it: when the first step is `get`, only the field it
+/// picks is cloned; otherwise the whole value is.
+async fn eval_cond(cond: &PCond, input: &Value, ctx: &Ctx, env: &Env) -> Result<bool, ExecError> {
+    let (steps, start) = match cond.steps.first() {
+        Some(PNode::Op(op)) if op.def.name == "get" && op.bound.is_some() => {
+            let args = Args(op.bound.as_ref().map(|a| a.0.clone()).unwrap_or_default(), env.clone());
+            match crate::ops::data::get_ref(input, &args) {
+                Some(r) => (
+                    &cond.steps[1..],
+                    r.map_err(|e| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e })?,
+                ),
+                None => (&cond.steps[..], input.clone()),
+            }
+        }
+        _ => (&cond.steps[..], input.clone()),
+    };
+    let v = run_list_boxed(steps, start, ctx, env).await?;
     Ok(v.is_some_and(|v| v.truthy()) != cond.negate)
 }
 
@@ -549,12 +564,12 @@ fn run_control<'a>(node: &'a PNode, input: Value, ctx: &'a Ctx, env: &'a Env) ->
             |path: &NodePath, label: &str, e: Error| ExecError { path: path.clone(), op: label.into(), error: e };
         match node {
             PNode::Where(cond) => {
-                let keep = eval_cond(cond, input.clone(), ctx, env).await?;
+                let keep = eval_cond(cond, &input, ctx, env).await?;
                 Ok(keep.then_some(input))
             }
             PNode::If(branches, otherwise) => {
                 for (cond, body) in branches {
-                    if eval_cond(cond, input.clone(), ctx, env).await? {
+                    if eval_cond(cond, &input, ctx, env).await? {
                         return run_list(body, input, ctx, env).await;
                     }
                 }
@@ -595,7 +610,7 @@ fn run_control<'a>(node: &'a PNode, input: Value, ctx: &'a Ctx, env: &'a Env) ->
                 let items = input.into_list().map_err(|e| fail(path, "filter", e))?;
                 let mut out = Vec::new();
                 for v in items {
-                    if eval_cond(cond, v.clone(), ctx, &env.fork()).await? {
+                    if eval_cond(cond, &v, ctx, &env.fork()).await? {
                         out.push(v);
                     }
                 }
