@@ -23,6 +23,7 @@ pub enum Category {
     List,
     Math,
     Logic,
+    State,
     Network,
     System,
 }
@@ -39,6 +40,7 @@ impl Category {
         Category::List,
         Category::Math,
         Category::Logic,
+        Category::State,
         Category::Network,
         Category::System,
     ];

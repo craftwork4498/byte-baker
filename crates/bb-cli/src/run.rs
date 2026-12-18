@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
 
 use anyhow::{Context, Result, bail};
-use bb_core::{Ctx, Env, Options, Outcome, Plan, Recipe, RecordMeta, Value, dsl};
+use bb_core::{Ctx, Env, Options, Outcome, Plan, Recipe, RecordMeta, State, Value, dsl};
 use futures::{Stream, StreamExt};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 
@@ -477,23 +477,25 @@ struct Worker {
     globals: Globals,
     /// Recipes that never touch variables share one empty environment.
     shared_env: Option<Env>,
+    /// Kept across records by the stateful ops (and shared with the `collect` tail).
+    state: State,
     /// Display names of the inputs, by index (`$file`).
     files: Vec<Rc<str>>,
     render: Render,
 }
 
 impl Worker {
-    fn new(plan: Plan, ctx: Ctx, vars: &[(String, String)], files: &[String], render: Render) -> Worker {
+    fn new(plan: Plan, ctx: Ctx, vars: &[(String, String)], files: &[String], render: Render, state: State) -> Worker {
         let globals: Globals = (!vars.is_empty())
             .then(|| Rc::new(vars.iter().map(|(k, v)| (k.clone(), Value::Text(v.clone()))).collect()));
-        let shared_env = (!plan.uses_vars()).then(Env::default);
+        let shared_env = (!plan.uses_vars()).then(|| Env::with_state(&state));
         let files = files.iter().map(|f| Rc::from(f.as_str())).collect();
-        Worker { plan, ctx, globals, shared_env, files, render }
+        Worker { plan, ctx, globals, shared_env, state, files, render }
     }
 
     fn record_env(&self, item: &Item) -> Env {
         let meta = RecordMeta { file: self.files[item.file_idx].clone(), line: item.line, index: item.index };
-        Env::for_record(meta, self.globals.clone())
+        Env::for_record(meta, self.globals.clone(), &self.state)
     }
 
     async fn run(&self, item: Item) -> Rendered {
@@ -596,7 +598,7 @@ fn run_parallel(threads: usize, setup: WorkerSetup, mut source: SyncSource, out:
         let (work_rx, done_tx) = (work_rx.clone(), done_tx.clone());
         std::thread::Builder::new().name(format!("bb-worker-{i}")).spawn(move || {
             let plan = Plan::new(&recipe).expect("the recipe compiled on the main thread");
-            let worker = Worker::new(plan, Ctx::with_options(opts), &vars, &files, render);
+            let worker = Worker::new(plan, Ctx::with_options(opts), &vars, &files, render, State::default());
             loop {
                 let next = work_rx.lock().map_err(drop).and_then(|rx| rx.recv().map_err(drop));
                 let Ok((seq, batch)) = next else { return };
@@ -752,7 +754,11 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
     };
     // Threads pay off for CPU-bound (sync) recipes over many records. Network
     // and exec steps are I/O-bound and already overlap with -j.
-    let parallel = threads > 1 && plan.is_sync() && !a.slurp && (record_mode || inputs.len() > 1);
+    // Stateful recipes (acc_add, between, …) see their records one at a time, in order.
+    let parallel =
+        threads > 1 && plan.is_sync() && !plan.is_stateful() && !a.slurp && (record_mode || inputs.len() > 1);
+    let jobs = if plan.is_stateful() { 1 } else { a.jobs.max(1) };
+    let state = State::default();
 
     if parallel {
         let source = SyncSource { queue: source.queue, cur: None, delim: source.delim, index: 0 };
@@ -763,7 +769,7 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
     } else {
         // A slurped run is one record with no file of its own.
         let files = if a.slurp { vec![String::new()] } else { files };
-        let worker = Worker::new(plan, Ctx::with_options(opts.clone()), &a.vars, &files, render);
+        let worker = Worker::new(plan, Ctx::with_options(opts.clone()), &a.vars, &files, render, state.clone());
         let worker = &worker;
         let mut stream: Pin<Box<dyn Stream<Item = Result<Rendered>>>> = if a.slurp {
             let items: Vec<Item> = source.into_stream().collect::<Vec<_>>().await.into_iter().collect::<Result<_>>()?;
@@ -784,7 +790,7 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
                             Err(e) => Err(e),
                         }
                     })
-                    .buffered(a.jobs.max(1)),
+                    .buffered(jobs),
             )
         };
         while let Some(res) = stream.next().await {
@@ -799,7 +805,7 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
     if let Some(tail) = tail {
         let values = std::mem::take(&mut out.collected);
         let render = Render { collect: false, ..render };
-        let worker = Worker::new(tail, Ctx::with_options(opts), &a.vars, &[String::new()], render);
+        let worker = Worker::new(tail, Ctx::with_options(opts), &a.vars, &[String::new()], render, state);
         if let Some(code) = out.handle(worker.run_gathered(Value::List(values), &inputs).await)? {
             return Ok(code);
         }

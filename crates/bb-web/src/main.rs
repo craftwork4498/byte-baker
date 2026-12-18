@@ -209,10 +209,12 @@ impl St {
             let ctx = bb_core::Ctx::new(allow_net);
             let t0 = util::now_ms();
             let file: std::rc::Rc<str> = name.into();
+            // Kept across lines (and into the steps after `collect`) by the stateful ops.
+            let state = bb_core::State::default();
             // Built-ins, then the pane's variables, exactly as `bb run` layers them.
             let vars = |line: Option<usize>| {
                 let meta = bb_core::RecordMeta { file: file.clone(), line, index: line.unwrap_or(1) };
-                bb_core::Env::for_record(meta, globals.clone())
+                bb_core::Env::for_record(meta, globals.clone(), &state)
             };
             let mut tracer = preview::Tracer::new(selected);
             let (result, lines) = if per_line && let Some((head, tail)) = recipe.split_collect() {

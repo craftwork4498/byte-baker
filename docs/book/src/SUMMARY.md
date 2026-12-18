@@ -26,6 +26,7 @@
   - [List](ops/list.md)
   - [Math](ops/math.md)
   - [Logic](ops/logic.md)
+  - [State](ops/state.md)
   - [Network](ops/network.md)
   - [System](ops/system.md)
 

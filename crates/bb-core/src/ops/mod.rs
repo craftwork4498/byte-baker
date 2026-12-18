@@ -12,6 +12,7 @@ pub mod list;
 pub mod logic;
 pub mod math;
 pub mod net;
+pub mod state;
 pub mod system;
 pub mod text;
 
@@ -31,6 +32,7 @@ pub static ALL: &[&[OpDef]] = &[
     list::OPS,
     math::OPS,
     logic::OPS,
+    state::OPS,
     net::OPS,
     system::OPS,
 ];

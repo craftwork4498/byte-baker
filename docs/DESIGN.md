@@ -376,14 +376,27 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `xxd file` / `xxd -r` | `bb run -e to_hexdump file` / `bb run -e from_hexdump` |
 | `cut -d, -f2 data.csv` (but quote-aware) | `bb run -e 'csv_parse \| map { get("email") }' data.csv` |
 | `awk -F, '$3 > 30' data.csv` | `bb run -e 'csv_parse \| filter (get("age") \| compare(">", 30)) \| csv_format' data.csv` |
+| `awk '{s+=$2; print s}'` (running total) | `bb run -le 'fields \| get("1", default=0) \| acc_add("s")'` |
+| `sed -n '/^BEGIN/,/^END/p'` | `bb run -le 'where between("^BEGIN", "^END")'` |
+| `uniq` | `bb run -le 'where changed'` |
+| `awk '!seen[$1]++'` | `bb run -le 'where (fields \| first_time(by="0"))'` |
+| `awk 'BEGIN {print "n"} {print}'` | `bb run -le 'if once { prepend("n\n") }'` |
 | `comm -12 <(sort a) <(sort b)` | `bb run -s -e 'map { lines } \| intersection' a b` |
 | `jq -r 'select(.ok) \| .name'` | `bb run -le 'where jq(".ok") \| jq(".name")'` |
 | `xargs -P8 -n1 dig +short` | `bb run -j8 --allow-exec -le 'exec("dig +short {}")'` |
 <!-- ANCHOR_END: shell_idioms -->
 
-Not covered yet: state carried across records (sed's `/start/,/end/` ranges,
-awk variables that persist between lines, `uniq` of *adjacent* lines). See
-the roadmap.
+**State across records.** The State ops keep values for the whole run in a
+`State` (a shared map) that every record's `Env` points to, and that
+`map`/`fork` copies and the `collect` tail share. `acc_add`/`acc_get`/`acc_set`
+use names the recipe chooses; `between`, `changed`, `first_time` and `once`
+keep their own state, keyed by their location, which the plan passes as a
+hidden `@id` argument (so two `between`s don't mix). A plan that contains any
+of them (outside disabled steps) is *stateful*: the CLI then skips its
+worker threads and runs with `-j 1`, so records are seen one at a time, in
+input order; the web UI runs lines in order anyway. awk's `BEGIN` is covered
+without a block of its own: `-v` sets variables, totals start at 0, and
+`if once { prepend("header\n") }` writes a header before the first output.
 
 **Early exit.** The `stop` op sets a flag in the record's `Env` (shared with
 its `map`/`fork` copies, and it makes the plan use per-record environments).
@@ -550,14 +563,11 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 
 ## Roadmap after the MVP
 
-1. State across records (`collect` covers awk's `END`, `stop` covers `q`):
-   `BEGIN` blocks, accumulators (`acc_add("k")`) and range conditions
-   (`between(start, end)`).
-2. More ops. Done: CSV, JWT, AES/DES, X.509, schemaless protobuf. Next
+1. More ops. Done: CSV, JWT, AES/DES, X.509, schemaless protobuf. Next
    candidates: RSA/ECDSA-signed JWTs (decoded today, not checked), CFB/OFB
    modes, ChaCha20-Poly1305, protobuf encoding, and CSR/private-key parsing.
-3. Streaming mode for line-oriented recipes on huge inputs.
-4. Saved recipes from the CLI (the web UI has a library; see "Saved
+2. Streaming mode for line-oriented recipes on huge inputs.
+3. Saved recipes from the CLI (the web UI has a library; see "Saved
    recipes" above): recipes in `~/.config/byte-baker/recipes/`, run by name
    (`bb run @name`) and listed with `bb recipes`, reading the web UI's
    `.bb` downloads as they are.
@@ -570,7 +580,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, JWT, X.509; checked against OpenSSL and published vectors), and early exit (`stop`, `-m`).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, JWT, X.509; checked against OpenSSL and published vectors), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
 - `bb check --write` keeps only the leading `#` header. Comments inside the

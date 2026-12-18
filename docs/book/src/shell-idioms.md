@@ -43,11 +43,13 @@ How it works:
   dropped items are removed from the list, `map` filters too.
 - `frequencies` does what `sort | uniq -c | sort -rn` does.
 
-## What isn't covered yet
+## State from one record to the next
 
-State carried from one record to the next: sed's `/start/,/end/` ranges,
-awk variables that persist between lines, and `uniq` of adjacent lines.
+Running totals, sed-style ranges, `uniq` and awk's `!seen[$0]++` use the
+State operations (in the table above). A recipe with any of them runs its
+records one at a time, in input order, so the state is always up to date.
 To work on all records at once, put a `collect` step where awk would start
-its `END` block. To finish early, use `-m N` (stop after N outputs, like
-`head` or `grep -m`) or the `stop` op (like sed's `q`); either way bb stops
-reading its input, so it works on endless streams such as `tail -f`.
+its `END` block; totals kept with `acc_add` can be read there with
+`acc_get`. To finish early, use `-m N` (stop after N outputs, like `head` or
+`grep -m`) or the `stop` op (like sed's `q`); either way bb stops reading its
+input, so it works on endless streams such as `tail -f`.

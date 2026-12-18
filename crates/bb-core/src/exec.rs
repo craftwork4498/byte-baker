@@ -118,6 +118,34 @@ impl RecordMeta {
 #[derive(Debug, Clone, Default)]
 pub struct Env(Rc<EnvInner>);
 
+/// Values kept across the records of one run, for the stateful ops
+/// (`acc_add`, `between`, `changed`, …). A host shares one `State` between
+/// the environments of a run's records; a recipe that uses it must run its
+/// records in order (see [`Plan::is_stateful`]).
+#[derive(Debug, Default, Clone)]
+pub struct State(Rc<RefCell<BTreeMap<String, Value>>>);
+
+impl State {
+    pub fn get(&self, key: &str) -> Option<Value> {
+        self.0.borrow().get(key).cloned()
+    }
+
+    pub fn set(&self, key: &str, v: Value) {
+        self.0.borrow_mut().insert(key.to_string(), v);
+    }
+
+    /// Change a value in place (`None` when it isn't set yet).
+    pub fn update<R>(&self, key: &str, f: impl FnOnce(&mut Option<Value>) -> R) -> R {
+        let mut map = self.0.borrow_mut();
+        let mut slot = map.remove(key);
+        let r = f(&mut slot);
+        if let Some(v) = slot {
+            map.insert(key.to_string(), v);
+        }
+        r
+    }
+}
+
 #[derive(Debug, Default)]
 struct EnvInner {
     vars: RefCell<BTreeMap<String, Value>>,
@@ -126,6 +154,7 @@ struct EnvInner {
     /// Set by `stop`; shared with `map`/`fork` copies so a stop anywhere in
     /// the record ends the run.
     stop: Rc<std::cell::Cell<bool>>,
+    state: State,
 }
 
 impl Env {
@@ -133,9 +162,25 @@ impl Env {
         Env(Rc::new(EnvInner { vars: RefCell::new(vars.into_iter().collect()), ..Default::default() }))
     }
 
-    /// An environment for one record, sharing `globals` across records.
-    pub fn for_record(meta: RecordMeta, globals: Option<Rc<BTreeMap<String, Value>>>) -> Self {
-        Env(Rc::new(EnvInner { vars: RefCell::default(), meta: Some(meta), globals, ..Default::default() }))
+    /// An empty environment using `state` (for a run whose records share one environment).
+    pub fn with_state(state: &State) -> Self {
+        Env(Rc::new(EnvInner { state: state.clone(), ..Default::default() }))
+    }
+
+    /// An environment for one record, sharing `globals` and `state` across records.
+    pub fn for_record(meta: RecordMeta, globals: Option<Rc<BTreeMap<String, Value>>>, state: &State) -> Self {
+        Env(Rc::new(EnvInner {
+            vars: RefCell::default(),
+            meta: Some(meta),
+            globals,
+            state: state.clone(),
+            ..Default::default()
+        }))
+    }
+
+    /// The run's state (see [`State`]).
+    pub fn state(&self) -> &State {
+        &self.0.state
     }
 
     pub fn get(&self, name: &str) -> Option<Value> {
@@ -160,6 +205,7 @@ impl Env {
             meta: self.0.meta.clone(),
             globals: self.0.globals.clone(),
             stop: self.0.stop.clone(),
+            state: self.0.state.clone(),
         }))
     }
 
@@ -229,6 +275,27 @@ pub struct Plan {
     steps: Vec<PNode>,
     uses_vars: bool,
     is_sync: bool,
+    stateful: bool,
+}
+
+/// Ops that keep state across records (see [`State`]).
+pub const STATEFUL_OPS: &[&str] = &["acc_add", "acc_get", "acc_set", "between", "changed", "once", "first_time"];
+/// Stateful ops whose state belongs to the op itself: each gets its location
+/// as the hidden `@id` argument, to key its state by.
+const INSTANCE_OPS: &[&str] = &["between", "changed", "once", "first_time"];
+
+fn any_op(nodes: &[Node], f: &dyn Fn(&str) -> bool) -> bool {
+    nodes.iter().any(|n| match n {
+        Node::Op(call) => !call.disabled && f(&call.op),
+        Node::If { branches, otherwise } => {
+            branches.iter().any(|b| any_op(&b.cond.steps, f) || any_op(&b.body, f)) || any_op(otherwise, f)
+        }
+        Node::Fork { branches } => branches.iter().any(|b| any_op(b, f)),
+        Node::Map { body } => any_op(body, f),
+        Node::Filter { cond } | Node::Where { cond } => any_op(&cond.steps, f),
+        Node::Try { body, catch } => any_op(body, f) || any_op(catch, f),
+        Node::Skip => false,
+    })
 }
 
 enum PNode {
@@ -265,7 +332,8 @@ impl Plan {
         let mut uses_vars = false;
         let steps = compile_list(&recipe.steps, &NodePath::root(), &mut uses_vars)?;
         let is_sync = all_sync(&steps);
-        Ok(Plan { steps, uses_vars, is_sync })
+        let stateful = any_op(&recipe.steps, &|op| STATEFUL_OPS.contains(&op));
+        Ok(Plan { steps, uses_vars, is_sync, stateful })
     }
 
     /// True when no operation is asynchronous (network, exec): `run` then
@@ -279,6 +347,13 @@ impl Plan {
     /// `$file`/`$line`/... per record when it does not.
     pub fn uses_vars(&self) -> bool {
         self.uses_vars
+    }
+
+    /// Whether the recipe keeps state across records (`acc_add`, `between`,
+    /// …): its records must then run one at a time, in order, sharing one
+    /// [`State`].
+    pub fn is_stateful(&self) -> bool {
+        self.stateful
     }
 
     pub async fn run(&self, input: Value, ctx: &Ctx, env: &Env) -> Outcome {
@@ -346,11 +421,19 @@ fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNo
             if !call.vars.is_empty() || text_uses_var || jq_uses_var || matches!(def.name, "save" | "load" | "stop") {
                 *uses_vars = true;
             }
-            let bound = if call.vars.is_empty() { Some(def.bind(&call.args).map_err(fail)?) } else { None };
+            let mut literal = call.args.clone();
+            let mut bound = if call.vars.is_empty() { Some(def.bind(&call.args).map_err(fail)?) } else { None };
+            if INSTANCE_OPS.contains(&def.name) {
+                let id = Value::Text(path.to_string());
+                if let Some(a) = &mut bound {
+                    Rc::make_mut(&mut a.0).insert("@id".into(), id.clone());
+                }
+                literal.insert("@id".into(), id);
+            }
             PNode::Op(POp {
                 def,
                 bound,
-                literal: call.args.clone(),
+                literal,
                 vars: call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
                 path,
             })
@@ -406,7 +489,11 @@ async fn run_op(op: &POp, input: Value, ctx: &Ctx, env: &Env) -> Result<Value, E
                     .ok_or_else(|| fail(Error::Arg(format!("unknown variable ${var} (for argument `{arg}`)"))))?;
                 given.insert(arg.clone(), v);
             }
+            let id = given.remove("@id");
             let mut a = op.def.bind(&given).map_err(fail)?;
+            if let Some(id) = id {
+                Rc::make_mut(&mut a.0).insert("@id".into(), id);
+            }
             a.1 = env.clone();
             a
         }

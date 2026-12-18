@@ -490,3 +490,38 @@ fn threads_stream_records_as_they_arrive() {
     child.wait().unwrap();
     assert_eq!(first.as_deref(), Ok("FIRST"), "the first record waited for more input");
 }
+
+#[test]
+fn state_carries_across_records_in_order() {
+    // Enough lines that a parallel run would split them between threads.
+    let input: String = (1..=50_000).map(|i| format!("{}\n", i % 7)).collect();
+    for t in ["0", "4"] {
+        // A running total: the last line is the sum of all.
+        let o = bb(&["run", "-l", "-t", t, "-e", "acc_add(\"s\")"], input.as_bytes());
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let totals: Vec<i64> = stdout(&o).lines().map(|l| l.parse().unwrap()).collect();
+        assert_eq!(totals.len(), 50_000);
+        assert!(totals.windows(2).all(|w| w[1] >= w[0]), "totals out of order with -t {t}");
+        assert_eq!(*totals.last().unwrap(), (1..=50_000).map(|i| i % 7).sum::<i64>());
+        // First sightings in input order.
+        assert_eq!(
+            stdout(&bb(&["run", "-l", "-t", t, "-e", "where first_time"], input.as_bytes())),
+            "1\n2\n3\n4\n5\n6\n0\n"
+        );
+    }
+}
+
+#[test]
+fn ranges_uniq_headers_and_totals_after_collect() {
+    let log = "x\nSTART\na\na\nb\nSTOP\ny\nSTART\nc\n";
+    assert_eq!(
+        stdout(&bb(&["run", "-le", "where between(\"^START\", \"^STOP\")"], log.as_bytes())),
+        "START\na\na\nb\nSTOP\nSTART\nc\n"
+    );
+    assert_eq!(stdout(&bb(&["run", "-le", "where changed"], b"a\na\nb\nb\na\n")), "a\nb\na\n");
+    assert_eq!(stdout(&bb(&["run", "-le", "if once { prepend(\"n\\n\") }"], b"1\n2\n")), "n\n1\n2\n");
+    // A total kept per record is visible after collect.
+    let o = bb(&["run", "-le", "length | acc_add(\"bytes\") | skip | collect | acc_get(\"bytes\")"], b"ab\ncde\n");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(stdout(&o), "5\n");
+}
