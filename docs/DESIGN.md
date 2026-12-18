@@ -155,7 +155,7 @@ enum Runner {
 | Encoding    | `detect_encoding` (see below), `to_hex`, `from_hex`, `to_base64`, `from_base64` (standard/url, padding), `to_base32`, `from_base32`, `url_encode`, `url_decode`, `to_binary`, `from_binary`, `html_escape`, `html_unescape`, `decode_text`, `encode_text`; and in `ops/codecs.rs`: Base58 (bitcoin/ripple/flickr), Base62, Base85 (Ascii85/Z85/RFC 1924), Base45, octal, decimal, char codes (any base), hexdump (`hexdump -C` out; `hexdump -C`/`xxd` in), quoted-printable, string and Unicode escapes, Punycode (and IDN), Morse, `swap_endianness` |
 | Text        | `upper`, `lower`, `reverse`, `trim`, `remove_whitespace` (spaces, tabs, newlines, other), `replace` (regex), `regex_extract`, `split`, `fields` (awk-style), `substring` (cut -c), `join`, `lines`, `length`, `rot13`, `rot47`, `prepend`, `append`, `format` (template: `{}`, `{0}`, `{key}`, `{$var}`) |
 | Hashing     | `md5`, `sha1`, `sha256`, `sha512`, `crc32`; `hash(algorithm)` (MD4/5, SHA-1, SHA-2, SHA-3, Keccak, BLAKE2b/s, BLAKE3, RIPEMD-160, Whirlpool, SM3), `all_hashes`, `shake`, `hmac`, `checksum` (Adler-32, Fletcher, CRC-8/16/32/64 variants), `ntlm` |
-| Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_verify`/`jwt_sign` (HS256/384/512), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64 |
+| Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_sign` (HS256/384/512), `jwt_verify` (HS*, RS*, PS*, ES256/384; key as PEM, DER, certificate, JWK or JWKS picked by `kid`), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64 |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
 | Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate` |
 | Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
@@ -563,8 +563,9 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 
 ## Roadmap after the MVP
 
-1. More ops. Done: CSV, JWT, AES/DES, X.509, schemaless protobuf. Next
-   candidate: RSA/ECDSA-signed JWTs (decoded today, not checked).
+1. More ops. Done: CSV, JWT (HMAC, RSA, PSS, ECDSA), AES/DES/ChaCha20, X.509,
+   CSR and key parsing, schemaless protobuf. Further ideas: RSA/ECDSA signing
+   and encryption, PGP armour, CBOR/MessagePack.
 2. Streaming mode for line-oriented recipes on huge inputs.
 3. Saved recipes from the CLI (the web UI has a library; see "Saved
    recipes" above): recipes in `~/.config/byte-baker/recipes/`, run by name
@@ -579,7 +580,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, JWT, X.509; checked against OpenSSL and published vectors), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing; checked against OpenSSL and published vectors), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
 - `bb check --write` keeps only the leading `#` header. Comments inside the

@@ -146,12 +146,14 @@ pub static OPS: &[OpDef] = &[
     OpDef {
         name: "jwt_verify",
         category: Category::Crypto,
-        description: "Check an HMAC-signed JSON Web Token (HS256, HS384 or HS512) and return its payload; \
-                      fails if the signature doesn't match. Times (exp, nbf) are not checked. \
+        description: "Check a JSON Web Token's signature and return its payload; fails if it doesn't match. \
+                      HS256/384/512 use `secret`. RS256/384/512, PS256/384/512, ES256 and ES384 take the public key \
+                      in `secret`: PEM (public key or certificate), a JWK, or a JWK set (the key is picked by the \
+                      token's kid). Times (exp, nbf) are not checked. \
                       Use in a condition with `try` or `if (try { jwt_verify(...) })`.",
         args: &[
-            ArgSpec::text_req("secret", "Shared secret"),
-            ArgSpec::choice("secret_format", KEY_FORMATS, "text", "How the secret is written"),
+            ArgSpec::text_req("secret", "Shared secret (HS*), or public key / JWK / JWKS (RS*, PS*, ES*)"),
+            ArgSpec::choice("secret_format", KEY_FORMATS, "text", "How an HS* secret is written"),
         ],
         input: Kind::Text,
         output: Kind::Any,
@@ -875,22 +877,162 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 fn jwt_verify(v: Value, a: &Args) -> Result<Value> {
     let s = v.into_text()?;
     let t = split(&s)?;
-    let alg = match &t.header {
-        Value::Map(m) => match m.get("alg") {
-            Some(Value::Text(alg)) => alg.clone(),
-            _ => return Err(Error::op("JWT header has no \"alg\"")),
-        },
-        _ => return Err(Error::op("JWT header is not a JSON object")),
+    let Value::Map(header) = &t.header else { return Err(Error::op("JWT header is not a JSON object")) };
+    let Some(Value::Text(alg)) = header.get("alg") else { return Err(Error::op("JWT header has no \"alg\"")) };
+    let sig = b64url_decode(t.signature, "signature")?;
+    let msg = t.signing_input.as_bytes();
+    let ok = match alg.as_str() {
+        "none" => return Err(Error::op("JWT is unsigned (alg \"none\")")),
+        alg if alg.starts_with("HS") => same(&hmac_sign(alg, &key_bytes(a, "secret", "secret_format")?, msg)?, &sig),
+        alg => {
+            let kid = match header.get("kid") {
+                Some(Value::Text(k)) => Some(k.as_str()),
+                _ => None,
+            };
+            let key = PublicKey::load(a.str("secret"), kid)?;
+            key.verify(alg, msg, &sig)?
+        }
     };
-    if alg == "none" {
-        return Err(Error::op("JWT is unsigned (alg \"none\")"));
-    }
-    let want = hmac_sign(&alg, &key_bytes(a, "secret", "secret_format")?, t.signing_input.as_bytes())?;
-    let got = b64url_decode(t.signature, "signature")?;
-    if !same(&want, &got) {
+    if !ok {
         return Err(Error::op("JWT signature doesn't match"));
     }
     Ok(t.payload)
+}
+
+/// A public key for checking JWT signatures.
+enum PublicKey {
+    Rsa(rsa::PublicKey),
+    P256(p256::ecdsa::VerifyingKey),
+    P384(p384::ecdsa::VerifyingKey),
+}
+
+impl PublicKey {
+    /// From PEM or DER (a public key or a certificate), or a JWK / JWK set.
+    fn load(src: &str, kid: Option<&str>) -> Result<PublicKey> {
+        let src = src.trim();
+        if src.starts_with('{') {
+            let j: serde_json::Value =
+                serde_json::from_str(src).map_err(|e| Error::Arg(format!("invalid JWK: {e}")))?;
+            return Self::from_jwk(&j, kid);
+        }
+        let ders = read_der(
+            src.as_bytes(),
+            &|l| l.ends_with("PUBLIC KEY") || l == "CERTIFICATE",
+            "public key or certificate",
+        )?;
+        let (label, der) = &ders[0];
+        let spki = if label.as_deref() == Some("CERTIFICATE") {
+            use x509_parser::prelude::*;
+            let (_, cert) =
+                X509Certificate::from_der(der).map_err(|e| Error::Arg(format!("invalid certificate: {e}")))?;
+            cert.public_key().raw.to_vec()
+        } else {
+            der.clone()
+        };
+        use p256::pkcs8::DecodePublicKey;
+        use rsa::pkcs1::DecodeRsaPublicKey;
+        if let Ok(k) = rsa::PublicKey::from_public_key_der(&spki).or_else(|_| rsa::PublicKey::from_pkcs1_der(&spki)) {
+            return Ok(PublicKey::Rsa(k));
+        }
+        if let Ok(k) = p256::ecdsa::VerifyingKey::from_public_key_der(&spki) {
+            return Ok(PublicKey::P256(k));
+        }
+        if let Ok(k) = p384::ecdsa::VerifyingKey::from_public_key_der(&spki) {
+            return Ok(PublicKey::P384(k));
+        }
+        Err(Error::Arg("unsupported public key: expected RSA, P-256 or P-384".into()))
+    }
+
+    fn from_jwk(j: &serde_json::Value, kid: Option<&str>) -> Result<PublicKey> {
+        if let Some(keys) = j.get("keys").and_then(|k| k.as_array()) {
+            let key = match kid {
+                Some(kid) => keys.iter().find(|k| k.get("kid").and_then(|v| v.as_str()) == Some(kid)),
+                None if keys.len() == 1 => keys.first(),
+                None => None,
+            };
+            let key = key.ok_or_else(|| {
+                Error::Arg(match kid {
+                    Some(kid) => format!("no key with kid {kid:?} in the JWK set"),
+                    None => "the token has no kid, and the JWK set has more than one key".into(),
+                })
+            })?;
+            return Self::from_jwk(key, None);
+        }
+        let field = |name: &str| -> Result<Vec<u8>> {
+            let s = j.get(name).and_then(|v| v.as_str()).ok_or_else(|| Error::Arg(format!("JWK has no \"{name}\"")))?;
+            BASE64URL_NOPAD
+                .decode(s.trim_end_matches('=').as_bytes())
+                .map_err(|_| Error::Arg(format!("JWK \"{name}\" isn't base64url")))
+        };
+        let bad = |what: &str| Error::Arg(format!("invalid {what} JWK"));
+        match j.get("kty").and_then(|v| v.as_str()) {
+            Some("RSA") => {
+                let (n, e) = (field("n")?, field("e")?);
+                let k = rsa::PublicKey::new(
+                    rsa::BoxedUint::from_be_slice_vartime(&n),
+                    rsa::BoxedUint::from_be_slice_vartime(&e),
+                )
+                .map_err(|_| bad("RSA"))?;
+                Ok(PublicKey::Rsa(k))
+            }
+            Some("EC") => {
+                let mut point = vec![4u8];
+                point.extend(field("x")?);
+                point.extend(field("y")?);
+                match j.get("crv").and_then(|v| v.as_str()) {
+                    Some("P-256") => p256::ecdsa::VerifyingKey::from_sec1_bytes(&point)
+                        .map(PublicKey::P256)
+                        .map_err(|_| bad("P-256")),
+                    Some("P-384") => p384::ecdsa::VerifyingKey::from_sec1_bytes(&point)
+                        .map(PublicKey::P384)
+                        .map_err(|_| bad("P-384")),
+                    other => Err(Error::Arg(format!("unsupported EC curve {other:?} (P-256 and P-384 are)"))),
+                }
+            }
+            other => Err(Error::Arg(format!("unsupported JWK key type {other:?} (RSA and EC are)"))),
+        }
+    }
+
+    fn verify(&self, alg: &str, msg: &[u8], sig: &[u8]) -> Result<bool> {
+        use rsa::signature::Verifier;
+        let wrong = |key: &str| Error::op(format!("JWT algorithm {alg} needs a different key (this is {key})"));
+        Ok(match (self, alg) {
+            (PublicKey::Rsa(k), "RS256" | "RS384" | "RS512") => {
+                let Ok(sig) = rsa::pkcs1v15::Signature::try_from(sig) else { return Ok(false) };
+                match alg {
+                    "RS256" => rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(k.clone()).verify(msg, &sig).is_ok(),
+                    "RS384" => rsa::pkcs1v15::VerifyingKey::<sha2::Sha384>::new(k.clone()).verify(msg, &sig).is_ok(),
+                    _ => rsa::pkcs1v15::VerifyingKey::<sha2::Sha512>::new(k.clone()).verify(msg, &sig).is_ok(),
+                }
+            }
+            (PublicKey::Rsa(k), "PS256" | "PS384" | "PS512") => {
+                let Ok(sig) = rsa::pss::Signature::try_from(sig) else { return Ok(false) };
+                match alg {
+                    "PS256" => rsa::pss::VerifyingKey::<sha2::Sha256>::new(k.clone()).verify(msg, &sig).is_ok(),
+                    "PS384" => rsa::pss::VerifyingKey::<sha2::Sha384>::new(k.clone()).verify(msg, &sig).is_ok(),
+                    _ => rsa::pss::VerifyingKey::<sha2::Sha512>::new(k.clone()).verify(msg, &sig).is_ok(),
+                }
+            }
+            (PublicKey::P256(k), "ES256") => {
+                p256::ecdsa::Signature::from_slice(sig).is_ok_and(|s| k.verify(msg, &s).is_ok())
+            }
+            (PublicKey::P384(k), "ES384") => {
+                p384::ecdsa::Signature::from_slice(sig).is_ok_and(|s| k.verify(msg, &s).is_ok())
+            }
+            (_, "RS256" | "RS384" | "RS512" | "PS256" | "PS384" | "PS512" | "ES256" | "ES384") => {
+                return Err(wrong(match self {
+                    PublicKey::Rsa(_) => "an RSA key",
+                    PublicKey::P256(_) => "a P-256 key",
+                    PublicKey::P384(_) => "a P-384 key",
+                }));
+            }
+            (_, other) => {
+                return Err(Error::op(format!(
+                    "JWT algorithm {other:?} isn't supported (HS*, RS*, PS*, ES256 and ES384 are); jwt_decode still reads it"
+                )));
+            }
+        })
+    }
 }
 
 fn jwt_sign(v: Value, a: &Args) -> Result<Value> {
@@ -1212,6 +1354,41 @@ mod tests {
         let parts: Vec<&str> = JWT_IO.split('.').collect();
         let forged = format!("{}.eyJzdWIiOiJhZG1pbiJ9.{}", parts[0], parts[2]);
         assert!(try_op("jwt_verify", forged, &[secret("your-256-bit-secret")]).is_err());
+    }
+
+    #[test]
+    fn verifies_rsa_and_ecdsa_tokens() {
+        // Tokens signed with openssl, and the public keys as PEM and as a JWK set.
+        let jwks = include_str!("testdata/jwt/jwks.json");
+        let pem = |alg: &str| match alg {
+            "ES256" => include_str!("testdata/jwt/ec256.pub.pem"),
+            "ES384" => include_str!("testdata/jwt/ec384.pub.pem"),
+            _ => include_str!("testdata/jwt/rsa.pub.pem"),
+        };
+        let mut n = 0;
+        for line in include_str!("testdata/jwt/tokens.txt").lines() {
+            let (alg, token) = line.split_once(' ').unwrap();
+            for key in [pem(alg), jwks] {
+                let v = op("jwt_verify", token, &[("secret", key.into())]);
+                assert_eq!(json(&v), r#"{"admin":false,"sub":"ann"}"#, "{alg}");
+            }
+            // A changed payload, or the wrong key, fails.
+            let parts: Vec<&str> = token.split('.').collect();
+            let forged = format!("{}.eyJzdWIiOiJyb290In0.{}", parts[0], parts[2]);
+            assert!(try_op("jwt_verify", forged, &[("secret", pem(alg).into())]).is_err(), "{alg}");
+            let other = if alg.starts_with("ES") { pem("RS256") } else { pem("ES256") };
+            assert!(try_op("jwt_verify", token, &[("secret", other.into())]).is_err(), "{alg}");
+            n += 1;
+        }
+        assert_eq!(n, 5);
+        // A JWK set without the token's kid.
+        let rs = include_str!("testdata/jwt/tokens.txt").lines().next().unwrap().split_once(' ').unwrap().1;
+        let e = try_op(
+            "jwt_verify",
+            rs,
+            &[("secret", r#"{"keys":[{"kty":"RSA","kid":"x","n":"AQAB","e":"AQAB"}]}"#.into())],
+        );
+        assert!(e.unwrap_err().to_string().contains("no key with kid"));
     }
 
     #[test]

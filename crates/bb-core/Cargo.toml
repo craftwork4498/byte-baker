@@ -51,6 +51,9 @@ x509-parser = { version = "0.18", default-features = false }
 cfb-mode = { version = "0.9", default-features = false }
 ofb = { version = "0.7", default-features = false }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
