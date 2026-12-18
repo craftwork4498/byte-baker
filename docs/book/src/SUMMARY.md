@@ -19,6 +19,7 @@
   - [Encoding](ops/encoding.md)
   - [Text](ops/text.md)
   - [Hashing](ops/hashing.md)
+  - [Crypto](ops/crypto.md)
   - [Bitwise](ops/bitwise.md)
   - [Compression](ops/compression.md)
   - [Data](ops/data.md)

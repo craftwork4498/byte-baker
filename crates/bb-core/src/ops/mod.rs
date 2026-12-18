@@ -3,6 +3,7 @@
 pub mod bitwise;
 pub mod codecs;
 pub mod compress;
+pub mod crypto;
 pub mod data;
 pub mod encoding;
 pub mod formats;
@@ -23,6 +24,7 @@ pub static ALL: &[&[OpDef]] = &[
     bitwise::OPS,
     text::OPS,
     hash::OPS,
+    crypto::OPS,
     compress::OPS,
     data::OPS,
     formats::OPS,
