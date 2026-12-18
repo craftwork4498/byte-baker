@@ -16,6 +16,26 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(|v, _| Ok(Value::List(crate::detect(&v).iter().map(crate::Guess::to_value).collect()))),
     },
     OpDef {
+        name: "magic",
+        category: Category::Encoding,
+        description: "Find chains of decoding steps, like CyberChef's Magic: follows the likeliest guesses of \
+                      detect_encoding, then the guesses for each result, up to `depth` steps, and ranks each chain \
+                      by how readable its final result is. Returns {recipe, score, steps, output}, best first \
+                      (an empty list when nothing fits). Big inputs are judged on their first 64 KiB, so `output` \
+                      is then of that part: run the recipe to decode all of it.",
+        args: &[
+            ArgSpec::int("depth", 3, "Longest chain to try (1-6)"),
+            ArgSpec::int("results", 5, "Most chains to return"),
+        ],
+        input: Kind::Any,
+        output: Kind::List,
+        run: Runner::Sync(|v, a| {
+            let depth = a.int("depth").clamp(1, 6) as usize;
+            let results = a.int("results").max(1) as usize;
+            Ok(Value::List(crate::magic(&v, depth).iter().take(results).map(crate::Chain::to_value).collect()))
+        }),
+    },
+    OpDef {
         name: "to_hex",
         category: Category::Encoding,
         description: "Encode bytes as hexadecimal.",

@@ -23,11 +23,14 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   what reached it. The **previews** checkbox above the recipe
   hides or shows them (remembered in this browser).
 - **Looks like**: when the output (or the selected step's value) seems to
-  be encoded, the Output pane suggests decoding steps, most likely first,
-  e.g. `from_base64 81%`. Hover for the reason; click to add the step after
-  the selected one, or at the end. The same guesses are available anywhere
-  with the `detect_encoding` operation:
-  `echo aGVsbG8= | bb run -e detect_encoding`.
+  be encoded, the Output pane suggests how to decode it, most likely first.
+  A suggestion can be one step (`from_base64 81%`) or a chain found by
+  trying decoders on each result in turn
+  (`from_hex → from_base64 → rot13 76%`), like CyberChef's Magic. Hover for
+  the reason behind each step; click to add the steps after the selected
+  one, or at the end. The same search is available anywhere with the
+  `magic` operation, and single-step guesses with `detect_encoding`:
+  `echo aGVsbG8= | bb run -e magic`.
 - **Variables** (top right): values for `$name` and `{$name}`, like
   `bb run -v name=value`. Values are text. If the recipe reads a variable
   that isn't set, the pane lists it; click it to add a row. The built-ins

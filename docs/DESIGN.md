@@ -464,6 +464,21 @@ reason}`; the web UI shows them above the output as a "Looks like:" row.
 Clicking one inserts it after the selected step (and selects it, so the
 next suggestions follow the chain) or appends it.
 
+**Magic** (`bb_core::magic`, stage 2). A depth-limited search over
+`detect`: from the value, follow the best three guesses, then the best
+three for each result, up to `depth` steps (60 decodes at most), skipping a
+step whose result was already seen on the way (so `from_hex`/`to_hex`-style
+loops end). Every prefix is a candidate chain, scored by
+- fit: the geometric mean of its steps' priors,
+- how final its result looks: plausibility × (0.75 + 0.25 × English score)
+  × (1 − 0.6 × the best guess for the result), so a result that still looks
+  encoded is ranked as a step on the way rather than an answer,
+- 3% less per extra step, so the shortest of equal chains wins.
+One chain per distinct result is kept, best first. The `magic(depth,
+results)` op returns `{recipe, score, steps, output}`; the web UI's "Looks
+like:" row shows the top five chains (`from_hex → from_base64 → rot13 76%`)
+and a click inserts all of a chain's steps.
+
 Some checks need to know whether text reads as English: `english_score`
 combines how close the letter frequencies are to English (cosine
 similarity) with the share of common English words, scaled down when the
@@ -542,11 +557,7 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
    candidates: RSA/ECDSA-signed JWTs (decoded today, not checked), CFB/OFB
    modes, ChaCha20-Poly1305, protobuf encoding, and CSR/private-key parsing.
 3. Streaming mode for line-oriented recipes on huge inputs.
-4. Encoding detection, stage 2 (stage 1 is done; see "Encoding detection"
-   above): a brute-force block like CyberChef's Magic that searches chains
-   of decoders a few levels deep, keeps branches whose output scores well,
-   and offers the best chains as steps to insert.
-5. Saved recipes from the CLI (the web UI has a library; see "Saved
+4. Saved recipes from the CLI (the web UI has a library; see "Saved
    recipes" above): recipes in `~/.config/byte-baker/recipes/`, run by name
    (`bb run @name`) and listed with `bb recipes`, reading the web UI's
    `.bb` downloads as they are.

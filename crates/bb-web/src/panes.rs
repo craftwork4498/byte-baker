@@ -102,44 +102,54 @@ fn shown(st: St, o: &crate::Output) -> Option<&Value> {
     }
 }
 
-/// Add a suggested step after the selected one (and select it, so the
-/// suggestions follow the chain), or at the end of the recipe.
-fn add_step(st: St, node: Node) {
+/// Add suggested steps after the selected one (and select the last, so the
+/// suggestions follow on from it), or at the end of the recipe.
+fn add_steps(st: St, nodes: Vec<Node>) {
+    let n = nodes.len();
     match st.selected.get_untracked() {
         Some(i) => {
             st.edit(|r| {
-                r.insert(&NodePath::root(), i + 1, node);
+                for (k, node) in nodes.into_iter().enumerate() {
+                    r.insert(&NodePath::root(), i + 1 + k, node);
+                }
             });
-            st.selected.set(Some(i + 1));
+            st.selected.set(Some(i + n));
         }
-        None => st.edit(|r| r.steps.push(node)),
+        None => st.edit(|r| r.steps.extend(nodes)),
     }
 }
 
-/// "Looks like: from_base64 92%": likely decoding steps for the shown value.
+/// "Looks like: from_base64 → gunzip 92%": likely decodings of the shown
+/// value, single steps or chains of them (see `bb_core::magic`).
 fn suggestions(st: St) -> impl IntoView {
-    let guesses = Memo::new(move |_| {
+    let chains = Memo::new(move |_| {
         st.selected.track();
-        st.output.with(|o| o.as_ref().and_then(|o| shown(st, o)).map(bb_core::detect).unwrap_or_default())
+        st.output
+            .with(|o| o.as_ref().and_then(|o| shown(st, o)).map(|v| bb_core::magic(v, 3)).unwrap_or_default())
+            .into_iter()
+            .take(5)
+            .collect::<Vec<_>>()
     });
     move || {
-        let gs = guesses.get();
-        (!gs.is_empty()).then(|| {
+        let cs = chains.get();
+        (!cs.is_empty()).then(|| {
             view! {
                 <div class="suggest">
                     <span class="suggest-label"
-                        title="Decoding steps that fit this value, most likely first. Click one to add it.">
+                        title="Decodings that fit this value, most likely first: single steps or chains. Click one to add its steps.">
                         "Looks like:"
                     </span>
-                    {gs
+                    {cs
                         .into_iter()
-                        .map(|g| {
-                            let node = g.node();
-                            let pct = format!("{:.0}%", g.score * 100.0);
-                            let title = format!("Add {} ({pct} likely)\n{}", g.step(), g.reason);
+                        .map(|c| {
+                            let nodes: Vec<Node> = c.steps.iter().map(|g| g.node()).collect();
+                            let pct = format!("{:.0}%", c.score * 100.0);
+                            let label = c.steps.iter().map(|g| g.step()).collect::<Vec<_>>().join(" → ");
+                            let reasons = c.steps.iter().map(|g| format!("• {}: {}", g.step(), g.reason)).collect::<Vec<_>>().join("\n");
+                            let title = format!("Add {} ({pct} likely)\n{reasons}", c.script());
                             view! {
-                                <button class="suggest-chip" title=title on:click=move |_| add_step(st, node.clone())>
-                                    {g.step()}
+                                <button class="suggest-chip" title=title on:click=move |_| add_steps(st, nodes.clone())>
+                                    {label}
                                     <span class="pct">{pct.clone()}</span>
                                 </button>
                             }

@@ -21,6 +21,8 @@ pub struct Guess {
     pub args: Vec<(&'static str, Value)>,
     /// 0 to 1: how likely this is the right step.
     pub score: f64,
+    /// 0 to 1: how well the value fits this decoder's rules, before judging the result.
+    pub prior: f64,
     /// Why, e.g. "hex digits, even length → text \"hello\"".
     pub reason: String,
     /// The decoded value (of the sample, for big inputs).
@@ -51,6 +53,119 @@ impl Guess {
             .collect(),
         )
     }
+}
+
+/// A chain of decoding steps found by [`magic`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chain {
+    pub steps: Vec<Guess>,
+    /// 0 to 1: how likely the chain is the right decoding, judged mostly
+    /// on its final result.
+    pub score: f64,
+    /// What the chain decodes to (of the sample, for big inputs).
+    pub output: Value,
+}
+
+impl Chain {
+    pub fn recipe(&self) -> Recipe {
+        Recipe { steps: self.steps.iter().map(Guess::node).collect() }
+    }
+
+    /// The chain in recipe syntax, e.g. `from_base64 | gunzip`.
+    pub fn script(&self) -> String {
+        self.steps.iter().map(Guess::step).collect::<Vec<_>>().join(" | ")
+    }
+
+    /// `{recipe, score, steps, output}`, as the `magic` op returns it.
+    pub fn to_value(&self) -> Value {
+        Value::Map(
+            [
+                ("recipe", Value::Text(self.script())),
+                ("score", Value::Float((self.score * 100.0).round() / 100.0)),
+                ("steps", Value::List(self.steps.iter().map(Guess::to_value).collect())),
+                ("output", self.output.clone()),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+        )
+    }
+}
+
+/// Branches followed from each value in [`magic`].
+const MAGIC_BEAM: usize = 3;
+/// Most values [`magic`] decodes in one search.
+const MAGIC_BUDGET: usize = 60;
+
+/// Search for chains of decoding steps, up to `depth` long, like CyberChef's
+/// Magic: from the value, follow the likeliest few guesses of [`detect`],
+/// then the guesses for each result, and so on. Every chain is ranked by
+/// its final result (readable English and structured data rank high,
+/// values that still look encoded or binary low) and by how well each step
+/// fitted. Best first; one chain per distinct result.
+pub fn magic(v: &Value, depth: usize) -> Vec<Chain> {
+    let mut found = Vec::new();
+    let mut budget = MAGIC_BUDGET;
+    let mut seen = vec![v.clone()];
+    search(v, &mut Vec::new(), depth, &mut seen, &mut budget, &mut found);
+    found.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let mut out: Vec<Chain> = Vec::new();
+    for c in found {
+        if c.score >= MIN_SCORE && !out.iter().any(|o| o.output == c.output) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn search(
+    v: &Value,
+    chain: &mut Vec<Guess>,
+    depth: usize,
+    seen: &mut Vec<Value>,
+    budget: &mut usize,
+    found: &mut Vec<Chain>,
+) {
+    if depth == 0 {
+        return;
+    }
+    for g in detect(v).into_iter().take(MAGIC_BEAM) {
+        // Skip steps that undo an earlier one (back to a value already seen).
+        if *budget == 0 || seen.contains(&g.output) {
+            continue;
+        }
+        *budget -= 1;
+        // What the result itself looks like: still encoded, or done.
+        let next = detect(&g.output);
+        chain.push(g);
+        let last = chain.last().expect("just pushed");
+        found.push(Chain { steps: chain.clone(), score: chain_score(chain, &next), output: last.output.clone() });
+        let output = last.output.clone();
+        seen.push(output.clone());
+        if !next.is_empty() {
+            search(&output, chain, depth - 1, seen, budget, found);
+        }
+        seen.pop();
+        chain.pop();
+    }
+}
+
+/// How good a chain is: the geometric mean of its steps' priors, times how
+/// final its result looks, a little less for each extra step.
+fn chain_score(chain: &[Guess], next: &[Guess]) -> f64 {
+    let k = chain.len() as f64;
+    let fit = chain.iter().map(|g| g.prior.max(1e-6).ln()).sum::<f64>() / k;
+    let out = &chain.last().expect("non-empty chain").output;
+    let (plausible, _) = judge(out);
+    let english = match out {
+        Value::Text(s) => english_score(s),
+        Value::Bytes(b) => std::str::from_utf8(b).map(english_score).unwrap_or(0.0),
+        _ => 0.0,
+    };
+    // A result that still looks encoded is a step on the way, not the end.
+    let still_encoded = next.first().map_or(0.0, |g| g.score);
+    let finished = plausible * (0.75 + 0.25 * english) * (1.0 - 0.6 * still_encoded);
+    fit.exp() * finished * 0.97f64.powf(k - 1.0)
 }
 
 /// Guesses below this score aren't reported.
@@ -133,6 +248,7 @@ fn consider_binary(
         op,
         args: args.to_vec(),
         score: prior * plausible,
+        prior,
         reason: format!("{why} → {what}"),
         output: decoded,
     });
@@ -658,6 +774,48 @@ mod tests {
         let g = &detect(&Value::from("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"))[0];
         assert_eq!(g.op, "from_base58");
         assert!(g.score > 0.8 && g.reason.contains("Bitcoin address"), "{} {}", g.score, g.reason);
+    }
+
+    fn best_chain(input: impl Into<Value>) -> (String, Value) {
+        let chains = magic(&input.into(), 4);
+        let c = chains.first().expect("a chain");
+        (c.script(), c.output.clone())
+    }
+
+    #[test]
+    fn magic_finds_chains() {
+        // base64 of gzip of text.
+        let (recipe, out) = best_chain("H4sIAAAAAAAAA8tIzcnJBwCGphA2BQAAAA==");
+        assert_eq!((recipe.as_str(), out), ("from_base64 | gunzip", Value::Bytes(b"hello".to_vec())));
+        // hex of base64 of ROT13.
+        let inner = "Guvf vf n frperg zrffntr, cyrnfr qb abg funer vg.";
+        let b64 = try_op("to_base64", &[], &Value::from(inner)).unwrap();
+        let hex = try_op("to_hex", &[], &b64).unwrap();
+        let (recipe, out) = best_chain(hex);
+        assert_eq!(recipe, "from_hex | from_base64 | rot13");
+        assert_eq!(out, Value::from("This is a secret message, please do not share it."));
+        // base64 twice, then JSON.
+        let json = r#"{"user": "ann", "admin": false}"#;
+        let once = try_op("to_base64", &[], &Value::from(json)).unwrap();
+        let twice = try_op("to_base64", &[], &once).unwrap();
+        let (recipe, _) = best_chain(twice);
+        assert_eq!(recipe, "from_base64 | from_base64 | json_parse");
+        // One step is enough when that's all there is.
+        assert_eq!(best_chain("aGVsbG8gd29ybGQ=").0, "from_base64");
+    }
+
+    #[test]
+    fn magic_ranks_and_reports() {
+        let chains = magic(&Value::from("Njg2NTZjNmM2ZjIwNzc2ZjcyNmM2NA=="), 3);
+        assert!(chains.windows(2).all(|w| w[0].score >= w[1].score));
+        // The full decoding beats stopping at the hex in the middle.
+        assert_eq!(chains[0].script(), "from_base64 | from_hex");
+        assert!(chains.iter().any(|c| c.script() == "from_base64"));
+        let v = chains[0].to_value().render_json(false);
+        assert!(v.contains(r#""recipe":"from_base64 | from_hex""#), "{v}");
+        // Plain text and depth 0 find nothing.
+        assert!(magic(&Value::from("The quick brown fox jumps over the lazy dog."), 3).is_empty());
+        assert!(magic(&Value::from("aGVsbG8gd29ybGQ="), 0).is_empty());
     }
 
     #[test]
