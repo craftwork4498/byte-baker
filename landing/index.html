@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Byte Baker: build a recipe visually, run it over millions of lines</title>
+    <meta name="description" content="A CyberChef-style data workbench in Rust. Build a recipe of typed steps in the browser, then run the same recipe over files and stdin with the bytebaker CLI, on every core.">
+    <meta name="theme-color" content="#15171c">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Byte Baker">
+    <meta property="og:description" content="Build a recipe visually, then run the same recipe over millions of lines.">
+    <meta property="og:image" content="https://craftwork4498.github.io/byte-baker/book/images/screenshot.png">
+    <meta property="og:url" content="https://craftwork4498.github.io/byte-baker/">
+    <link rel="canonical" href="https://craftwork4498.github.io/byte-baker/">
+    <link rel="icon" type="image/svg+xml" href="app/assets/favicon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="app/assets/favicon-32.png">
+    <link rel="apple-touch-icon" href="app/assets/apple-touch-icon.png">
+    <link rel="stylesheet" href="landing.css">
+  </head>
+  <body>
+    <header class="top">
+      <a href="./" class="brand"><img src="book/images/byte-baker-logo-dark.svg" alt="Byte Baker" width="168" height="36"></a>
+      <nav>
+        <a href="book/">Docs</a>
+        <a href="book/ops/index.html">Operations</a>
+        <a href="https://github.com/craftwork4498/byte-baker">GitHub</a>
+        <a class="button" href="app/">Open the app</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Build a recipe visually.<br>Run it over millions of lines.</h1>
+        <p class="lead">Byte Baker is a CyberChef-style data workbench written in Rust.
+          Drag typed steps into a recipe in your browser and watch each step's result.
+          Then run the very same recipe over files and stdin with the <code>bytebaker</code>
+          command, on every core.</p>
+        <div class="actions">
+          <a class="button big" href="app/">Open the app</a>
+          <a class="button big subtle" href="#install">Install the CLI</a>
+        </div>
+        <p class="note">The app runs entirely in your browser. Your data stays there unless a recipe makes network requests.</p>
+      </section>
+
+      <figure class="shot">
+        <img src="book/images/screenshot.png" width="1400" height="820"
+          alt="The Byte Baker app: a recipe that keeps failed requests from an access log and URL-decodes them, with each step's result shown under it">
+      </figure>
+
+      <section class="steps">
+        <div>
+          <h2><span>1</span> Build</h2>
+          <p>Search 160 operations, from <code>from_base64</code> and <code>sha256</code> to
+            <code>jq</code>, <code>x509_parse</code> and <code>dns_lookup</code>, and drag them into a recipe.
+            Add <code>if</code>, <code>fork</code>, <code>map</code> and <code>try</code> blocks. Every step
+            shows its result as you type.</p>
+        </div>
+        <div>
+          <h2><span>2</span> Export</h2>
+          <p>A recipe is a short text file. The Script tab shows it as a <code>.bbk</code> script with the
+            command to run it; save it, share it as a link, or keep it in your library.</p>
+        </div>
+        <div>
+          <h2><span>3</span> Run</h2>
+          <p><code>bytebaker run</code> streams files or stdin through the recipe, a line or a file at a time,
+            in parallel and in order. <code>bytebaker build</code> even turns it into a standalone program.</p>
+        </div>
+      </section>
+
+      <section id="install" class="install">
+        <h2>Install</h2>
+        <pre><code>cargo install byte-baker</code></pre>
+        <p>Or download a binary for Linux, macOS or Windows from the
+          <a href="https://github.com/craftwork4498/byte-baker/releases">releases page</a>. Then:</p>
+        <pre><code><span class="c"># decode, then upper-case</span>
+echo aGVsbG8= | bytebaker run -e 'from_base64 | upper'
+
+<span class="c"># grep -Hn, with typed steps</span>
+bytebaker run -l -e 'where contains("ERROR") | format("{$file}:{$line}: {}")' *.log
+
+<span class="c"># run a recipe exported from the app</span>
+bytebaker run -l triage.bbk access.log</code></pre>
+        <p>The <a href="book/shell-idioms.html">shell idioms</a> page translates common grep, sed, awk,
+          xargs and jq pipelines.</p>
+      </section>
+
+      <section class="examples">
+        <h2>Examples</h2>
+        <p>Each one opens in the app with its sample input. Change the input or the steps and watch the output follow.</p>
+        <div class="grid">
+      <article class="example" data-lines="1">
+        <h3>Triage an access log</h3>
+        <p>Keep the requests that didn't succeed and URL-decode them, so injection attempts stand out.</p>
+        <pre class="recipe"><code>where not (fields | get(&quot;7&quot;) | starts_with(&quot;2&quot;))
+fields
+format(&quot;{7} {0} {5}&quot;)
+url_decode</code></pre>
+        <script type="text/plain" class="input">203.0.113.9 - - [18/Dec/2026:10:01:04] "GET /search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E HTTP/1.1" 403 512
+198.51.100.4 - - [18/Dec/2026:10:01:03] "GET /index.html HTTP/1.1" 200 1043
+192.0.2.33 - - [18/Dec/2026:10:01:05] "GET /assets/app.js HTTP/1.1" 200 88211
+203.0.113.9 - - [18/Dec/2026:10:01:07] "GET /login?user=admin%27%20OR%20%271%27%3D%271 HTTP/1.1" 500 87
+198.51.100.4 - - [18/Dec/2026:10:01:09] "POST /api/orders HTTP/1.1" 201 64
+192.0.2.71 - - [18/Dec/2026:10:01:12] "GET /..%2F..%2Fetc%2Fpasswd HTTP/1.1" 404 0
+192.0.2.33 - - [18/Dec/2026:10:01:15] "GET /favicon.ico HTTP/1.1" 200 4286
+</script>
+        <pre class="cli"><code>bytebaker run -l triage.bbk /var/log/nginx/access.log*</code></pre>
+        <a class="button" href="app/">Open in the app</a>
+      </article>
+      <article class="example">
+        <h3>Peel off layers of encoding</h3>
+        <p>Magic tries chains of decoders and ranks what comes out. Here: base64, then hex, then gzip.</p>
+        <pre class="recipe"><code>magic</code></pre>
+        <script type="text/plain" class="input">MWY4YjA4MDAwMDAwMDAwMDAwMDM0YmNiNDk0Y2FmY2U0OWFjNGMyZDJhOGVjZjRmOGI0ZmNkNGJjZTRmYzljYzRiYWYwNTAwZjhmMTVmZWIxODAwMDAwMA==
+</script>
+        <pre class="cli"><code>bytebaker run -e &#x27;magic&#x27; blob.txt</code></pre>
+        <a class="button" href="app/">Open in the app</a>
+      </article>
+      <article class="example">
+        <h3>Read a JWT</h3>
+        <p>Split a token into its header and payload. <code>jwt_verify</code> checks HMAC, RSA and ECDSA signatures.</p>
+        <pre class="recipe"><code>trim
+jwt_decode</code></pre>
+        <script type="text/plain" class="input">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbm4iLCJhZG1pbiI6ZmFsc2UsImV4cCI6MTc5ODc2MTYwMH0.8m1nYcNn0Y9Tqk3iKkYb0B5o8zRZb3l7p6wGq1v2x0E
+</script>
+        <pre class="cli"><code>bytebaker run -le &#x27;jwt_decode | get(&quot;payload.sub&quot;)&#x27; tokens.txt</code></pre>
+        <a class="button" href="app/">Open in the app</a>
+      </article>
+      <article class="example">
+        <h3>Inspect a certificate</h3>
+        <p>Subject, issuer, validity, SANs, key usage and fingerprints from a PEM, DER or a whole CA bundle.</p>
+        <pre class="recipe"><code>x509_parse</code></pre>
+        <script type="text/plain" class="input">-----BEGIN CERTIFICATE-----
+MIIC6DCCAdCgAwIBAgIUGv2llWfDT2ggi0ZDLbkqe2QjUtUwDQYJKoZIhvcNAQEL
+BQAwPjELMAkGA1UEBhMCR0IxGDAWBgNVBAoMD0J5dGUgQmFrZXIgVGVzdDEVMBMG
+A1UEAwwMVGVzdCBSb290IENBMB4XDTI2MTIxODEyMDMyMloXDTI3MDMxODEyMDMy
+MlowKTEUMBIGA1UEAwwLZXhhbXBsZS5jb20xETAPBgNVBAoMCEV4LCBJbmMuMFkw
+EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8PkkcWcUmtUR89srdyMRqJ6a+0n1XEyg
+GMFO5GGr1QfG4VkGXtVxXtq1lV558jS0U5PGoEMH6DKQjtSXEfUzHKOBvTCBujBM
+BgNVHREERTBDggtleGFtcGxlLmNvbYINKi5leGFtcGxlLmNvbYcEwAACAYcQIAEN
+uAAAAAAAAAAAAAAAAYENYUBleGFtcGxlLmNvbTAdBgNVHSUEFjAUBggrBgEFBQcD
+AQYIKwYBBQUHAwIwCwYDVR0PBAQDAgeAMB0GA1UdDgQWBBTulJSVhBuogAWz9DJu
++GV0PoRsdDAfBgNVHSMEGDAWgBRkU3Uv9daU6scN50S5QZYgbWCFpjANBgkqhkiG
+9w0BAQsFAAOCAQEAnPb7r1xV7joxdL3sXP5gUi2kyQpT/uBIBrfGyKWLEO0vMZvk
+FdJq+55KV8pdKMdXJw3f19ytUKEJe6RtfU77ZCucjMFcqbCmGUH66dBcsxWLiByI
+btn6OcfTbXCi9k+S7oV4OoLBqQCZOA8Ag9Gp5ZmPPQU0Wvn00tB+0HskV/yyMMXH
+iiOFgvKQRZmqAbTvvRPAZdxe/15wsmr3n6qfh0kthUrwpnkkBRuxJbc88IlJAH9K
+7JN2HoGrRXITBsClaNWxJDWcDjUFYjB14MzVo6JbHNVLJ/UlsXDXONeO63sfDvIN
+1pJ7egSsQxYxIyU5qjtZaIg7GvAtC64gbmtiJw==
+-----END CERTIFICATE-----
+</script>
+        <pre class="cli"><code>bytebaker run -e &#x27;x509_parse&#x27; --jsonl /etc/ssl/certs/*.pem</code></pre>
+        <a class="button" href="app/">Open in the app</a>
+      </article>
+      <article class="example">
+        <h3>Count the IPs in a report</h3>
+        <p>Pull every IPv4 address out of free text and count each one, like <code>grep -o | sort | uniq -c</code>.</p>
+        <pre class="recipe"><code>regex_extract(r&quot;\b\d{1,3}(?:\.\d{1,3}){3}\b&quot;)
+frequencies
+map { format(&quot;{count} {value}&quot;) }</code></pre>
+        <script type="text/plain" class="input">Beacon to 203.0.113.9:443 seen, then 198.51.100.4 and again 203.0.113.9.
+DNS for evil.example.com from 192.0.2.71
+</script>
+        <pre class="cli"><code>bytebaker run -e &#x27;regex_extract(r&quot;\b\d{1,3}(?:\.\d{1,3}){3}\b&quot;) | frequencies&#x27; *.txt</code></pre>
+        <a class="button" href="app/">Open in the app</a>
+      </article>
+      <article class="example">
+        <h3>Turn CSV into JSON Lines</h3>
+        <p>Parse CSV with a header row and print one JSON object per row.</p>
+        <pre class="recipe"><code>csv_parse
+map { json_stringify }</code></pre>
+        <script type="text/plain" class="input">name,team,score
+Ann,red,42
+Bo,blue,37
+Cy,red,51
+</script>
+        <pre class="cli"><code>bytebaker run -e &#x27;csv_parse | map { json_stringify }&#x27; scores.csv</code></pre>
+        <a class="button" href="app/">Open in the app</a>
+      </article>
+        </div>
+      </section>
+
+      <section class="features">
+        <h2>What's in it</h2>
+        <ul>
+          <li><strong>Encodings</strong>: hex, base32 to base85, URL, HTML entities, quoted-printable, punycode, Morse and more.</li>
+          <li><strong>Hashing and crypto</strong>: MD5 to SHA-3 and BLAKE3, HMAC, AES, DES, ChaCha20, JWT, X.509 and keys.</li>
+          <li><strong>Data</strong>: JSON, a built-in <code>jq</code>, CSV, protobuf, compression, and typed lists and maps.</li>
+          <li><strong>Network</strong>: DNS lookups and HTTP requests, with as many in flight as you ask for.</li>
+          <li><strong>Detection</strong>: "looks like" suggestions and Magic, which finds chains of decoders.</li>
+          <li><strong>Shell work</strong>: per-line records, <code>where</code>, running totals, in-place edits and early exit.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <p>Byte Baker is free software under the MIT or Apache-2.0 license.
+        <a href="https://github.com/craftwork4498/byte-baker">Source</a> ·
+        <a href="https://crates.io/crates/byte-baker">crates.io</a> ·
+        <a href="book/">Docs</a></p>
+    </footer>
+
+    <script>
+      // "Open in the app" links carry the recipe and its sample input in a
+      // share link (#z=: raw deflate, base64url), as the app's Share button does.
+      async function shareLink(recipe, input, lines) {
+        const j = { r: recipe, i: { text: input } };
+        if (lines) j.l = true;
+        const stream = new Blob([JSON.stringify(j)]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+        const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        let bin = "";
+        for (const b of bytes) bin += String.fromCharCode(b);
+        return "app/#z=" + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      }
+      for (const ex of document.querySelectorAll(".example")) {
+        const recipe = ex.querySelector(".recipe").textContent;
+        const input = ex.querySelector(".input").textContent.replace(/<\\\//g, "</");
+        shareLink(recipe, input, ex.dataset.lines === "1").then(href => ex.querySelector("a").href = href, () => {});
+      }
+    </script>
+  </body>
+</html>

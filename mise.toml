@@ -36,11 +36,12 @@ description = "clippy on the web UI (wasm target)"
 run = "cargo clippy -p bb-web --target wasm32-unknown-unknown -- -D warnings"
 
 [tasks.site]
-description = "Build the web UI and the book into _site/, as deployed to GitHub Pages (the book at /book/)"
+description = "Build the site into _site/, as deployed to GitHub Pages: the landing page, the web UI at /app/ and the book at /book/"
 depends = ["web:build", "docs"]
 run = [
   "rm -rf _site && mkdir _site",
-  "cp -r crates/bb-web/dist/. _site/",
+  "cp -r landing/. _site/",
+  "cp -r crates/bb-web/dist _site/app",
   "cp -r docs/book/book _site/book",
   "touch _site/.nojekyll",
 ]

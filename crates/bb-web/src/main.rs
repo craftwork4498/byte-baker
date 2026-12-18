@@ -423,6 +423,14 @@ fn App() -> impl IntoView {
     );
     Effect::new(move |_| util::session_set(TAB_NET_KEY, if st.allow_net.get() { "1" } else { "0" }));
 
+    // The app keeps the address bar up to date with history.replaceState,
+    // which fires no `hashchange`, so one means a link was pasted or
+    // followed within the page. Reload so it opens like any other link
+    // (see `startup`).
+    let _ = window_event_listener(leptos::ev::hashchange, |_| {
+        let _ = window().location().reload();
+    });
+
     // Remember whether previews are shown; hiding them also goes back to the final output.
     Effect::new(move |_| {
         let show = st.show_previews.get();
@@ -472,7 +480,7 @@ fn App() -> impl IntoView {
                 <span class="tagline">"build a recipe here, run it anywhere with " <code>"bytebaker"</code></span>
                 <div class="spacer"></div>
                 // The book is deployed next to the app (see .github/workflows/pages.yml).
-                <a class="nav-link" href="./book/" target="_blank" rel="noopener"
+                <a class="nav-link" href="../book/" target="_blank" rel="noopener"
                     title="Docs: recipe language, CLI and operation reference">"Docs ↗"</a>
                 <label title="Allow dns_lookup / http_* operations">
                     <input type="checkbox" prop:checked=move || st.allow_net.get()

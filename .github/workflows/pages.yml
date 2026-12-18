@@ -1,5 +1,6 @@
 # Deploy the web UI and the book to GitHub Pages:
-#   https://<owner>.github.io/<repo>/       the web UI
+#   https://<owner>.github.io/<repo>/       the landing page (landing/)
+#   https://<owner>.github.io/<repo>/app/   the web UI
 #   https://<owner>.github.io/<repo>/book/  the docs
 #
 # Runs from release.yml after a release is published, so the site always

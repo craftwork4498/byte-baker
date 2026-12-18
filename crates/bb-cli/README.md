@@ -9,7 +9,7 @@
 over files and stdin. Byte Baker is a CyberChef-style data workbench: you build
 a recipe of typed steps, such as `from_base64`, `sha256`, `jq`, `dns_lookup`
 or `regex_extract`, with branching. You can build it by dragging steps in the
-[web UI](https://craftwork4498.github.io/byte-baker/) or write it as text,
+[web UI](https://craftwork4498.github.io/byte-baker/app/) or write it as text,
 then run it over bulk data with `bytebaker`.
 
 ```sh

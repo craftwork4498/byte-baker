@@ -10,7 +10,7 @@ run it in two places:
 
 - **In the browser.** A static web app where you drag operations into a
   recipe and see the output update as you type. On the hosted site it is
-  [one level up from these docs](../).
+  [next to these docs](../app/).
 - **On your machine.** The `bytebaker` command runs the same recipe over files,
   stdin or millions of lines, in parallel.
 

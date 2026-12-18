@@ -5,7 +5,8 @@
   </picture>
 </h1>
 
-[Try it](https://craftwork4498.github.io/byte-baker/)
+[Website](https://craftwork4498.github.io/byte-baker/)
+| [Try it](https://craftwork4498.github.io/byte-baker/app/)
 | [Docs](https://craftwork4498.github.io/byte-baker/book/)
 | [Operations](https://craftwork4498.github.io/byte-baker/book/ops/index.html)
 | [Releases](https://github.com/craftwork4498/byte-baker/releases)
@@ -14,7 +15,7 @@
 **Build a recipe visually, then run the same recipe over millions of lines.**
 
 Byte Baker is a CyberChef-style data workbench in Rust. In the
-[web app](https://craftwork4498.github.io/byte-baker/), drag typed steps such as
+[web app](https://craftwork4498.github.io/byte-baker/app/), drag typed steps such as
 `from_base64`, `regex_extract`, `jq`, `sha256` or `x509_parse` into a recipe,
 with branches and loops, and see each step's result as you go. Then export the
 recipe as a `.bbk` script and run it with the `bytebaker` CLI over files and

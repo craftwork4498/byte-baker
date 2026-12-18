@@ -51,7 +51,8 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
    arm64, statically linked with musl), macOS (arm64 and x86-64) and Windows
    (x86-64), and attaches the archives and a `SHA256SUMS` file
    (`binaries.yml`)
-4. deploys the web UI and this book to GitHub Pages (`pages.yml`), so the site
+4. deploys the landing page (`landing/`), the web UI (at `/app/`) and this
+   book (at `/book/`) to GitHub Pages (`pages.yml`), so the site
    always matches the released `bytebaker`. A recipe built in the web UI then never
    uses an operation that the `bytebaker` on crates.io doesn't have.
 

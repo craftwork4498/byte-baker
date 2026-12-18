@@ -12,7 +12,7 @@ CyberChef-style data workbench. It provides:
   and per-record variables
 
 It compiles to WebAssembly as well as native code. The same engine runs the
-[web UI](https://craftwork4498.github.io/byte-baker/) and the `bytebaker` command
+[web UI](https://craftwork4498.github.io/byte-baker/app/) and the `bytebaker` command
 (crate [`byte-baker`](https://crates.io/crates/byte-baker)).
 
 ## Example
