@@ -5,6 +5,7 @@ pub mod codecs;
 pub mod compress;
 pub mod data;
 pub mod encoding;
+pub mod formats;
 pub mod hash;
 pub mod list;
 pub mod logic;
@@ -24,6 +25,7 @@ pub static ALL: &[&[OpDef]] = &[
     hash::OPS,
     compress::OPS,
     data::OPS,
+    formats::OPS,
     list::OPS,
     math::OPS,
     logic::OPS,

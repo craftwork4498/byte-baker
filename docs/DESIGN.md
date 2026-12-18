@@ -373,6 +373,8 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `tr ' ' '\n' \| sort \| uniq -c \| sort -rn` | `bb run -e 'fields \| frequencies \| map { format("{count} {value}") }'` |
 | `find . -print0 \| xargs -0 sha256sum` | `find . -type f -print0 \| bb run -0 -f - -e 'sha256 \| format("{} {$file}")'` |
 | `xxd file` / `xxd -r` | `bb run -e to_hexdump file` / `bb run -e from_hexdump` |
+| `cut -d, -f2 data.csv` (but quote-aware) | `bb run -e 'csv_parse \| map { get("email") }' data.csv` |
+| `awk -F, '$3 > 30' data.csv` | `bb run -e 'csv_parse \| filter (get("age") \| compare(">", 30)) \| csv_format' data.csv` |
 | `comm -12 <(sort a) <(sort b)` | `bb run -s -e 'map { lines } \| intersection' a b` |
 | `jq -r 'select(.ok) \| .name'` | `bb run -le 'where jq(".ok") \| jq(".name")'` |
 | `xargs -P8 -n1 dig +short` | `bb run -j8 --allow-exec -le 'exec("dig +short {}")'` |
@@ -519,7 +521,7 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 1. State across records (`collect` covers awk's `END`, `stop` covers `q`):
    `BEGIN` blocks, accumulators (`acc_add("k")`) and range conditions
    (`between(start, end)`).
-2. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode, CSV.
+2. More ops: AES/DES, JWT decode, X.509 parsing, protobuf decode (CSV is done).
 3. Streaming mode for line-oriented recipes on huge inputs.
 4. Encoding detection, stage 2 (stage 1 is done; see "Encoding detection"
    above): a brute-force block like CyberChef's Magic that searches chains
