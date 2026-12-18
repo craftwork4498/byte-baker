@@ -46,6 +46,17 @@ pub static OPS: &[OpDef] = &[
         output: Kind::Map,
         run: Runner::Sync(protobuf_decode),
     },
+    OpDef {
+        name: "protobuf_encode",
+        category: Category::Data,
+        description: "Encode a map from field number to value as a protobuf message (JSON text is parsed first), \
+                      the reverse of protobuf_decode: integers and booleans as varints, floats as 64-bit doubles, \
+                      text and bytes length-delimited, maps as nested messages, lists as repeated fields, nulls left out.",
+        args: &[],
+        input: Kind::Any,
+        output: Kind::Bytes,
+        run: Runner::Sync(protobuf_encode),
+    },
 ];
 
 fn delimiter(a: &Args) -> Result<char> {
@@ -321,6 +332,86 @@ fn protobuf_decode(v: Value, a: &Args) -> Result<Value> {
         .map_err(|e| Error::op(format!("not a protobuf message: {e}")))
 }
 
+fn write_varint(out: &mut Vec<u8>, mut x: u64) {
+    while x >= 0x80 {
+        out.push((x as u8) | 0x80);
+        x >>= 7;
+    }
+    out.push(x as u8);
+}
+
+fn encode_message(m: &BTreeMap<String, Value>, out: &mut Vec<u8>) -> Result<()> {
+    let mut fields: Vec<(u64, &Value)> = Vec::with_capacity(m.len());
+    for (k, v) in m {
+        let n: u64 = k
+            .parse()
+            .ok()
+            .filter(|n| (1..(1 << 29)).contains(n))
+            .ok_or_else(|| Error::op(format!("protobuf field names are numbers from 1 to 536870911, got {k:?}")))?;
+        fields.push((n, v));
+    }
+    fields.sort_by_key(|(n, _)| *n);
+    for (n, v) in fields {
+        match v {
+            Value::List(items) => {
+                for item in items {
+                    encode_field(n, item, out)?;
+                }
+            }
+            v => encode_field(n, v, out)?,
+        }
+    }
+    Ok(())
+}
+
+fn encode_field(n: u64, v: &Value, out: &mut Vec<u8>) -> Result<()> {
+    let len_delimited = |out: &mut Vec<u8>, data: &[u8]| {
+        write_varint(out, n << 3 | 2);
+        write_varint(out, data.len() as u64);
+        out.extend_from_slice(data);
+    };
+    match v {
+        Value::Null => {}
+        Value::Bool(b) => {
+            write_varint(out, n << 3);
+            write_varint(out, u64::from(*b));
+        }
+        Value::Int(i) => {
+            write_varint(out, n << 3);
+            write_varint(out, *i as u64);
+        }
+        Value::Float(f) => {
+            write_varint(out, n << 3 | 1);
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        Value::Text(s) => len_delimited(out, s.as_bytes()),
+        Value::Bytes(b) => len_delimited(out, b),
+        Value::Map(m) => {
+            let mut inner = Vec::new();
+            encode_message(m, &mut inner)?;
+            len_delimited(out, &inner);
+        }
+        Value::List(_) => return Err(Error::op(format!("protobuf field {n}: a list inside a list can't be encoded"))),
+    }
+    Ok(())
+}
+
+fn protobuf_encode(v: Value, _: &Args) -> Result<Value> {
+    let m = match v {
+        Value::Map(m) => m,
+        other => match Value::from_json(
+            serde_json::from_str(&other.into_text()?)
+                .map_err(|e| Error::op(format!("expected a map or JSON object: {e}")))?,
+        ) {
+            Value::Map(m) => m,
+            other => return Err(Error::op(format!("expected a map or JSON object, got {}", other.kind()))),
+        },
+    };
+    let mut out = Vec::new();
+    encode_message(&m, &mut out)?;
+    Ok(Value::Bytes(out))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::ops::test_util::{op, try_op};
@@ -380,6 +471,26 @@ mod tests {
                 assert!(r.unwrap_err().to_string().contains("not a protobuf"), "{bad}");
             }
         }
+    }
+
+    #[test]
+    fn encodes_protobuf() {
+        let enc = |j: &str| data_encoding::HEXLOWER.encode(&op("protobuf_encode", j, &[]).into_bytes());
+        // The encoding guide's examples again, the other way.
+        assert_eq!(enc(r#"{"1": 150}"#), "089601");
+        assert_eq!(enc(r#"{"2": "testing"}"#), "120774657374696e67");
+        assert_eq!(enc(r#"{"3": {"1": 150}}"#), "1a03089601");
+        // Fields in number order (10 after 2), repeats, negatives, bools, doubles; nulls skipped.
+        let msg = r#"{"10": true, "2": [1, 2], "5": -1, "6": 1.5, "7": null}"#;
+        assert_eq!(enc(msg), "1001100228ffffffffffffffffff0131000000000000f83f5001");
+        // Round trip through protobuf_decode.
+        let v =
+            Value::from_json(serde_json::json!({"1": 150, "2": "testing", "3": {"1": [1, 2, 3], "4": "x"}, "5": -7}));
+        let back = op("protobuf_decode", op("protobuf_encode", v.clone(), &[]), &[]);
+        assert_eq!(back, v);
+        assert!(try_op("protobuf_encode", r#"{"name": 1}"#, &[]).unwrap_err().to_string().contains("numbers"));
+        assert!(try_op("protobuf_encode", r#"{"0": 1}"#, &[]).is_err());
+        assert!(try_op("protobuf_encode", "[1]", &[]).is_err());
     }
 
     #[test]
