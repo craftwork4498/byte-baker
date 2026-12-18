@@ -40,6 +40,22 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(|v, _| Ok(v.into_text()?.trim().to_string().into())),
     },
     OpDef {
+        name: "remove_whitespace",
+        category: Category::Text,
+        description: "Remove whitespace anywhere in the text, e.g. to clean up wrapped base64 or spaced-out hex. \
+                      Choose which kinds: spaces, tabs, newlines (\\n and \\r), and other Unicode whitespace \
+                      (form feed, vertical tab, no-break space, …).",
+        args: &[
+            ArgSpec::bool("spaces", true, "Remove spaces"),
+            ArgSpec::bool("tabs", true, "Remove tabs"),
+            ArgSpec::bool("newlines", true, "Remove line feeds and carriage returns"),
+            ArgSpec::bool("other", true, "Remove other whitespace (form feed, vertical tab, no-break space, …)"),
+        ],
+        input: Kind::Text,
+        output: Kind::Text,
+        run: Runner::Sync(remove_whitespace),
+    },
+    OpDef {
         name: "replace",
         category: Category::Text,
         description: "Replace matches of a pattern. Regex replacements can use $1, ${name}.",
@@ -361,6 +377,18 @@ fn substring(v: Value, a: &Args) -> Result<Value> {
     Ok(Value::Text(if start < end { chars[start..end].iter().collect() } else { String::new() }))
 }
 
+fn remove_whitespace(v: Value, a: &Args) -> Result<Value> {
+    let (spaces, tabs, newlines, other) = (a.bool("spaces"), a.bool("tabs"), a.bool("newlines"), a.bool("other"));
+    let s = v.into_text()?;
+    let drop = |c: char| match c {
+        ' ' => spaces,
+        '\t' => tabs,
+        '\n' | '\r' => newlines,
+        c => other && c.is_whitespace(),
+    };
+    Ok(Value::Text(s.chars().filter(|&c| !drop(c)).collect()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_util::op;
@@ -368,6 +396,18 @@ mod tests {
 
     fn list(items: &[&str]) -> Value {
         Value::List(items.iter().map(|s| Value::from(*s)).collect())
+    }
+
+    #[test]
+    fn remove_whitespace_by_kind() {
+        let s = "de ad\tbe\r\nef\u{a0}\u{c}00";
+        assert_eq!(op("remove_whitespace", s, &[]), Value::from("deadbeef00"));
+        let keep = |k: &'static str| [(k, Value::Bool(false))];
+        assert_eq!(op("remove_whitespace", s, &keep("spaces")), Value::from("de adbeef00"));
+        assert_eq!(op("remove_whitespace", s, &keep("tabs")), Value::from("dead\tbeef00"));
+        assert_eq!(op("remove_whitespace", s, &keep("newlines")), Value::from("deadbe\r\nef00"));
+        assert_eq!(op("remove_whitespace", s, &keep("other")), Value::from("deadbeef\u{a0}\u{c}00"));
+        assert_eq!(op("remove_whitespace", "", &[]), Value::from(""));
     }
 
     #[test]
