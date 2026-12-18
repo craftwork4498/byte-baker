@@ -12,11 +12,20 @@ const KEY_FORMATS: &[&str] = &["text", "hex", "base64"];
 const AES_ARGS: &[ArgSpec] = &[
     ArgSpec::text_req("key", "Key: 16, 24 or 32 bytes"),
     ArgSpec::choice("key_format", KEY_FORMATS, "hex", "How the key is written"),
-    ArgSpec::choice("mode", &["CBC", "ECB", "CTR", "GCM"], "CBC", "Block cipher mode"),
-    ArgSpec::text("iv", "", "IV / nonce: 16 bytes (CBC, CTR), 12 (GCM), none for ECB"),
+    ArgSpec::choice("mode", &["CBC", "ECB", "CTR", "GCM", "CFB", "OFB"], "CBC", "Block cipher mode"),
+    ArgSpec::text("iv", "", "IV / nonce: 16 bytes (CBC, CTR, CFB, OFB), 12 (GCM), none for ECB"),
     ArgSpec::choice("iv_format", KEY_FORMATS, "hex", "How the IV is written"),
     ArgSpec::choice("padding", &["pkcs7", "none"], "pkcs7", "Padding for CBC and ECB"),
     ArgSpec::text("aad", "", "Additional authenticated data for GCM"),
+    ArgSpec::choice("aad_format", KEY_FORMATS, "text", "How the aad is written"),
+];
+
+const CHACHA_ARGS: &[ArgSpec] = &[
+    ArgSpec::text_req("key", "Key: 32 bytes"),
+    ArgSpec::choice("key_format", KEY_FORMATS, "hex", "How the key is written"),
+    ArgSpec::text_req("nonce", "Nonce: 12 bytes, or 24 for XChaCha20-Poly1305"),
+    ArgSpec::choice("nonce_format", KEY_FORMATS, "hex", "How the nonce is written"),
+    ArgSpec::text("aad", "", "Additional authenticated data"),
     ArgSpec::choice("aad_format", KEY_FORMATS, "text", "How the aad is written"),
 ];
 
@@ -34,7 +43,8 @@ pub static OPS: &[OpDef] = &[
         name: "aes_encrypt",
         category: Category::Crypto,
         description: "Encrypt with AES (128, 192 or 256 bits, from the key length). CBC and ECB pad with PKCS#7 \
-                      unless padding=none; CTR uses the IV as a 128-bit big-endian counter; GCM takes a 12-byte IV \
+                      unless padding=none; CTR uses the IV as a 128-bit big-endian counter; CFB (full-block, OpenSSL's \
+                      CFB128) and OFB take any length; GCM takes a 12-byte IV \
                       and appends the 16-byte tag to the ciphertext (as OpenSSL, Go and WebCrypto do).",
         args: AES_ARGS,
         input: Kind::Bytes,
@@ -50,6 +60,26 @@ pub static OPS: &[OpDef] = &[
         input: Kind::Bytes,
         output: Kind::Bytes,
         run: Runner::Sync(|v, a| aes(v, a, false)),
+    },
+    OpDef {
+        name: "chacha20_poly1305_encrypt",
+        category: Category::Crypto,
+        description: "Encrypt with ChaCha20-Poly1305 (RFC 8439): a 32-byte key and a 12-byte nonce, or a 24-byte \
+                      nonce for XChaCha20-Poly1305. The 16-byte tag is appended to the ciphertext.",
+        args: CHACHA_ARGS,
+        input: Kind::Bytes,
+        output: Kind::Bytes,
+        run: Runner::Sync(|v, a| chacha(v, a, true)),
+    },
+    OpDef {
+        name: "chacha20_poly1305_decrypt",
+        category: Category::Crypto,
+        description: "Decrypt ChaCha20-Poly1305 or XChaCha20-Poly1305 (see chacha20_poly1305_encrypt): the input is the \
+                      ciphertext then the 16-byte tag, and decryption fails if the tag doesn't match.",
+        args: CHACHA_ARGS,
+        input: Kind::Bytes,
+        output: Kind::Bytes,
+        run: Runner::Sync(|v, a| chacha(v, a, false)),
     },
     OpDef {
         name: "des_encrypt",
@@ -232,6 +262,45 @@ fn aes(v: Value, a: &Args, enc: bool) -> Result<Value> {
             }
             buf
         }
+        "CFB" => {
+            use cipher::KeyIvInit;
+            check_len("IV", iv.len(), &[16], "AES-CFB")?;
+            let mut buf = data;
+            macro_rules! cfb {
+                ($c:ty) => {
+                    if enc {
+                        cfb_mode::Encryptor::<$c>::new_from_slices(&key, &iv)
+                            .expect("lengths checked")
+                            .encrypt(&mut buf)
+                    } else {
+                        cfb_mode::Decryptor::<$c>::new_from_slices(&key, &iv)
+                            .expect("lengths checked")
+                            .decrypt(&mut buf)
+                    }
+                };
+            }
+            match key.len() {
+                16 => cfb!(Aes128),
+                24 => cfb!(Aes192),
+                _ => cfb!(Aes256),
+            }
+            buf
+        }
+        "OFB" => {
+            use cipher::{KeyIvInit, StreamCipher};
+            check_len("IV", iv.len(), &[16], "AES-OFB")?;
+            let mut buf = data;
+            match key.len() {
+                16 => {
+                    ofb::Ofb::<Aes128>::new_from_slices(&key, &iv).expect("lengths checked").apply_keystream(&mut buf)
+                }
+                24 => {
+                    ofb::Ofb::<Aes192>::new_from_slices(&key, &iv).expect("lengths checked").apply_keystream(&mut buf)
+                }
+                _ => ofb::Ofb::<Aes256>::new_from_slices(&key, &iv).expect("lengths checked").apply_keystream(&mut buf),
+            }
+            buf
+        }
         "GCM" => {
             use aes_gcm::aead::{Aead, KeyInit, Payload};
             use aes_gcm::{AesGcm, Nonce, aead::consts::U12};
@@ -262,6 +331,32 @@ fn aes(v: Value, a: &Args, enc: bool) -> Result<Value> {
         }
     };
     Ok(Value::Bytes(out))
+}
+
+fn chacha(v: Value, a: &Args, enc: bool) -> Result<Value> {
+    use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+    use chacha20poly1305::{ChaCha20Poly1305, XChaCha20Poly1305};
+    let key = key_bytes(a, "key", "key_format")?;
+    let nonce = key_bytes(a, "nonce", "nonce_format")?;
+    let aad = key_bytes(a, "aad", "aad_format")?;
+    let data = v.into_bytes();
+    check_len("key", key.len(), &[32], "ChaCha20-Poly1305")?;
+    check_len("nonce", nonce.len(), &[12, 24], "ChaCha20-Poly1305")?;
+    let payload = Payload { msg: &data, aad: &aad };
+    let res = if nonce.len() == 12 {
+        let c = ChaCha20Poly1305::new_from_slice(&key).expect("length checked");
+        let n = chacha20poly1305::Nonce::try_from(nonce.as_slice()).expect("length checked");
+        if enc { c.encrypt(&n, payload) } else { c.decrypt(&n, payload) }
+    } else {
+        let c = XChaCha20Poly1305::new_from_slice(&key).expect("length checked");
+        let n = chacha20poly1305::XNonce::try_from(nonce.as_slice()).expect("length checked");
+        if enc { c.encrypt(&n, payload) } else { c.decrypt(&n, payload) }
+    };
+    res.map(Value::Bytes).map_err(|_| {
+        Error::op(
+            "ChaCha20-Poly1305 decryption failed: the tag doesn't match (wrong key, nonce or aad, or altered data)",
+        )
+    })
 }
 
 fn des(v: Value, a: &Args, enc: bool) -> Result<Value> {
@@ -595,6 +690,33 @@ mod tests {
         let sealed = op("aes_encrypt", hex(pt), &with_aad);
         assert!(try_op("aes_decrypt", sealed.clone(), &a).is_err());
         assert_eq!(to_hex(op("aes_decrypt", sealed, &with_aad)), pt);
+    }
+
+    #[test]
+    fn chacha20_poly1305_rfc8439() {
+        // RFC 8439 section 2.8.2.
+        let pt = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        let a = args(&[
+            ("key", "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"),
+            ("nonce", "070000004041424344454647"),
+            ("aad", "50515253c0c1c2c3c4c5c6c7"),
+            ("aad_format", "hex"),
+        ]);
+        let ct = to_hex(op("chacha20_poly1305_encrypt", pt, &a));
+        assert!(ct.starts_with("d31a8d34648e60db7b86afbc53ef7ec2"), "{ct}");
+        assert!(ct.ends_with("1ae10b594f09e26a7e902ecbd0600691"), "{ct}");
+        assert_eq!(op("chacha20_poly1305_decrypt", hex(&ct), &a).into_bytes(), pt.as_bytes());
+        let mut bad = ct.clone();
+        bad.replace_range(0..2, "00");
+        assert!(try_op("chacha20_poly1305_decrypt", hex(&bad), &a).unwrap_err().to_string().contains("tag"));
+        // XChaCha20-Poly1305 with a 24-byte nonce.
+        let x = args(&[("key", &"11".repeat(32)), ("nonce", &"22".repeat(24))]);
+        let ct = op("chacha20_poly1305_encrypt", "hi", &x);
+        assert_eq!(ct.clone().into_bytes().len(), 2 + 16);
+        assert_eq!(op("chacha20_poly1305_decrypt", ct, &x).into_bytes(), b"hi");
+        assert!(
+            try_op("chacha20_poly1305_encrypt", "x", &args(&[("key", "00"), ("nonce", &"00".repeat(12))])).is_err()
+        );
     }
 
     #[test]
