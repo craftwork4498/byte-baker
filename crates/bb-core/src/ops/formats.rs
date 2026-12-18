@@ -1,4 +1,4 @@
-//! Structured text and binary formats: CSV.
+//! Structured text and binary formats: CSV and protobuf.
 
 use std::collections::BTreeMap;
 
@@ -33,6 +33,18 @@ pub static OPS: &[OpDef] = &[
         input: Kind::Any,
         output: Kind::Text,
         run: Runner::Sync(csv_format),
+    },
+    OpDef {
+        name: "protobuf_decode",
+        category: Category::Data,
+        description: "Decode a protobuf message without its schema, into a map from field number to value \
+                      (a list when a field repeats). Varints become integers; fixed-width fields integers or floats \
+                      (`fixed`); length-delimited fields become text when they are printable, else a nested \
+                      message when they parse as one, else bytes.",
+        args: &[ArgSpec::choice("fixed", &["int", "float"], "int", "How to read 32- and 64-bit fixed fields")],
+        input: Kind::Bytes,
+        output: Kind::Map,
+        run: Runner::Sync(protobuf_decode),
     },
 ];
 
@@ -228,6 +240,87 @@ fn csv_format(v: Value, a: &Args) -> Result<Value> {
     Ok(Value::Text(out))
 }
 
+fn read_varint(b: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut out = 0u64;
+    for shift in (0..64).step_by(7) {
+        let byte = *b.get(*pos)?;
+        *pos += 1;
+        out |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// Printable text: UTF-8 with no control characters except tab and newlines.
+fn printable(b: &[u8]) -> Option<&str> {
+    let s = std::str::from_utf8(b).ok()?;
+    s.chars().all(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r')).then_some(s)
+}
+
+/// Parse a whole message, or say why not (with the byte offset).
+fn parse_message(b: &[u8], float: bool, depth: usize) -> std::result::Result<BTreeMap<String, Value>, String> {
+    let mut fields: BTreeMap<String, Value> = BTreeMap::new();
+    let mut pos = 0;
+    while pos < b.len() {
+        let at = pos;
+        let tag = read_varint(b, &mut pos).ok_or(format!("bad field tag at byte {at}"))?;
+        let (field, wire) = (tag >> 3, tag & 7);
+        if field == 0 || field > (1 << 29) - 1 {
+            return Err(format!("invalid field number {field} at byte {at}"));
+        }
+        let take = |pos: &mut usize, n: usize| -> std::result::Result<&[u8], String> {
+            let end = pos
+                .checked_add(n)
+                .filter(|&e| e <= b.len())
+                .ok_or(format!("field {field} at byte {at} runs past the end"))?;
+            let s = &b[*pos..end];
+            *pos = end;
+            Ok(s)
+        };
+        let value = match wire {
+            0 => {
+                Value::Int(read_varint(b, &mut pos).ok_or(format!("bad varint in field {field} at byte {at}"))? as i64)
+            }
+            1 => {
+                let raw = u64::from_le_bytes(take(&mut pos, 8)?.try_into().expect("8 bytes"));
+                if float { Value::Float(f64::from_bits(raw)) } else { Value::Int(raw as i64) }
+            }
+            5 => {
+                let raw = u32::from_le_bytes(take(&mut pos, 4)?.try_into().expect("4 bytes"));
+                if float { Value::Float(f64::from(f32::from_bits(raw))) } else { Value::Int(i64::from(raw)) }
+            }
+            2 => {
+                let len = read_varint(b, &mut pos).ok_or(format!("bad length in field {field} at byte {at}"))?;
+                let data = take(&mut pos, usize::try_from(len).map_err(|_| format!("field {field} is too long"))?)?;
+                if let Some(s) = printable(data) {
+                    Value::Text(s.to_string())
+                } else if let Some(m) = (depth < 32).then(|| parse_message(data, float, depth + 1).ok()).flatten() {
+                    Value::Map(m)
+                } else {
+                    Value::Bytes(data.to_vec())
+                }
+            }
+            w => return Err(format!("unsupported wire type {w} in field {field} at byte {at}")),
+        };
+        match fields.get_mut(&field.to_string()) {
+            Some(Value::List(l)) => l.push(value),
+            Some(prev) => *prev = Value::List(vec![std::mem::replace(prev, Value::Null), value]),
+            None => {
+                fields.insert(field.to_string(), value);
+            }
+        }
+    }
+    Ok(fields)
+}
+
+fn protobuf_decode(v: Value, a: &Args) -> Result<Value> {
+    parse_message(&v.into_bytes(), a.str("fixed") == "float", 0)
+        .map(Value::Map)
+        .map_err(|e| Error::op(format!("not a protobuf message: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::ops::test_util::{op, try_op};
@@ -256,6 +349,37 @@ mod tests {
         let e = try_op("csv_parse", "a\n\"open,1\n2", &[]).unwrap_err();
         assert!(e.to_string().contains("line 2"), "{e}");
         assert!(try_op("csv_parse", "a", &[("delimiter", ";;".into())]).is_err());
+    }
+
+    fn hex(s: &str) -> Value {
+        Value::Bytes(data_encoding::HEXLOWER.decode(s.replace(' ', "").as_bytes()).unwrap())
+    }
+
+    #[test]
+    fn decodes_protobuf() {
+        // From the protobuf encoding guide: Test1 { a: 150 } and Test2 { b: "testing" }.
+        assert_eq!(json(&op("protobuf_decode", hex("08 96 01"), &[])), r#"{"1":150}"#);
+        assert_eq!(json(&op("protobuf_decode", hex("12 07 74 65 73 74 69 6e 67"), &[])), r#"{"2":"testing"}"#);
+        // Test3 { c: Test1 { a: 150 } }, a repeated field, a negative int64 and fixed fields.
+        let msg = "1a 03 08 96 01  20 01 20 02 20 03  28 ff ff ff ff ff ff ff ff ff 01  31 00 00 00 00 00 00 f8 3f  3d 00 00 20 40";
+        assert_eq!(
+            json(&op("protobuf_decode", hex(msg), &[])),
+            r#"{"3":{"1":150},"4":[1,2,3],"5":-1,"6":4609434218613702656,"7":1075838976}"#
+        );
+        assert_eq!(
+            json(&op("protobuf_decode", hex(msg), &[("fixed", "float".into())])),
+            r#"{"3":{"1":150},"4":[1,2,3],"5":-1,"6":1.5,"7":2.5}"#
+        );
+        // Bytes that are neither text nor a message stay bytes.
+        assert_eq!(op("protobuf_decode", hex("0a 02 ff 00"), &[]).into_map().unwrap()["1"], hex("ff 00"));
+        for bad in ["08", "12 05 61", "0f", "00 01", ""] {
+            let r = try_op("protobuf_decode", hex(bad), &[]);
+            if bad.is_empty() {
+                assert_eq!(json(&r.unwrap().unwrap()), "{}");
+            } else {
+                assert!(r.unwrap_err().to_string().contains("not a protobuf"), "{bad}");
+            }
+        }
     }
 
     #[test]
