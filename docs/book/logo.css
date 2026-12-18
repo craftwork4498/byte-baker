@@ -1,0 +1,6 @@
+/* Show the logo that suits the current theme (light/rust are light, the rest dark). */
+.logo-title { margin-top: 0; }
+.logo-title img { max-width: 100%; height: auto; }
+.logo-for-light { display: none; }
+html.light .logo-for-light, html.rust .logo-for-light { display: inline; }
+html.light .logo-for-dark, html.rust .logo-for-dark { display: none; }

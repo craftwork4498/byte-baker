@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/craftwork4498/byte-baker/main/docs/book/src/images/byte-baker-logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/craftwork4498/byte-baker/main/docs/book/src/images/byte-baker-logo-light.svg" alt="Byte Baker" width="320">
+</picture>
+
 # byte-baker
 
 `bb` runs [Byte Baker](https://github.com/craftwork4498/byte-baker) recipes

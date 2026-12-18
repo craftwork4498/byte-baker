@@ -416,7 +416,7 @@ fn App() -> impl IntoView {
         <div class="app" class:dragging=move || st.drag.with(Option::is_some)
             on:dragend=move |_| { st.drag.set(None); st.hover_zone.set(None); }>
             <header>
-                <h1>"Byte Baker"</h1>
+                <h1><img class="logo" src="assets/logo.svg" alt="Byte Baker" width="140" height="30" /></h1>
                 <span class="tagline">"build a recipe here, run it anywhere with " <code>"bb"</code></span>
                 <div class="spacer"></div>
                 // The book is deployed next to the app (see .github/workflows/pages.yml).

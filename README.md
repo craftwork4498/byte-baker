@@ -1,4 +1,9 @@
-# Byte Baker
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/book/src/images/byte-baker-logo-dark.svg">
+    <img src="docs/book/src/images/byte-baker-logo-light.svg" alt="Byte Baker" width="420">
+  </picture>
+</h1>
 
 A CyberChef-style data workbench in Rust. Build a recipe by drag-and-drop in a
 static web app, then export it as a `.bb` script and run it over bulk data with

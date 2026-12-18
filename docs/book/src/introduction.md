@@ -1,4 +1,7 @@
-# Byte Baker
+<h1 class="logo-title">
+  <img class="logo-for-light" src="images/byte-baker-logo-light.svg" alt="Byte Baker" width="420">
+  <img class="logo-for-dark" src="images/byte-baker-logo-dark.svg" alt="Byte Baker" width="420">
+</h1>
 
 Byte Baker is a data-processing workbench in the spirit of CyberChef, written
 entirely in Rust. You build a **recipe** (a pipeline of operations such as

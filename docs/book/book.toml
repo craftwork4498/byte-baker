@@ -11,4 +11,5 @@ build-dir = "book"
 default-theme = "navy"
 preferred-dark-theme = "navy"
 additional-js = ["highlight-bb.js"]
+additional-css = ["logo.css"]
 git-repository-url = "https://github.com/craftwork4498/byte-baker"

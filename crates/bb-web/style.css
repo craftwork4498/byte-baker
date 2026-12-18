@@ -33,7 +33,8 @@ input[type=text], input[type=number], input[type=search], select, textarea {
 
 .app { display: flex; flex-direction: column; height: 100vh; }
 header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
-header h1 { margin: 0; font-size: 17px; color: var(--accent); }
+header h1 { margin: 0; font-size: 17px; color: var(--accent); line-height: 0; }
+header h1 .logo { display: block; height: 30px; width: auto; }
 .tagline { color: var(--muted); font-size: 13px; }
 .nav-link { color: var(--text); text-decoration: none; font-size: 13px; padding: 4px 14px 4px 0; border-right: 1px solid var(--border); }
 .nav-link:hover { color: var(--accent); }
