@@ -1,9 +1,9 @@
-#!/usr/bin/env -S bb run --slurp
+#!/usr/bin/env -S bytebaker run --slurp
 # Count failed SSH login attempts per username, most attempted first.
 # Reads plain or gzipped (rotated) logs, or journalctl output on stdin:
 #
-#   ./examples/ssh-usernames.bb /var/log/auth.log*
-#   journalctl -u ssh --no-pager | ./examples/ssh-usernames.bb
+#   ./examples/ssh-usernames.bbk /var/log/auth.log*
+#   journalctl -u ssh --no-pager | ./examples/ssh-usernames.bbk
 #
 # Matches sshd lines such as:
 #   sshd[812]: Failed password for root from 203.0.113.9 port 50122 ssh2

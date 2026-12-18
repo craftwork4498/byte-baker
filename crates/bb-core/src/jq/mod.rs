@@ -62,7 +62,7 @@ pub fn compile(filter: &str) -> Result<Rc<Expr>> {
 }
 
 /// Run a filter on a value, returning all of its outputs. Variables not
-/// bound by the filter are looked up in `env` (the record's bb variables).
+/// bound by the filter are looked up in `env` (the record's recipe variables).
 pub fn run(filter: &str, input: Value, env: Option<&Env>) -> Result<Vec<Value>> {
     let expr = compile(filter)?;
     let ev = eval::Eval { env, depth: Cell::new(0) };

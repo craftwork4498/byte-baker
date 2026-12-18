@@ -1,5 +1,5 @@
 //! Saved recipes: a named library in localStorage, with favourites and
-//! export/import as a JSON bundle or `.bb` files.
+//! export/import as a JSON bundle or `.bbk` files.
 
 use bb_core::{Recipe, dsl};
 use leptos::prelude::*;
@@ -73,10 +73,10 @@ impl Saved {
         if s.chars().count() > 90 { format!("{}…", s.chars().take(89).collect::<String>()) } else { s }
     }
 
-    /// The recipe as a runnable `.bb` script.
+    /// The recipe as a runnable `.bbk` script.
     pub fn script(&self) -> String {
         let lines = if self.per_line { " --lines" } else { "" };
-        let mut out = format!("#!/usr/bin/env -S bb run{lines}\n");
+        let mut out = format!("#!/usr/bin/env -S bytebaker run{lines}\n");
         for (k, v) in &self.vars {
             out.push_str(&format!("# var {k}={v}\n"));
         }
@@ -88,7 +88,7 @@ impl Saved {
         let stem: String =
             self.name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
         let stem = stem.trim_matches('-');
-        format!("{}.bb", if stem.is_empty() { "recipe" } else { stem })
+        format!("{}.bbk", if stem.is_empty() { "recipe" } else { stem })
     }
 }
 
@@ -222,7 +222,7 @@ impl Library {
         true
     }
 
-    /// Import an exported bundle or a `.bb` script. Returns how many
+    /// Import an exported bundle or a `.bbk` script. Returns how many
     /// recipes were added.
     pub fn import(&mut self, file_name: &str, text: &str, now: f64) -> Result<usize, String> {
         if text.trim_start().starts_with('{') {
@@ -400,8 +400,8 @@ pub fn LibraryPane(st: St) -> impl IntoView {
                     <button class="subtle" title="Duplicate" on:click=move |_| {
                         change(&mut |l: &mut Library| l.duplicate(&n3, now()).map(|c| format!("Copied as \u{201c}{c}\u{201d}")).ok_or_else(|| "No such recipe".into()));
                     }>"Copy"</button>
-                    <button class="subtle" title="Download as a .bb script"
-                        on:click=move |_| util::download(&s_dl.file_name(), s_dl.script().as_bytes(), "text/plain")>".bb"</button>
+                    <button class="subtle" title="Download as a .bbk script"
+                        on:click=move |_| util::download(&s_dl.file_name(), s_dl.script().as_bytes(), "text/plain")>".bbk"</button>
                     <button class="subtle danger" title="Delete" on:click=move |_| {
                         if confirm(&format!("Delete \u{201c}{n4}\u{201d}?")) {
                             change(&mut |l: &mut Library| { l.remove(&n4); Ok(format!("Deleted \u{201c}{n4}\u{201d}")) });
@@ -445,9 +445,9 @@ pub fn LibraryPane(st: St) -> impl IntoView {
                     on:click=move |_| util::download("byte-baker-recipes.json", lib.with_untracked(Library::to_json).as_bytes(), "application/json")>
                     "Export all"
                 </button>
-                <label class="button subtle" title="Add recipes from an exported file or .bb scripts">
+                <label class="button subtle" title="Add recipes from an exported file or .bbk scripts">
                     "Import…"
-                    <input type="file" accept=".json,.bb,text/plain,application/json" multiple style="display:none" on:change=import />
+                    <input type="file" accept=".json,.bbk,.bb,text/plain,application/json" multiple style="display:none" on:change=import />
                 </label>
             </div>
         </div>
@@ -546,16 +546,16 @@ mod tests {
         let mut l = Library::default();
         l.save("Find errors!", &recipe("upper"), true, vec![("host".into(), "a b".into())], 1.0).unwrap();
         let s = l.get("Find errors!").unwrap().clone();
-        assert_eq!(s.file_name(), "Find-errors.bb");
+        assert_eq!(s.file_name(), "Find-errors.bbk");
         let script = s.script();
-        assert!(script.starts_with("#!/usr/bin/env -S bb run --lines\n# var host=a b\n"), "{script}");
+        assert!(script.starts_with("#!/usr/bin/env -S bytebaker run --lines\n# var host=a b\n"), "{script}");
 
         let mut other = Library::default();
-        assert_eq!(other.import("errors.bb", &script, 2.0), Ok(1));
+        assert_eq!(other.import("errors.bbk", &script, 2.0), Ok(1));
         let got = other.get("errors").unwrap();
         assert!(got.same_content(&s.recipe, true, &s.vars));
-        assert!(other.import("bad.bb", "if {", 2.0).unwrap_err().starts_with("bad.bb: "));
-        assert_eq!(other.import(".bb", "trim", 2.0), Ok(1));
+        assert!(other.import("bad.bbk", "if {", 2.0).unwrap_err().starts_with("bad.bbk: "));
+        assert_eq!(other.import(".bbk", "trim", 2.0), Ok(1));
         assert!(other.get("Imported recipe").is_some());
     }
 

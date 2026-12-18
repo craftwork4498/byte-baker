@@ -104,7 +104,7 @@ jobs:
         run: |
           name="bb-$GITHUB_REF_NAME-x86_64-unknown-linux-gnu"
           mkdir "$name"
-          cp target/release/bb README.md LICENSE-MIT LICENSE-APACHE "$name/"
+          cp target/release/bytebaker README.md LICENSE-MIT LICENSE-APACHE "$name/"
           tar czf "$name.tar.gz" "$name"
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "$name.tar.gz"
 

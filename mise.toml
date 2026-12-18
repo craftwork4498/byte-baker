@@ -49,7 +49,7 @@ description = "Package and build every published crate as crates.io would (no up
 run = "cargo publish --dry-run --workspace"
 
 [tasks.bench]
-description = "Benchmark bb against shell pipelines: bb run vs bb build, one thread vs all (args: task names)"
+description = "Benchmark bytebaker against shell pipelines: bytebaker run vs bytebaker build, one thread vs all (args: task names)"
 run = "bash bench/run.sh"
 
 [tasks.hooks]

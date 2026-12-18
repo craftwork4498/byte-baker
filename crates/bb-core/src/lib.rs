@@ -3,7 +3,7 @@
 //! - [`Value`]: the data types passed between operations
 //! - [`registry`]: operation metadata and lookup
 //! - [`ast`]: the recipe tree (steps, if/fork/map/filter/try)
-//! - [`dsl`]: parsing and printing the `.bb` recipe language
+//! - [`dsl`]: parsing and printing the `.bbk` recipe language
 //! - [`exec`]: running a recipe against a value
 //! - [`jq`]: the jq filter language used by the `jq` operation
 //! - [`detect`]: guessing how a value is encoded (suggested decoding steps)

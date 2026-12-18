@@ -20,20 +20,20 @@ byte-baker-macros = "0.2"   # imported as bb_macros
 
 ```rust,ignore
 // src/main.rs
-bb_macros::main!("recipes/passcheck.bb");
+bb_macros::main!("recipes/passcheck.bbk");
 ```
 
-The program takes the same flags as `bb run` (every positional argument is an
-input file), uses the flags on the recipe's `#!/usr/bin/env -S bb run ...`
+The program takes the same flags as `bytebaker run` (every positional argument is an
+input file), uses the flags on the recipe's `#!/usr/bin/env -S bytebaker run ...`
 line as defaults, and shows the recipe's header comment in `--help`.
 
-`bb build recipe.bb` does all of this for you: it generates the project,
+`bytebaker build recipe.bbk` does all of this for you: it generates the project,
 builds it and copies out the binary.
 
 ## `recipe!`: a recipe as a value
 
 ```rust,ignore
-let recipe: bb_core::Recipe = bb_macros::recipe!("recipes/decode.bb");
+let recipe: bb_core::Recipe = bb_macros::recipe!("recipes/decode.bbk");
 ```
 
 ## Documentation

@@ -1,10 +1,10 @@
-#!/usr/bin/env -S bb run --lines -j 20
+#!/usr/bin/env -S bytebaker run --lines -j 20
 # Check passwords (one per line on stdin) against haveibeenpwned.com/passwords.
 # Port of github.com/mokytis/passcheck. Prints each pwned password; with
 # `-v show_count=1` prints `password:count` (the Go version's -c).
 #
-#   cat passwords.txt | ./examples/passcheck.bb
-#   cat passwords.txt | ./examples/passcheck.bb -v show_count=1
+#   cat passwords.txt | ./examples/passcheck.bbk
+#   cat passwords.txt | ./examples/passcheck.bbk -v show_count=1
 #
 # Only the first 5 hex characters of each SHA-1 leave the machine (k-anonymity).
 save("password")

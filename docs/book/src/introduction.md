@@ -11,14 +11,14 @@ run it in two places:
 - **In the browser.** A static web app where you drag operations into a
   recipe and see the output update as you type. On the hosted site it is
   [one level up from these docs](../).
-- **On your machine.** The `bb` command runs the same recipe over files,
+- **On your machine.** The `bytebaker` command runs the same recipe over files,
   stdin or millions of lines, in parallel.
 
 Both use the same engine, so a recipe behaves the same in either place. The
 recipe language is plain text:
 
-```bb
-#!/usr/bin/env -S bb run --lines
+```bbk
+#!/usr/bin/env -S bytebaker run --lines
 # Decode base64 lines; pretty-print JSON, hexdump anything else.
 from_base64
 if is_utf8 {
@@ -33,7 +33,7 @@ as a file and it becomes an executable script.
 
 Where to go next:
 
-- [Getting started](getting-started.md): install `bb` and run a first recipe.
+- [Getting started](getting-started.md): install `bytebaker` and run a first recipe.
 - [The recipe language](dsl.md): values, steps, control flow and variables.
 - [Coming from grep, sed, awk and xargs](shell-idioms.md): side-by-side translations.
 - [Operations](ops/index.md): the full reference, generated from the code.

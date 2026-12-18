@@ -14,7 +14,7 @@ pub struct Embedded {
     /// Recipe source (already validated at compile time by the macro).
     pub source: &'static str,
     /// Flags applied before the user's own, taken from the recipe's
-    /// `#!/usr/bin/env -S bb run ...` line (e.g. `--lines`, `-j 20`).
+    /// `#!/usr/bin/env -S bytebaker run ...` line (e.g. `--lines`, `-j 20`).
     pub default_args: &'static [&'static str],
 }
 
@@ -38,7 +38,7 @@ fn header(source: &str) -> Vec<&str> {
 }
 
 /// Entry point for a program with a built-in recipe: accepts the same flags
-/// as `bb run`, and every positional argument is an input.
+/// as `bytebaker run`, and every positional argument is an input.
 pub fn run_embedded(e: Embedded) -> ExitCode {
     let recipe = match dsl::parse(e.source) {
         Ok(r) => r,
@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn header_comment() {
-        let src = "#!/usr/bin/env -S bb run --lines -j 20\n# Check things.\n# More detail.\n\nupper\n";
+        let src = "#!/usr/bin/env -S bytebaker run --lines -j 20\n# Check things.\n# More detail.\n\nupper\n";
         assert_eq!(header(src), ["Check things.", "More detail."]);
     }
 }

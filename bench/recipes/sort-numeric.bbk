@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run --lines
+#!/usr/bin/env -S bytebaker run --lines
 # Sort lines numerically by a column (stable).
 # shell: sort -s -t' ' -k10,10n access.log
 # input: access.log

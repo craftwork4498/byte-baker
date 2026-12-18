@@ -37,7 +37,7 @@ repos:
         name: cargo test
         entry: mise run test
         language: system
-        files: (\.rs|\.bb|Cargo\.toml|Cargo\.lock)$|^docs/book/highlight-bb\.js$
+        files: (\.rs|\.bbk|Cargo\.toml|Cargo\.lock)$|^docs/book/highlight-bbk\.js$
         pass_filenames: false
       - id: docs
         name: mdbook build

@@ -12,10 +12,10 @@
 | [crates.io](https://crates.io/crates/byte-baker)
 
 A CyberChef-style data workbench in Rust. Build a recipe by drag-and-drop in a
-static web app, then export it as a `.bb` script and run it over bulk data with
-the `bb` CLI. Both use the same engine.
+static web app, then export it as a `.bbk` script and run it over bulk data with
+the `bytebaker` CLI. Both use the same engine.
 
-Documentation is an mdbook in `docs/book` (`mise run docs:serve`). Its operation reference is generated from the registry with `bb ops --markdown`. [docs/DESIGN.md](docs/DESIGN.md) covers the architecture.
+Documentation is an mdbook in `docs/book` (`mise run docs:serve`). Its operation reference is generated from the registry with `bytebaker ops --markdown`. [docs/DESIGN.md](docs/DESIGN.md) covers the architecture.
 
 ## Setup
 
@@ -32,30 +32,30 @@ mise run web         # dev server for the UI (hot reload)
 mise run web:build   # static site -> crates/bb-web/dist
 mise run cli -- ops  # run the CLI via cargo
 mise run docs        # build the mdbook (docs/book/book); docs:serve for live reload
-cargo install --path crates/bb-cli   # install `bb` from this checkout
+cargo install --path crates/bb-cli   # install `bytebaker` from this checkout
 mise run release:check   # package every crate as crates.io would
 ```
 
 ## CLI
 
-`bb run` takes any number of files (or stdin). It treats each file, line
+`bytebaker run` takes any number of files (or stdin). It treats each file, line
 (`-l`) or NUL-separated record (`-0`) as one record and streams it through the
 recipe in parallel, keeping output order. That makes it a typed replacement for
 many grep/sed/awk/xargs pipelines:
 
 ```sh
-bb run -le 'where contains("ERROR") | format("{$file}:{$line}:{}")' *.log   # grep -Hn
-bb run -le 'regex_extract(r"\d+")' data.txt                                 # grep -o
-bb run -i -le 'replace("foo", with="bar")' *.txt                            # sed -i
-bb run -le 'fields | format("{1} {0}")' data.txt                            # awk '{print $2,$1}'
-bb run -sle 'map { fields | get("2") } | sum' data.txt                      # awk sum
-bb run -e 'fields | frequencies | map { format("{count} {value}") }' words  # uniq -c | sort -rn
-find . -type f -print0 | bb run -0 -f - -e 'sha256 | format("{} {$file}")'  # xargs -0 sha256sum
-bb run -j8 --allow-exec -le 'exec("dig +short {}")' hosts.txt               # xargs -P8
-bb run examples/dns.bb --lines domains.txt --jsonl -j 32
-./examples/decode.bb --lines data.txt         # recipes are executable scripts
-bb ops                # list operations;  bb ops <name> to describe one
-bb run --help         # all flags and more examples
+bytebaker run -le 'where contains("ERROR") | format("{$file}:{$line}:{}")' *.log   # grep -Hn
+bytebaker run -le 'regex_extract(r"\d+")' data.txt                                 # grep -o
+bytebaker run -i -le 'replace("foo", with="bar")' *.txt                            # sed -i
+bytebaker run -le 'fields | format("{1} {0}")' data.txt                            # awk '{print $2,$1}'
+bytebaker run -sle 'map { fields | get("2") } | sum' data.txt                      # awk sum
+bytebaker run -e 'fields | frequencies | map { format("{count} {value}") }' words  # uniq -c | sort -rn
+find . -type f -print0 | bytebaker run -0 -f - -e 'sha256 | format("{} {$file}")'  # xargs -0 sha256sum
+bytebaker run -j8 --allow-exec -le 'exec("dig +short {}")' hosts.txt               # xargs -P8
+bytebaker run examples/dns.bbk --lines domains.txt --jsonl -j 32
+./examples/decode.bbk --lines data.txt         # recipes are executable scripts
+bytebaker ops                # list operations;  bytebaker ops <name> to describe one
+bytebaker run --help         # all flags and more examples
 ```
 
 Lists print one item per line (`--json` gives JSON). `where`/`skip` drop
@@ -64,7 +64,7 @@ records. `$file`, `$name`, `$line` and `$index` are set for every record. See
 
 ## DSL at a glance
 
-```bb
+```bbk
 trim
 from_base64
 if is_utf8 {
@@ -83,12 +83,12 @@ fork { branch { md5 } branch { dns_lookup(type="MX") } }
 
 ## Layout
 
-Published to crates.io as `byte-baker` (the `bb` command), `byte-baker-core` and `byte-baker-macros`. See the [Releasing](docs/book/src/releasing.md) page.
+Published to crates.io as `byte-baker` (the `bytebaker` command), `byte-baker-core` and `byte-baker-macros`. See the [Releasing](docs/book/src/releasing.md) page.
 
 | crate | purpose |
 |-------|---------|
 | `crates/bb-core` | `Value` types, op registry and ops, recipe AST, DSL parser/printer, executor (native + wasm) |
-| `crates/bb-cli`  | the `bb` binary; `bb build` compiles a recipe into a standalone program |
+| `crates/bb-cli`  | the `bytebaker` binary; `bytebaker build` compiles a recipe into a standalone program |
 | `crates/bb-macros` | `main!`/`recipe!` proc macros: recipes checked at compile time |
 | `crates/bb-web`  | Leptos CSR UI, built with trunk |
 

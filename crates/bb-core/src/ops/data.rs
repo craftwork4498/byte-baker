@@ -44,7 +44,7 @@ pub static OPS: &[OpDef] = &[
         category: Category::Data,
         description: "Run a jq filter, e.g. `.items[] | {name, id}`. JSON text is parsed first. \
                       One result is returned as is, several as a list, none as null \
-                      (so `where jq(\"select(.ok)\")` drops records). $file and other bb variables are visible. \
+                      (so `where jq(\"select(.ok)\")` drops records). $file and other recipe variables are visible. \
                       See the jq filters page for what is supported.",
         args: &[
             ArgSpec::text_req("filter", "jq filter"),

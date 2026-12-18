@@ -831,7 +831,7 @@ mod tests {
             "192.168.1.10",
             "2026-12-17",
             "1234567890",
-            "/usr/local/bin/bb",
+            "/usr/local/bin/bytebaker",
             "someone@example.com",
             "timeout=30",
             "Meet me at the usual place at 10pm",

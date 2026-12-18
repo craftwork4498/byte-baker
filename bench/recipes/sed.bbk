@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run --lines
+#!/usr/bin/env -S bytebaker run --lines
 # Replace a fixed string on every line.
 # shell: sed 's|HTTP/1.1|HTTP/2|g' access.log
 # input: access.log

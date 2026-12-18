@@ -30,17 +30,17 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   the reason behind each step; click to add the steps after the selected
   one, or at the end. The same search is available anywhere with the
   `magic` operation, and single-step guesses with `detect_encoding`:
-  `echo aGVsbG8= | bb run -e magic`.
+  `echo aGVsbG8= | bytebaker run -e magic`.
 - **Variables** (top right): values for `$name` and `{$name}`, like
-  `bb run -v name=value`. Values are text. If the recipe reads a variable
+  `bytebaker run -v name=value`. Values are text. If the recipe reads a variable
   that isn't set, the pane lists it; click it to add a row. The built-ins
   (`$file`, `$name`, `$line`, `$index`) are always set, and a variable
   can't override them, as on the command line.
 - **Input / Output** (right): type, paste, or drop a file. **per line** runs
-  the recipe once per line, like `bb run --lines`, with `$line` set. The
-  output can be shown as text (what `bb run` prints), JSON or a hexdump.
-- **Script tab**: the recipe as `.bb` text. Edit it and press Apply
-  (Ctrl+Enter) to update the visual editor, or download it to run with `bb`.
+  the recipe once per line, like `bytebaker run --lines`, with `$line` set. The
+  output can be shown as text (what `bytebaker run` prints), JSON or a hexdump.
+- **Script tab**: the recipe as `.bbk` text. Edit it and press Apply
+  (Ctrl+Enter) to update the visual editor, or download it to run with `bytebaker`.
   The example commands include your variables as `-v` flags.
 
 - **Saved tab**: your library of recipes, kept in this browser. Type a
@@ -48,10 +48,10 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   per-line setting; saving under an existing name updates it (the button
   says **Update**). Click a recipe to load it. ☆ marks a favourite, and
   favourites are listed first. Each recipe can be renamed, copied,
-  downloaded as a `.bb` script or deleted. The tab says whether the current
+  downloaded as a `.bbk` script or deleted. The tab says whether the current
   recipe is saved, and loading asks before replacing an unsaved one.
   **Export all** downloads the library as one JSON file; **Import…** takes
-  that file or `.bb` scripts, so you can move a library between browsers.
+  that file or `.bbk` scripts, so you can move a library between browsers.
   Imported recipes never overwrite yours: one with a taken name is added as
   "name (2)".
 

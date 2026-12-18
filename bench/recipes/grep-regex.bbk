@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run --lines
+#!/usr/bin/env -S bytebaker run --lines
 # Keep lines matching a regex.
 # shell: grep -E 'user(1|2)[0-9]{3} ' access.log
 # input: access.log

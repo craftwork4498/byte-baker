@@ -4,7 +4,7 @@ A recipe is a list of **steps**. Each step takes the current value and
 produces a new one. Steps are separated by newlines, `|` or `;`, and `#`
 starts a comment.
 
-```bb
+```bbk
 trim | from_base64     # same as two lines
 ```
 
@@ -36,7 +36,7 @@ text, bytes, lists and maps are false. Everything else is true.
 
 ## Arguments
 
-```bb
+```bbk
 to_hex(delimiter=":", case="upper")   # named
 split(",")                            # positional, in the order the reference lists them
 replace(r"\s+", with=" ")             # r"..." is a raw string: no escapes, handy for regexes
@@ -63,7 +63,7 @@ A **condition** is itself a small pipeline, run on a *copy* of the value.
 Its result's truthiness decides the branch, and the value itself is never
 changed by a condition:
 
-```bb
+```bbk
 if is_base64 { from_base64 }
 where not starts_with("#")
 where (fields | get("1") | compare(">", 28))     # parentheses for multi-step conditions
@@ -74,7 +74,7 @@ if $verbose { format("{$line}: {}") }            # a variable as a condition
 
 | Variable | Set by |
 |----------|--------|
-| `$file`, `$name` | the input file's path and basename (`bb run`) |
+| `$file`, `$name` | the input file's path and basename (`bytebaker run`) |
 | `$line` | line number in `--lines` / `-0` mode |
 | `$index` | record number across all inputs |
 | `$files` | the list of input files (with `--slurp`, and after `collect`) |

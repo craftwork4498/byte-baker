@@ -1,6 +1,6 @@
 [package]
 name = "byte-baker"
-description = "Byte Baker: a CyberChef-style data workbench. `bb` runs recipes over files and stdin, like a typed grep/sed/awk/jq"
+description = "Byte Baker: a CyberChef-style data workbench. `bytebaker` runs recipes over files and stdin, like a typed grep/sed/awk/jq"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,7 +17,7 @@ categories = ["command-line-utilities", "encoding", "text-processing"]
 name = "bb_cli"
 
 [[bin]]
-name = "bb"
+name = "bytebaker"
 path = "src/main.rs"
 
 [dependencies]
@@ -33,5 +33,5 @@ mimalloc = { version = "0.1", default-features = false, optional = true }
 
 [features]
 default = ["mimalloc"]
-## Use mimalloc as the global allocator (in `bb` and programs from `bb build`).
+## Use mimalloc as the global allocator (in `bytebaker` and programs from `bytebaker build`).
 mimalloc = ["dep:mimalloc"]

@@ -3,7 +3,7 @@
 #   https://<owner>.github.io/<repo>/book/  the docs
 #
 # Runs from release.yml after a release is published, so the site always
-# matches the `bb` on crates.io. Run it by hand (Actions -> Pages -> Run
+# matches the `bytebaker` on crates.io. Run it by hand (Actions -> Pages -> Run
 # workflow) to redeploy, e.g. after fixing a typo: it deploys the latest
 # release tag unless you name another one.
 #

@@ -340,7 +340,7 @@ impl Node {
 impl Recipe {
     /// Variables the recipe reads but neither sets itself (with `save`) nor
     /// gets as a built-in: the ones a caller should supply, like
-    /// `bb run -v name=value`. Found in variable arguments (`equals($x)`),
+    /// `bytebaker run -v name=value`. Found in variable arguments (`equals($x)`),
     /// `{$x}` in templates and `$x` in jq filters or any other text argument.
     pub fn free_variables(&self) -> BTreeSet<String> {
         fn scan_text(s: &str, out: &mut BTreeSet<String>) {
@@ -377,7 +377,7 @@ impl Recipe {
         }
         let (mut read, mut saved) = (BTreeSet::new(), BTreeSet::new());
         walk(&self.steps, &mut read, &mut saved);
-        // jq's own `$ENV` and `$__loc__` aren't bb variables.
+        // jq's own `$ENV` and `$__loc__` aren't recipe variables.
         read.retain(|v| !saved.contains(v) && !BUILTIN_VARS.contains(&v.as_str()) && v != "ENV" && v != "__loc__");
         read
     }

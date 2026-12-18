@@ -231,7 +231,7 @@ impl Value {
         }
     }
 
-    /// Render for line-oriented output (what `bb run` prints): a list prints one
+    /// Render for line-oriented output (what `bytebaker run` prints): a list prints one
     /// item per `sep`; text and bytes are raw; anything else is compact JSON.
     pub fn render_record(&self, sep: &[u8]) -> Vec<u8> {
         match self {

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run
+#!/usr/bin/env -S bytebaker run
 # URL per line -> "<status> <url>"
 trim
 fork {

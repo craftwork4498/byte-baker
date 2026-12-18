@@ -110,7 +110,7 @@ impl Input {
         }
     }
 
-    /// Lines as `bb run --lines` would read them.
+    /// Lines as `bytebaker run --lines` would read them.
     fn records(&self) -> Vec<Value> {
         let bytes = self.bytes();
         let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
@@ -162,9 +162,9 @@ pub struct St {
     pub tab: RwSignal<Tab>,
     pub allow_net: RwSignal<bool>,
     pub auto_run: RwSignal<bool>,
-    /// Run the recipe once per input line, like `bb run --lines`.
+    /// Run the recipe once per input line, like `bytebaker run --lines`.
     pub per_line: RwSignal<bool>,
-    /// Run-wide variables, like `bb run -v name=value`.
+    /// Run-wide variables, like `bytebaker run -v name=value`.
     pub vars: RwSignal<vars::Vars>,
     /// The top-level step whose value the Output pane shows (None: the final output).
     pub selected: RwSignal<Option<usize>>,
@@ -220,7 +220,7 @@ impl St {
             let file: std::rc::Rc<str> = name.into();
             // Kept across lines (and into the steps after `collect`) by the stateful ops.
             let state = bb_core::State::default();
-            // Built-ins, then the pane's variables, exactly as `bb run` layers them.
+            // Built-ins, then the pane's variables, exactly as `bytebaker run` layers them.
             let vars = |line: Option<usize>| {
                 let meta = bb_core::RecordMeta { file: file.clone(), line, index: line.unwrap_or(1) };
                 bb_core::Env::for_record(meta, globals.clone(), &state)
@@ -268,7 +268,7 @@ impl St {
                             }
                             e
                         });
-                        // Printed as `bb run --lines` prints its one result.
+                        // Printed as `bytebaker run --lines` prints its one result.
                         let result = result.map(|v| {
                             v.map(|v| {
                                 let mut out = v.render_record(b"\n");
@@ -469,7 +469,7 @@ fn App() -> impl IntoView {
             on:dragend=move |_| { st.drag.set(None); st.hover_zone.set(None); }>
             <header>
                 <h1><img class="logo" src="assets/logo.svg" alt="Byte Baker" width="140" height="30" /></h1>
-                <span class="tagline">"build a recipe here, run it anywhere with " <code>"bb"</code></span>
+                <span class="tagline">"build a recipe here, run it anywhere with " <code>"bytebaker"</code></span>
                 <div class="spacer"></div>
                 // The book is deployed next to the app (see .github/workflows/pages.yml).
                 <a class="nav-link" href="./book/" target="_blank" rel="noopener"

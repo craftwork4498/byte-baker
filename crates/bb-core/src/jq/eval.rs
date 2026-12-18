@@ -154,7 +154,7 @@ impl Vars {
 const MAX_DEPTH: usize = 2000;
 
 pub struct Eval<'a> {
-    /// The record's bb variables (`$file`, `$line`, `save`d values),
+    /// The record's recipe variables (`$file`, `$line`, `save`d values),
     /// visible to the filter when not shadowed by jq variables.
     pub env: Option<&'a Env>,
     pub depth: std::cell::Cell<usize>,

@@ -1,6 +1,6 @@
 [book]
 title = "Byte Baker"
-description = "Build data-processing recipes in the browser, run them anywhere with bb"
+description = "Build data-processing recipes in the browser, run them anywhere with bytebaker"
 language = "en"
 src = "src"
 
@@ -10,6 +10,6 @@ build-dir = "book"
 [output.html]
 default-theme = "navy"
 preferred-dark-theme = "navy"
-additional-js = ["highlight-bb.js"]
+additional-js = ["highlight-bbk.js"]
 additional-css = ["logo.css"]
 git-repository-url = "https://github.com/craftwork4498/byte-baker"

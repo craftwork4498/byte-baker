@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run --lines
+#!/usr/bin/env -S bytebaker run --lines
 # Total bytes per status code: awk aggregation | sort -n.
 # shell: awk '{b[$9] += $10} END {for (s in b) print s, b[s]}' access.log | sort -n
 # input: access.log

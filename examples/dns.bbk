@@ -1,6 +1,6 @@
-#!/usr/bin/env -S bb run
+#!/usr/bin/env -S bytebaker run
 # One domain per line in, one JSON summary per line out:
-#   ./examples/dns.bb --lines domains.txt
+#   ./examples/dns.bbk --lines domains.txt
 trim
 fork {
   branch {}

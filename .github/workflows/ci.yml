@@ -55,7 +55,7 @@ jobs:
 
   # Build the site so a change that breaks it fails CI. It is deployed only
   # by releases (release.yml) or by hand (pages.yml), so the web UI never
-  # offers operations the released `bb` doesn't have.
+  # offers operations the released `bytebaker` doesn't have.
   site:
     name: Build site
     runs-on: ubuntu-latest

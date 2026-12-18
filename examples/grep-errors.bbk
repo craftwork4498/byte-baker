@@ -1,5 +1,5 @@
-#!/usr/bin/env -S bb run
+#!/usr/bin/env -S bytebaker run
 # grep -Hn for error/fatal lines, case-insensitive:
-#   ./examples/grep-errors.bb --lines *.log
+#   ./examples/grep-errors.bbk --lines *.log
 where matches("(?i)\\b(error|fatal)\\b")
 format("{$file}:{$line}: {}")

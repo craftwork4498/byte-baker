@@ -109,7 +109,7 @@ impl RecordMeta {
 
 /// Per-record variables: values set with `save("name")` (or by the host),
 /// then the record's [`RecordMeta`] built-ins, then run-wide globals
-/// (e.g. `bb run -v name=value`). Read with `$name` / `{$name}`.
+/// (e.g. `bytebaker run -v name=value`). Read with `$name` / `{$name}`.
 ///
 /// Creating one per record costs a single allocation; built-ins are only
 /// materialised when read. `map` items and `fork` branches get a copy of the

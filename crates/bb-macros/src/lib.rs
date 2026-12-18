@@ -5,12 +5,12 @@
 //! Paths are relative to the crate's `Cargo.toml` (`CARGO_MANIFEST_DIR`).
 //!
 //! ```ignore
-//! // A standalone program that behaves like `bb run passcheck.bb`
+//! // A standalone program that behaves like `bytebaker run passcheck.bbk`
 //! // (needs `bb-cli` as a dependency):
-//! bb_macros::main!("passcheck.bb");
+//! bb_macros::main!("passcheck.bbk");
 //!
 //! // A recipe as a value, to run with bb_core (needs `bb-core`):
-//! let recipe: bb_core::Recipe = bb_macros::recipe!("decode.bb");
+//! let recipe: bb_core::Recipe = bb_macros::recipe!("decode.bbk");
 //! ```
 
 use std::path::PathBuf;
@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use proc_macro::{TokenStream, TokenTree};
 
 /// Generate `fn main` for a program with a built-in recipe. It accepts the
-/// same flags as `bb run` (every positional argument is an input), uses the
-/// flags in the recipe's `#!... bb run <flags>` line as defaults, and takes
+/// same flags as `bytebaker run` (every positional argument is an input), uses the
+/// flags in the recipe's `#!... bytebaker run <flags>` line as defaults, and takes
 /// its `--help` text from the recipe's header comment.
 #[proc_macro]
 pub fn main(input: TokenStream) -> TokenStream {
@@ -65,7 +65,7 @@ fn expand(input: TokenStream, generate: impl FnOnce(&PathBuf, &str, &str) -> Str
 fn string_literal(input: TokenStream) -> Result<String, String> {
     let mut tokens = input.into_iter();
     let (Some(TokenTree::Literal(lit)), None) = (tokens.next(), tokens.next()) else {
-        return Err("expected a single string literal: the path of a .bb recipe".into());
+        return Err("expected a single string literal: the path of a .bbk recipe".into());
     };
     let s = lit.to_string();
     if let Some(raw) = s.strip_prefix('r') {
@@ -80,7 +80,7 @@ fn string_literal(input: TokenStream) -> Result<String, String> {
     s.strip_prefix('"')
         .and_then(|i| i.strip_suffix('"'))
         .map(|i| i.replace("\\\\", "\\").replace("\\\"", "\""))
-        .ok_or_else(|| "expected a string literal: the path of a .bb recipe".into())
+        .ok_or_else(|| "expected a string literal: the path of a .bbk recipe".into())
 }
 
 fn compile_error(msg: &str) -> TokenStream {

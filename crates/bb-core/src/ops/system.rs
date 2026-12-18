@@ -82,12 +82,12 @@ fn exec(v: Value, a: Args, ctx: Ctx) -> LocalBoxFuture<'static, Result<Value>> {
 
     Box::pin(async move {
         if !ctx.allow_exec() {
-            return Err(Error::op("exec is disabled; pass --allow-exec to bb run to enable it"));
+            return Err(Error::op("exec is disabled; pass --allow-exec to bytebaker run to enable it"));
         }
         let input = v.into_bytes();
         let mut cmd = if a.bool("shell") {
             let mut c = tokio::process::Command::new("sh");
-            c.arg("-c").arg(a.str("command")).arg("bb").arg(String::from_utf8_lossy(&input).into_owned());
+            c.arg("-c").arg(a.str("command")).arg("bytebaker").arg(String::from_utf8_lossy(&input).into_owned());
             c
         } else {
             let as_value = Value::Bytes(input.clone());
@@ -144,7 +144,7 @@ fn finish(out: std::io::Result<std::process::Output>, a: &Args) -> Result<Value>
 
 #[cfg(target_arch = "wasm32")]
 fn exec(_: Value, _: Args, _: Ctx) -> LocalBoxFuture<'static, Result<Value>> {
-    Box::pin(async { Err(Error::op("exec is only available in the bb CLI")) })
+    Box::pin(async { Err(Error::op("exec is only available in the bytebaker CLI")) })
 }
 
 #[cfg(test)]

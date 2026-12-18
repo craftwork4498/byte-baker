@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run --lines
+#!/usr/bin/env -S bytebaker run --lines
 # Sum a column.
 # shell: awk '{s += $10} END {print s}' access.log
 # input: access.log

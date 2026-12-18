@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run
+#!/usr/bin/env -S bytebaker run
 # Decode base64 blobs: pretty-print JSON, show text as-is, hexdump binary.
 trim
 from_base64

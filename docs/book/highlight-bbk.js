@@ -1,10 +1,10 @@
-// Syntax highlighting for Byte Baker recipes (```bb code blocks).
+// Syntax highlighting for Byte Baker recipes (```bytebaker code blocks).
 // mdbook bundles highlight.js 10 and highlights blocks before this script
-// runs, so register the language and then highlight the bb blocks again.
+// runs, so register the language and then highlight the recipe blocks again.
 (function () {
     if (typeof hljs === 'undefined') return;
 
-    hljs.registerLanguage('bb', function (hljs) {
+    hljs.registerLanguage('bbk', function (hljs) {
         // `{}` and `{$var}` placeholders inside format strings.
         var PLACEHOLDER = { className: 'subst', begin: /\{\$?[A-Za-z_0-9]*\}/ };
         // Keep in sync with bb_core::dsl::KEYWORDS (plus `not`).
@@ -44,8 +44,8 @@
         };
     });
 
-    document.querySelectorAll('code.language-bb').forEach(function (block) {
-        // Undo the first (failed) pass, then highlight as bb.
+    document.querySelectorAll('code.language-bbk').forEach(function (block) {
+        // Undo the first (failed) pass, then highlight as bytebaker.
         block.textContent = block.textContent;
         hljs.highlightBlock(block);
         block.classList.add('hljs');

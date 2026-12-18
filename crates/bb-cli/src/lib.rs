@@ -1,13 +1,13 @@
-//! `bb`: run Byte Baker recipes over files and stdin.
+//! `bytebaker`: run Byte Baker recipes over files and stdin.
 //!
 //! The binary is a thin wrapper around [`main`]. [`run_embedded`] runs a
-//! recipe compiled into a standalone program (see `bb build` and the
+//! recipe compiled into a standalone program (see `bytebaker build` and the
 //! `bb-macros` crate).
 //!
 //! With the default `mimalloc` feature, this crate sets mimalloc as the
 //! global allocator.
 
-/// Records are read on one thread and freed on another when `bb run` uses
+/// Records are read on one thread and freed on another when `bytebaker run` uses
 /// worker threads; mimalloc handles that several times faster than glibc's
 /// malloc. Turn off the `mimalloc` feature to keep the system allocator.
 #[cfg(feature = "mimalloc")]
@@ -32,7 +32,7 @@ use bb_core::{Category, Recipe, Value, dsl, registry};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "bb", version, about = "Byte Baker: run data-processing recipes")]
+#[command(name = "bytebaker", version, about = "Byte Baker: run data-processing recipes")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -68,34 +68,34 @@ enum Cmd {
     Build(build::BuildArgs),
 }
 
-const BUILD_HELP: &str = r#"The program takes the same flags as `bb run` (every positional argument is an
-input), uses the flags on the recipe's `#!/usr/bin/env -S bb run ...` line as
+const BUILD_HELP: &str = r#"The program takes the same flags as `bytebaker run` (every positional argument is an
+input), uses the flags on the recipe's `#!/usr/bin/env -S bytebaker run ...` line as
 defaults, and shows the recipe's header comment in --help. `--print-recipe`
 prints the recipe it was built from.
 
 Example:
-  bb build examples/passcheck.bb && ./passcheck -j 16 wordlist.txt"#;
+  bytebaker build examples/passcheck.bbk && ./passcheck -j 16 wordlist.txt"#;
 
 const RUN_EXAMPLES: &str = r#"Variables: $file, $name (basename), $line, $index; $files with --slurp; $error in catch.
 Lists print one item per line (use --json for JSON).
 
 Examples:
-  grep -n ERROR *.log      bb run -le 'where contains("ERROR") | format("{$file}:{$line}:{}")' *.log
-  grep -o '[0-9.]+'        bb run -le 'regex_extract(r"\d+(\.\d+)?")' data.txt
-  sed -i 's/foo/bar/g'     bb run -i -le 'replace("foo", with="bar")' *.txt
-  awk '{print $2, $1}'     bb run -le 'fields | format("{1} {0}")' data.txt
-  awk '{s+=$3} END{print s}'  bb run -sle 'map { fields | get("2") } | sum' data.txt
+  grep -n ERROR *.log      bytebaker run -le 'where contains("ERROR") | format("{$file}:{$line}:{}")' *.log
+  grep -o '[0-9.]+'        bytebaker run -le 'regex_extract(r"\d+(\.\d+)?")' data.txt
+  sed -i 's/foo/bar/g'     bytebaker run -i -le 'replace("foo", with="bar")' *.txt
+  awk '{print $2, $1}'     bytebaker run -le 'fields | format("{1} {0}")' data.txt
+  awk '{s+=$3} END{print s}'  bytebaker run -sle 'map { fields | get("2") } | sum' data.txt
   tr ' ' '\n' | sort | uniq -c | sort -rn
-                           bb run -e 'fields | frequencies | map { format("{count} {value}") }' words.txt
-  find . -name '*.gz' -print0 | bb run -0 -f - -e 'gunzip | sha256 | format("{} {$file}")'
-  xargs -P8 dig +short     bb run -j8 --allow-exec -le 'exec("dig +short {}")' hosts.txt"#;
+                           bytebaker run -e 'fields | frequencies | map { format("{count} {value}") }' words.txt
+  find . -name '*.gz' -print0 | bytebaker run -0 -f - -e 'gunzip | sha256 | format("{} {$file}")'
+  xargs -P8 dig +short     bytebaker run -j8 --allow-exec -le 'exec("dig +short {}")' hosts.txt"#;
 
 pub(crate) fn load_recipe(path: &Path) -> Result<Recipe> {
     let src = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     dsl::parse(&src).map_err(|d| anyhow::anyhow!("{}:{d}", path.display()))
 }
 
-/// Entry point of the `bb` binary.
+/// Entry point of the `bytebaker` binary.
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
     let res = match cli.cmd {
@@ -108,7 +108,7 @@ pub fn main() -> ExitCode {
     match res {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("bb: {e:#}");
+            eprintln!("bytebaker: {e:#}");
             ExitCode::FAILURE
         }
     }

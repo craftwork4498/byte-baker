@@ -1,4 +1,4 @@
-//! `bb run`: stream records from files/stdin through a recipe.
+//! `bytebaker run`: stream records from files/stdin through a recipe.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{IsTerminal, Write};
@@ -264,7 +264,7 @@ impl Iterator for SyncSource {
 impl SyncSource {
     /// Whether the next record can be read without waiting on the OS. When it
     /// can't, the parallel reader hands over what it has, so slow streams
-    /// (`tail -f | bb run ...`) aren't held back waiting for a full batch.
+    /// (`tail -f | bytebaker run ...`) aren't held back waiting for a full batch.
     fn has_buffered(&self) -> bool {
         self.cur.as_ref().is_some_and(|(_, _, r, _)| !r.buffer().is_empty())
     }
@@ -455,7 +455,7 @@ impl Out {
             self.failed += 1;
             self.failed_files[r.file_idx] = true;
             self.sink.flush()?;
-            eprintln!("bb: {e}");
+            eprintln!("bytebaker: {e}");
             if !self.keep_going {
                 return Ok(Some(ExitCode::FAILURE));
             }
@@ -820,7 +820,7 @@ pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
             }
             if a.in_place {
                 if *failed {
-                    eprintln!("bb: {}: not modified because some records failed", path.display());
+                    eprintln!("bytebaker: {}: not modified because some records failed", path.display());
                 } else {
                     write_in_place(path, &data, a.backup.as_deref())?;
                 }

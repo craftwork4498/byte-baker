@@ -50,7 +50,7 @@ pub fn InputPane(st: St) -> impl IntoView {
                         </button>
                     }
                 }))}
-                <label class="toggle" title="Run the recipe once per line, like bb run --lines ($line is set)">
+                <label class="toggle" title="Run the recipe once per line, like bytebaker run --lines ($line is set)">
                     <input type="checkbox" prop:checked=move || st.per_line.get()
                         on:change=move |ev| st.per_line.set(event_target_checked(&ev)) />
                     " per line"
@@ -80,7 +80,7 @@ pub fn InputPane(st: St) -> impl IntoView {
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
-    /// As `bb run` prints it (lists one item per line), maps pretty-printed.
+    /// As `bytebaker run` prints it (lists one item per line), maps pretty-printed.
     Auto,
     Json,
     Hex,
@@ -254,7 +254,7 @@ pub fn OutputPane(st: St) -> impl IntoView {
                     "json" => View::Json,
                     _ => View::Auto,
                 })>
-                    <option value="auto" title="As bb run prints it">"text"</option>
+                    <option value="auto" title="As bytebaker run prints it">"text"</option>
                     <option value="json">"json"</option>
                     <option value="hex">"hexdump"</option>
                 </select>
@@ -287,7 +287,7 @@ pub fn OutputPane(st: St) -> impl IntoView {
                             }.into_any()
                         }
                         Ok(None) => view! {
-                            <pre class="io muted">"(record dropped by where/skip: bb run prints nothing for it)"</pre>
+                            <pre class="io muted">"(record dropped by where/skip: bytebaker run prints nothing for it)"</pre>
                         }.into_any(),
                         Ok(Some(v)) => view! { <pre class="io">{render(v, m)}</pre> }.into_any(),
                     },
@@ -322,7 +322,7 @@ fn render(v: &Value, mode: View) -> String {
     }
 }
 
-/// What `bb run` would print, except maps and scalars are pretty-printed JSON.
+/// What `bytebaker run` would print, except maps and scalars are pretty-printed JSON.
 fn render_auto(v: &Value) -> Vec<u8> {
     match v {
         Value::List(_) | Value::Text(_) | Value::Bytes(_) => v.render_record(b"\n"),
@@ -344,18 +344,18 @@ pub fn ScriptPane(st: St) -> impl IntoView {
         }
         Err(d) => error.set(Some(d.to_string())),
     };
-    let script_file = move || format!("#!/usr/bin/env -S bb run\n{}", text.get_untracked());
+    let script_file = move || format!("#!/usr/bin/env -S bytebaker run\n{}", text.get_untracked());
     view! {
         <div class="script">
             <p class="hint">
-                "This is the recipe as a " <code>".bb"</code> " script. Edit it and press Apply, or save it and run it locally:"
+                "This is the recipe as a " <code>".bbk"</code> " script. Edit it and press Apply, or save it and run it locally:"
             </p>
             <pre class="cmd">{move || {
                 let v = st.vars.with(crate::vars::Vars::cli_flags);
                 if st.per_line.get() {
-                    format!("bb run recipe.bb{v} --lines input.txt more.txt\ncat input.txt | bb run recipe.bb{v} --lines\nbb run recipe.bb{v} -i --lines *.txt      # edit files in place")
+                    format!("bytebaker run recipe.bbk{v} --lines input.txt more.txt\ncat input.txt | bytebaker run recipe.bbk{v} --lines\nbytebaker run recipe.bbk{v} -i --lines *.txt      # edit files in place")
                 } else {
-                    format!("bb run recipe.bb{v} input.bin\nbb run recipe.bb{v} *.bin --jsonl\ncat data | bb run recipe.bb{v}")
+                    format!("bytebaker run recipe.bbk{v} input.bin\nbytebaker run recipe.bbk{v} *.bin --jsonl\ncat data | bytebaker run recipe.bbk{v}")
                 }
             }}</pre>
             <textarea class="code" spellcheck="false" prop:value=move || text.get()
@@ -367,8 +367,8 @@ pub fn ScriptPane(st: St) -> impl IntoView {
             <div class="row">
                 <button on:click=move |_| apply() disabled=move || !dirty.get()>"Apply (Ctrl+Enter)"</button>
                 <button class="subtle" on:click=move |_| util::copy_to_clipboard(&text.get_untracked())>"Copy"</button>
-                <button class="subtle" on:click=move |_| util::download("recipe.bb", script_file().as_bytes(), "text/plain")>
-                    "Download recipe.bb"
+                <button class="subtle" on:click=move |_| util::download("recipe.bbk", script_file().as_bytes(), "text/plain")>
+                    "Download recipe.bbk"
                 </button>
                 <button class="subtle" on:click=move |_| { st.tab.set(Tab::Recipe); }>"Back to editor"</button>
             </div>

@@ -2,11 +2,11 @@ use bb_core::{Ctx, Value};
 
 #[test]
 fn recipe_macro_embeds_a_validated_recipe() {
-    let recipe: bb_core::Recipe = bb_macros::recipe!("../../examples/decode.bb");
+    let recipe: bb_core::Recipe = bb_macros::recipe!("../../examples/decode.bbk");
     assert!(!recipe.steps.is_empty());
     let out = futures_lite_block_on(bb_core::run(&recipe, Value::from("/w=="), &Ctx::new(false)));
     assert_eq!(out.unwrap(), Some(Value::from("ff")));
-    let raw: bb_core::Recipe = bb_macros::recipe!(r"../../examples/grep-errors.bb");
+    let raw: bb_core::Recipe = bb_macros::recipe!(r"../../examples/grep-errors.bbk");
     assert_eq!(raw.steps.len(), 2);
 }
 

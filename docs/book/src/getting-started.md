@@ -7,22 +7,25 @@ with the wasm target, trunk and mdbook):
 
 ```sh
 mise install
-cargo install --path crates/bb-cli     # installs `bb`
+cargo install --path crates/bb-cli     # installs `bytebaker`
 ```
+
+The command is `bytebaker`. For something shorter, add an alias such as
+`alias bb=bytebaker`, unless you use Babashka, which installs its own `bb`.
 
 ## A first recipe
 
 Steps are separated by newlines or `|`. Use `-e` to give a recipe inline:
 
 ```sh
-$ echo aGVsbG8gd29ybGQ= | bb run -e 'from_base64 | upper'
+$ echo aGVsbG8gd29ybGQ= | bytebaker run -e 'from_base64 | upper'
 HELLO WORLD
 ```
 
 Use `-l` (`--lines`) to treat every line as a separate record:
 
 ```sh
-$ printf 'one\ntwo\n' | bb run -le 'sha256 | substring(end=12)'
+$ printf 'one\ntwo\n' | bytebaker run -le 'sha256 | substring(end=12)'
 7692c3ad3540
 3fc4ccfe7458
 ```
@@ -30,14 +33,14 @@ $ printf 'one\ntwo\n' | bb run -le 'sha256 | substring(end=12)'
 Save a recipe to a file, give it a shebang line, and run it directly:
 
 ```sh
-$ cat > shout.bb <<'BB'
-#!/usr/bin/env -S bb run --lines
+$ cat > shout.bbk <<'BB'
+#!/usr/bin/env -S bytebaker run --lines
 trim
 where not equals("")
 upper
 BB
-$ chmod +x shout.bb
-$ printf 'hi\n\nthere\n' | ./shout.bb
+$ chmod +x shout.bbk
+$ printf 'hi\n\nthere\n' | ./shout.bbk
 HI
 THERE
 ```
@@ -45,9 +48,9 @@ THERE
 ## Exploring operations
 
 ```sh
-bb ops               # every operation, by category
-bb ops replace       # arguments and defaults for one operation
-bb run --help        # all flags, with shell-equivalent examples
+bytebaker ops               # every operation, by category
+bytebaker ops replace       # arguments and defaults for one operation
+bytebaker run --help        # all flags, with shell-equivalent examples
 ```
 
 The same information is in the [operation reference](ops/index.md).
@@ -60,4 +63,4 @@ mise run web:build   # static site in crates/bb-web/dist
 ```
 
 Build a recipe in the UI, then open the **Script** tab to copy it or
-download it as `recipe.bb`.
+download it as `recipe.bbk`.

@@ -7,12 +7,12 @@ CyberChef-style data workbench. It provides:
   text, bytes, list and map, with safe conversions between them
 - the operation registry (encodings, hashes, compression, text, lists, math,
   jq filters, DNS and HTTP)
-- the recipe language: a parser and printer for `.bb` files
+- the recipe language: a parser and printer for `.bbk` files
 - an executor with branching (`if`, `fork`, `map`, `filter`, `try`, `where`)
   and per-record variables
 
 It compiles to WebAssembly as well as native code. The same engine runs the
-[web UI](https://craftwork4498.github.io/byte-baker/) and the `bb` command
+[web UI](https://craftwork4498.github.io/byte-baker/) and the `bytebaker` command
 (crate [`byte-baker`](https://crates.io/crates/byte-baker)).
 
 ## Example

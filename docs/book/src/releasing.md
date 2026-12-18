@@ -7,7 +7,7 @@ was already taken. Code still uses the `bb_*` library names.
 | Directory | Package on crates.io | Library name |
 |-----------|----------------------|--------------|
 | `crates/bb-core` | `byte-baker-core` | `bb_core` |
-| `crates/bb-cli` | `byte-baker` (installs the `bb` command) | `bb_cli` |
+| `crates/bb-cli` | `byte-baker` (installs the `bytebaker` command) | `bb_cli` |
 | `crates/bb-macros` | `byte-baker-macros` | `bb_macros` |
 | `crates/bb-web` | not published | |
 
@@ -47,10 +47,10 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
    publishing dry run
 2. publishes the three crates in dependency order, skipping any whose version
    is already on crates.io
-3. creates a GitHub release with a Linux `bb` binary attached
+3. creates a GitHub release with a Linux `bytebaker` binary attached
 4. deploys the web UI and this book to GitHub Pages (`pages.yml`), so the site
-   always matches the released `bb`. A recipe built in the web UI then never
-   uses an operation that the `bb` on crates.io doesn't have.
+   always matches the released `bytebaker`. A recipe built in the web UI then never
+   uses an operation that the `bytebaker` on crates.io doesn't have.
 
 CI builds the site on every push to `main` and every pull request, but
 doesn't deploy it. To redeploy without a release (say, after fixing a typo in
@@ -95,9 +95,9 @@ crates that already exist, so the first release is published by hand:
    published, skips that step, and creates the GitHub release.
 6. Optionally, delete the API token from step 1.
 
-## `bb build` and published crates
+## `bytebaker build` and published crates
 
-`bb build` compiles recipes against the bb source tree it was built from. When
-`bb` was installed from crates.io there is no source tree, so it uses the
+`bytebaker build` compiles recipes against the Byte Baker source tree it was built from. When
+`bytebaker` was installed from crates.io there is no source tree, so it uses the
 published `byte-baker` and `byte-baker-macros` crates at exactly its own
 version instead. `--source DIR` or `BB_SOURCE` points it at a checkout.

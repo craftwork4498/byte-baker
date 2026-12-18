@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run --lines
+#!/usr/bin/env -S bytebaker run --lines
 # Replace every run of digits.
 # shell: sed -E 's/[0-9]+/N/g' access.log
 # input: access.log

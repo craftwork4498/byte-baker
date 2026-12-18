@@ -17,14 +17,14 @@ The classic pipeline for "which usernames are attackers trying?" is:
   | sort | uniq -c | sort -rn
 ```
 
-As a recipe ([`examples/ssh-usernames.bb`](examples.md#ssh-login-attempts)):
+As a recipe ([`examples/ssh-usernames.bbk`](examples.md#ssh-login-attempts)):
 
-```bb
-{{#include ../../../examples/ssh-usernames.bb}}
+```bbk
+{{#include ../../../examples/ssh-usernames.bbk}}
 ```
 
 ```sh
-$ ./examples/ssh-usernames.bb /var/log/auth.log*
+$ ./examples/ssh-usernames.bbk /var/log/auth.log*
 3	root
 2	admin (invalid user)
 1	oracle (invalid user)
@@ -51,5 +51,5 @@ records one at a time, in input order, so the state is always up to date.
 To work on all records at once, put a `collect` step where awk would start
 its `END` block; totals kept with `acc_add` can be read there with
 `acc_get`. To finish early, use `-m N` (stop after N outputs, like `head` or
-`grep -m`) or the `stop` op (like sed's `q`); either way bb stops reading its
+`grep -m`) or the `stop` op (like sed's `q`); either way bytebaker stops reading its
 input, so it works on endless streams such as `tail -f`.

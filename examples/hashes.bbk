@@ -1,5 +1,5 @@
-#!/usr/bin/env -S bb run
-# Fingerprint files: bb run examples/hashes.bb --jsonl *.bin
+#!/usr/bin/env -S bytebaker run
+# Fingerprint files: bytebaker run examples/hashes.bbk --jsonl *.bin
 fork {
   branch { md5 }
   branch { sha1 }

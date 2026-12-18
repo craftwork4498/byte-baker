@@ -1,4 +1,4 @@
-//! The variables pane: run-wide values for `$name`, like `bb run -v name=value`.
+//! The variables pane: run-wide values for `$name`, like `bytebaker run -v name=value`.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -25,7 +25,7 @@ pub struct Vars {
     next_id: u64,
 }
 
-/// Same rule as `bb run -v`.
+/// Same rule as `bytebaker run -v`.
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
@@ -132,7 +132,7 @@ pub fn VarsPane(st: St) -> impl IntoView {
                     }
                 }}</span>
                 <span class="spacer"></span>
-                <button class="subtle" title="Add a variable (like bb run -v name=value)"
+                <button class="subtle" title="Add a variable (like bytebaker run -v name=value)"
                     on:click=move |_| add(String::new())>"+ Add"</button>
             </div>
             <Show when=move || open.get()>
@@ -173,7 +173,7 @@ pub fn VarsPane(st: St) -> impl IntoView {
                             st.vars.with(|v| v.rows.is_empty()).then(|| view! {
                                 <div class="hint">
                                     "Values for " <code>"$name"</code> " and " <code>"{$name}"</code>
-                                    " in the recipe, like " <code>"bb run -v name=value"</code>
+                                    " in the recipe, like " <code>"bytebaker run -v name=value"</code>
                                     ". Built-ins: " <code>"$file $name $line $index"</code> "."
                                 </div>
                             }.into_any())

@@ -1,8 +1,8 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-fn bb(args: &[&str], stdin: &[u8]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))
+fn bytebaker(args: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bytebaker"))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -10,7 +10,7 @@ fn bb(args: &[&str], stdin: &[u8]) -> Output {
         .spawn()
         .unwrap();
     // Feed stdin from another thread while this one reads the output, so a
-    // big input and a big output can't block each other. bb may exit before
+    // big input and a big output can't block each other. bytebaker may exit before
     // reading it all (-m, stop), so a closed pipe is fine.
     let mut pipe = child.stdin.take().unwrap();
     let data = stdin.to_vec();
@@ -29,27 +29,27 @@ fn stdout(o: &Output) -> String {
 
 #[test]
 fn inline_stdin() {
-    let o = bb(&["run", "-e", "from_base64 | upper"], b"aGVsbG8=\n");
+    let o = bytebaker(&["run", "-e", "from_base64 | upper"], b"aGVsbG8=\n");
     assert!(o.status.success());
     assert_eq!(o.stdout, b"HELLO\n");
 }
 
 #[test]
 fn bytes_output_is_raw() {
-    let o = bb(&["run", "-e", "from_hex"], b"00ff");
+    let o = bytebaker(&["run", "-e", "from_hex"], b"00ff");
     assert_eq!(o.stdout, [0x00, 0xff]);
 }
 
 #[test]
 fn lines_mode() {
-    let o = bb(&["run", "--lines", "-e", "to_hex"], b"a\nbc\n");
+    let o = bytebaker(&["run", "--lines", "-e", "to_hex"], b"a\nbc\n");
     assert_eq!(stdout(&o), "61\n6263\n");
 }
 
 #[test]
 fn example_recipe_file() {
-    let recipe = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/decode.bb");
-    let o = bb(&["run", recipe, "--lines"], b"eyJhIjoxfQ==\n/w==\n");
+    let recipe = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/decode.bbk");
+    let o = bytebaker(&["run", recipe, "--lines"], b"eyJhIjoxfQ==\n/w==\n");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(stdout(&o), "{\n  \"a\": 1\n}\nff\n");
 }
@@ -59,16 +59,16 @@ fn all_examples_parse() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
-        let o = bb(&["check", path.to_str().unwrap()], b"");
+        let o = bytebaker(&["check", path.to_str().unwrap()], b"");
         assert!(o.status.success(), "{}: {}", path.display(), String::from_utf8_lossy(&o.stderr));
     }
 }
 
 #[test]
 fn errors_and_keep_going() {
-    let o = bb(&["run", "--lines", "-e", "from_hex"], b"zz\n41\n");
+    let o = bytebaker(&["run", "--lines", "-e", "from_hex"], b"zz\n41\n");
     assert_eq!(o.status.code(), Some(1));
-    let o = bb(&["run", "--lines", "-k", "-e", "from_hex"], b"zz\n41\n");
+    let o = bytebaker(&["run", "--lines", "-k", "-e", "from_hex"], b"zz\n41\n");
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(o.stdout, b"A\n");
     assert!(String::from_utf8_lossy(&o.stderr).contains("<stdin>:1"));
@@ -76,13 +76,13 @@ fn errors_and_keep_going() {
 
 #[test]
 fn jsonl() {
-    let o = bb(&["run", "--lines", "--jsonl", "-e", "length"], b"abc\n");
+    let o = bytebaker(&["run", "--lines", "--jsonl", "-e", "length"], b"abc\n");
     assert_eq!(stdout(&o), "{\"input\":\"abc\",\"line\":1,\"output\":3,\"source\":\"<stdin>\"}\n");
 }
 
 #[test]
 fn parse_error_has_position() {
-    let o = bb(&["run", "-e", "trim\nto_hexx"], b"");
+    let o = bytebaker(&["run", "-e", "trim\nto_hexx"], b"");
     assert!(!o.status.success());
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("-e:2:1: unknown operation `to_hexx` (did you mean `to_hex`?)"), "{err}");
@@ -90,7 +90,7 @@ fn parse_error_has_position() {
 
 #[test]
 fn no_net() {
-    let o = bb(&["run", "--no-net", "-e", "dns_lookup"], b"example.com");
+    let o = bytebaker(&["run", "--no-net", "-e", "dns_lookup"], b"example.com");
     assert!(String::from_utf8_lossy(&o.stderr).contains("network operations are disabled"));
 }
 
@@ -107,7 +107,7 @@ fn grep_like_with_vars() {
     let b = d.join("b.log");
     std::fs::write(&a, "ok\nERROR x\n").unwrap();
     std::fs::write(&b, "ERROR y\n").unwrap();
-    let o = bb(
+    let o = bytebaker(
         &[
             "run",
             "-le",
@@ -122,15 +122,15 @@ fn grep_like_with_vars() {
 
 #[test]
 fn lists_print_one_per_line() {
-    let o = bb(&["run", "-le", r"regex_extract(r'\d+')".replace('\'', "\"").as_str()], b"a1b22\nnone\n");
+    let o = bytebaker(&["run", "-le", r"regex_extract(r'\d+')".replace('\'', "\"").as_str()], b"a1b22\nnone\n");
     assert_eq!(stdout(&o), "1\n22\n\n");
-    let o = bb(&["run", "--json", "-le", "fields"], b"a b\n");
+    let o = bytebaker(&["run", "--json", "-le", "fields"], b"a b\n");
     assert_eq!(stdout(&o), "[\"a\",\"b\"]\n");
 }
 
 #[test]
 fn slurp_aggregates() {
-    let o = bb(&["run", "-sle", r#"map { fields | get("1") } | sum"#], b"a 1\nb 2.5\n");
+    let o = bytebaker(&["run", "-sle", r#"map { fields | get("1") } | sum"#], b"a 1\nb 2.5\n");
     assert_eq!(stdout(&o), "3.5\n");
 }
 
@@ -140,7 +140,7 @@ fn null_separated_and_files_from() {
     let f = d.join("x.txt");
     std::fs::write(&f, "hello").unwrap();
     let list = format!("{}\0", f.display());
-    let o = bb(&["run", "-0", "-f", "-", "-e", "upper"], list.as_bytes());
+    let o = bytebaker(&["run", "-0", "-f", "-", "-e", "upper"], list.as_bytes());
     assert_eq!(o.stdout, b"HELLO\0");
 }
 
@@ -149,7 +149,7 @@ fn in_place_edit() {
     let d = tmpdir();
     let f = d.join("edit.txt");
     std::fs::write(&f, "foo\nkeep\nfoo bar\n").unwrap();
-    let o = bb(
+    let o = bytebaker(
         &[
             "run",
             "-i",
@@ -165,16 +165,16 @@ fn in_place_edit() {
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "X\nX bar\n");
     assert_eq!(std::fs::read_to_string(d.join("edit.txt.orig")).unwrap(), "foo\nkeep\nfoo bar\n");
     // a failing record leaves the file untouched
-    let o = bb(&["run", "-i", "-k", "-le", "from_hex", f.to_str().unwrap()], b"");
+    let o = bytebaker(&["run", "-i", "-k", "-le", "from_hex", f.to_str().unwrap()], b"");
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "X\nX bar\n");
 }
 
 #[test]
 fn exec_requires_flag() {
-    let o = bb(&["run", "-le", r#"exec("echo [{}]")"#], b"a\n");
+    let o = bytebaker(&["run", "-le", r#"exec("echo [{}]")"#], b"a\n");
     assert!(!o.status.success());
-    let o = bb(&["run", "--allow-exec", "-le", r#"exec("echo [{}]")"#], b"a\nb\n");
+    let o = bytebaker(&["run", "--allow-exec", "-le", r#"exec("echo [{}]")"#], b"a\nb\n");
     assert_eq!(stdout(&o), "[a]\n[b]\n");
 }
 
@@ -186,7 +186,7 @@ fn map_with_exec_is_bounded_by_jobs() {
     let d = dir.display();
     let cmd = format!(r#"touch {d}/$1; sleep 0.2; ls {d} | wc -l; rm {d}/$1"#);
     let recipe = format!(r#"lines | map {{ exec("{cmd}", shell=true) }} | join(",")"#);
-    let o = bb(&["run", "--allow-exec", "-j", "2", "-e", &recipe], b"a\nb\nc\nd\ne\nf");
+    let o = bytebaker(&["run", "--allow-exec", "-j", "2", "-e", &recipe], b"a\nb\nc\nd\ne\nf");
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let counts: Vec<usize> = stdout(&o).trim().split(',').map(|n| n.trim().parse().unwrap()).collect();
@@ -202,14 +202,14 @@ fn collect_runs_the_rest_once_on_all_results() {
         | aggregate(by="0", value="1") | map { format("{key}={value}") }"#;
     let want = "k1=4167500\nk2=4169167\n";
     for t in ["1", "4"] {
-        let o = bb(&["run", "-l", "-t", t, "-e", recipe], input.as_bytes());
+        let o = bytebaker(&["run", "-l", "-t", t, "-e", recipe], input.as_bytes());
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(stdout(&o), want, "-t {t}");
     }
     // Same answer as --slurp with the per-record part in a map.
     let slurp = r#"map { fields | where not (get("0") | equals("k0")) }
         | aggregate(by="0", value="1") | map { format("{key}={value}") }"#;
-    assert_eq!(stdout(&bb(&["run", "-sl", "-e", slurp], input.as_bytes())), want);
+    assert_eq!(stdout(&bytebaker(&["run", "-sl", "-e", slurp], input.as_bytes())), want);
 }
 
 #[test]
@@ -221,18 +221,18 @@ fn collect_over_files_and_single_values() {
     std::fs::write(&b, "yz").unwrap();
     let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
     // Each file is a record; after collect, $files lists the inputs.
-    let o = bb(&["run", "-e", r#"length | collect | sum | format("{} bytes in {$files}")"#, a, b], b"");
+    let o = bytebaker(&["run", "-e", r#"length | collect | sum | format("{} bytes in {$files}")"#, a, b], b"");
     assert_eq!(stdout(&o), format!("3 bytes in [\"{a}\",\"{b}\"]\n"));
     // A single value becomes a one-item list.
-    let o = bb(&["run", "-e", "upper | collect | count"], b"hi");
+    let o = bytebaker(&["run", "-e", "upper | collect | count"], b"hi");
     assert_eq!(stdout(&o), "1\n");
     // Dropped records are left out.
-    let o = bb(&["run", "-le", "where contains(\"a\") | collect | count"], b"a\nb\nca\n");
+    let o = bytebaker(&["run", "-le", "where contains(\"a\") | collect | count"], b"a\nb\nca\n");
     assert_eq!(stdout(&o), "2\n");
     // Options that don't fit are refused.
-    let o = bb(&["run", "-sle", "collect"], b"a\n");
+    let o = bytebaker(&["run", "-sle", "collect"], b"a\n");
     assert!(!o.status.success());
-    let o = bb(&["run", "-i", "-e", "collect", a], b"");
+    let o = bytebaker(&["run", "-i", "-e", "collect", a], b"");
     assert!(!o.status.success());
     assert_eq!(std::fs::read_to_string(a).unwrap(), "x");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -241,11 +241,11 @@ fn collect_over_files_and_single_values() {
 #[test]
 fn collect_with_failing_records() {
     // Without -k the run stops at the first failure and prints nothing.
-    let o = bb(&["run", "-le", "from_hex | collect | count"], b"61\nzz\n62\n");
+    let o = bytebaker(&["run", "-le", "from_hex | collect | count"], b"61\nzz\n62\n");
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(stdout(&o), "");
     // With -k the rest still runs on the records that succeeded.
-    let o = bb(&["run", "-k", "-le", "from_hex | collect | count"], b"61\nzz\n62\n");
+    let o = bytebaker(&["run", "-k", "-le", "from_hex | collect | count"], b"61\nzz\n62\n");
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(stdout(&o), "2\n");
 }
@@ -256,16 +256,21 @@ fn stop_ends_the_run_after_the_record() {
     let want: String = (1..=50_000).map(|i| format!("{i}\n")).collect();
     for t in ["1", "4"] {
         // Kept: like sed 50q.
-        let o = bb(&["run", "-t", t, "-le", r#"if ($line | compare(">=", 50000)) { stop }"#], input.as_bytes());
+        let o = bytebaker(&["run", "-t", t, "-le", r#"if ($line | compare(">=", 50000)) { stop }"#], input.as_bytes());
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(stdout(&o), want, "-t {t}");
         // Dropped too: like sed 50001Q.
-        let o = bb(&["run", "-t", t, "-le", r#"if ($line | compare(">", 50000)) { stop | skip }"#], input.as_bytes());
+        let o = bytebaker(
+            &["run", "-t", t, "-le", r#"if ($line | compare(">", 50000)) { stop | skip }"#],
+            input.as_bytes(),
+        );
         assert_eq!(stdout(&o), want, "-t {t}");
     }
     // Inside map, and before collect: the rest still runs on what was gathered.
-    let o =
-        bb(&["run", "-le", r#"lines | map { if equals("3") { stop } } | first | collect | count"#], input.as_bytes());
+    let o = bytebaker(
+        &["run", "-le", r#"lines | map { if equals("3") { stop } } | first | collect | count"#],
+        input.as_bytes(),
+    );
     assert_eq!(stdout(&o), "3\n");
 }
 
@@ -273,23 +278,23 @@ fn stop_ends_the_run_after_the_record() {
 fn max_count_stops_after_n_outputs() {
     let input: String = (1..=100_000).map(|i| format!("{i}\n")).collect();
     for t in ["1", "4"] {
-        let o = bb(&["run", "-t", t, "-m", "3", "-le", r#"where ends_with("7")"#], input.as_bytes());
+        let o = bytebaker(&["run", "-t", t, "-m", "3", "-le", r#"where ends_with("7")"#], input.as_bytes());
         assert_eq!(stdout(&o), "7\n17\n27\n", "-t {t}");
         // Records, not lines: a record printing a list counts once.
-        let o = bb(&["run", "-t", t, "-m", "2", "-le", r#"const("a\nb")"#], input.as_bytes());
+        let o = bytebaker(&["run", "-t", t, "-m", "2", "-le", r#"const("a\nb")"#], input.as_bytes());
         assert_eq!(stdout(&o), "a\nb\na\nb\n", "-t {t}");
     }
-    let o = bb(&["run", "-m", "1000", "-le", "collect | count"], input.as_bytes());
+    let o = bytebaker(&["run", "-m", "1000", "-le", "collect | count"], input.as_bytes());
     assert_eq!(stdout(&o), "1000\n");
-    assert!(!bb(&["run", "-m", "0", "-le", "upper"], b"a\n").status.success());
+    assert!(!bytebaker(&["run", "-m", "0", "-le", "upper"], b"a\n").status.success());
 }
 
 #[test]
 fn early_exit_does_not_wait_for_the_rest_of_the_input() {
-    // stdin stays open, like `tail -f`: bb must exit on its own.
+    // stdin stays open, like `tail -f`: bytebaker must exit on its own.
     for args in [&["-m", "2"][..], &["-e", r#"if ($line | compare(">=", 2)) { stop }"#][..]] {
         for t in ["1", "4"] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bb"));
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bytebaker"));
             cmd.args(["run", "-l", "-t", t]).args(args);
             if !args.contains(&"-e") {
                 cmd.args(["-e", "upper"]);
@@ -300,7 +305,7 @@ fn early_exit_does_not_wait_for_the_rest_of_the_input() {
             stdin.flush().unwrap();
             let start = std::time::Instant::now();
             while child.try_wait().unwrap().is_none() {
-                assert!(start.elapsed() < std::time::Duration::from_secs(10), "bb {args:?} -t {t} kept reading");
+                assert!(start.elapsed() < std::time::Duration::from_secs(10), "bytebaker {args:?} -t {t} kept reading");
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             let o = child.wait_with_output().unwrap();
@@ -321,7 +326,7 @@ fn stop_with_in_place_leaves_unread_files_alone() {
     }
     let mut args = vec!["run", "-i", "-t", "1", "-le", r#"upper | if ($name | equals("b.txt")) { stop }"#];
     args.extend(files.iter().map(|f| f.to_str().unwrap()));
-    assert!(bb(&args, b"").status.success());
+    assert!(bytebaker(&args, b"").status.success());
     let read = |i: usize| std::fs::read_to_string(&files[i]).unwrap();
     // a fully, b up to the stop (like sed -i 1q), c never read.
     assert_eq!((read(0).as_str(), read(1).as_str(), read(2).as_str()), ("X\nY\n", "X\n", "x\ny\n"));
@@ -331,7 +336,7 @@ fn stop_with_in_place_leaves_unread_files_alone() {
 #[test]
 fn closed_pipe_is_not_an_error() {
     let input: Vec<u8> = (0..200_000).map(|i| format!("{i}\n")).collect::<String>().into_bytes();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bytebaker"))
         .args(["run", "-le", "upper"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -351,7 +356,7 @@ fn closed_pipe_is_not_an_error() {
 #[test]
 fn markdown_reference_matches_book_summary() {
     let d = tmpdir().join("ops-md");
-    let o = bb(&["ops", "--markdown", d.to_str().unwrap()], b"");
+    let o = bytebaker(&["ops", "--markdown", d.to_str().unwrap()], b"");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let summary =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/book/src/SUMMARY.md")).unwrap();
@@ -369,11 +374,11 @@ fn markdown_reference_matches_book_summary() {
 #[test]
 fn build_rejects_bad_recipe_before_cargo() {
     let dir = tmpdir();
-    let recipe = dir.join("bad.bb");
+    let recipe = dir.join("bad.bbk");
     std::fs::write(&recipe, "upper\n| no_such_op\n").unwrap();
-    let o = bb(&["build", recipe.to_str().unwrap()], b"");
+    let o = bytebaker(&["build", recipe.to_str().unwrap()], b"");
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("bad.bb:2:3: unknown operation"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("bad.bbk:2:3: unknown operation"));
 }
 
 /// Compiles a real program with cargo: slow, so run with `--ignored`.
@@ -381,10 +386,11 @@ fn build_rejects_bad_recipe_before_cargo() {
 #[ignore]
 fn build_standalone_program() {
     let dir = tmpdir();
-    let recipe = dir.join("shout.bb");
-    std::fs::write(&recipe, "#!/usr/bin/env -S bb run --lines\n# Shout each line.\nupper | format(\"{}!\")\n").unwrap();
+    let recipe = dir.join("shout.bbk");
+    std::fs::write(&recipe, "#!/usr/bin/env -S bytebaker run --lines\n# Shout each line.\nupper | format(\"{}!\")\n")
+        .unwrap();
     let exe = dir.join("shout");
-    let o = bb(&["build", "--debug", "-q", recipe.to_str().unwrap(), "-o", exe.to_str().unwrap()], b"");
+    let o = bytebaker(&["build", "--debug", "-q", recipe.to_str().unwrap(), "-o", exe.to_str().unwrap()], b"");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 
     let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
@@ -399,7 +405,7 @@ fn build_standalone_program() {
 /// The mdbook's highlight.js language hard-codes the DSL keywords.
 #[test]
 fn book_highlighter_knows_all_keywords() {
-    let js = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/book/highlight-bb.js")).unwrap();
+    let js = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/book/highlight-bbk.js")).unwrap();
     let line = js.lines().find(|l| l.contains("var KEYWORDS")).unwrap();
     let words: Vec<&str> = line.split('\'').nth(1).unwrap().split(' ').collect();
     let mut expected: Vec<&str> = bb_core::dsl::KEYWORDS.to_vec();
@@ -410,11 +416,12 @@ fn book_highlighter_knows_all_keywords() {
 #[test]
 fn jq_filters_jsonl_records() {
     let input = b"{\"lvl\":\"error\",\"msg\":\"disk\"}\n{\"lvl\":\"info\",\"msg\":\"ok\"}\n{\"lvl\":\"error\",\"msg\":\"oom\"}\n";
-    let o = bb(&["run", "-l", "-e", r##"where jq(r#".lvl == "error""#) | jq(r#""\($line): \(.msg)""#)"##], input);
+    let o =
+        bytebaker(&["run", "-l", "-e", r##"where jq(r#".lvl == "error""#) | jq(r#""\($line): \(.msg)""#)"##], input);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(stdout(&o), "1: disk\n3: oom\n");
     // Several results print one per line; a map's lists combine with `add`.
-    let o = bb(&["run", "-e", r#"jq("add")"#], br#"{"a":[1,2],"b":[3]}"#);
+    let o = bytebaker(&["run", "-e", r#"jq("add")"#], br#"{"a":[1,2],"b":[3]}"#);
     assert_eq!(stdout(&o), "1\n2\n3\n");
 }
 
@@ -452,7 +459,7 @@ fn threads_match_single_threaded_output() {
         let run = |threads: &str| {
             let mut full = vec!["run", "-t", threads];
             full.extend(&args);
-            bb(&full, b"")
+            bytebaker(&full, b"")
         };
         let one = run("1");
         assert!(!one.stdout.is_empty(), "{args:?}");
@@ -469,7 +476,7 @@ fn threads_match_single_threaded_output() {
 fn threads_stream_records_as_they_arrive() {
     // Batching must not hold back a record while the input is idle.
     use std::io::BufRead;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bytebaker"))
         .args(["run", "-t", "4", "--line-buffered", "--lines", "-e", "upper"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -497,7 +504,7 @@ fn state_carries_across_records_in_order() {
     let input: String = (1..=50_000).map(|i| format!("{}\n", i % 7)).collect();
     for t in ["0", "4"] {
         // A running total: the last line is the sum of all.
-        let o = bb(&["run", "-l", "-t", t, "-e", "acc_add(\"s\")"], input.as_bytes());
+        let o = bytebaker(&["run", "-l", "-t", t, "-e", "acc_add(\"s\")"], input.as_bytes());
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let totals: Vec<i64> = stdout(&o).lines().map(|l| l.parse().unwrap()).collect();
         assert_eq!(totals.len(), 50_000);
@@ -505,7 +512,7 @@ fn state_carries_across_records_in_order() {
         assert_eq!(*totals.last().unwrap(), (1..=50_000).map(|i| i % 7).sum::<i64>());
         // First sightings in input order.
         assert_eq!(
-            stdout(&bb(&["run", "-l", "-t", t, "-e", "where first_time"], input.as_bytes())),
+            stdout(&bytebaker(&["run", "-l", "-t", t, "-e", "where first_time"], input.as_bytes())),
             "1\n2\n3\n4\n5\n6\n0\n"
         );
     }
@@ -515,13 +522,14 @@ fn state_carries_across_records_in_order() {
 fn ranges_uniq_headers_and_totals_after_collect() {
     let log = "x\nSTART\na\na\nb\nSTOP\ny\nSTART\nc\n";
     assert_eq!(
-        stdout(&bb(&["run", "-le", "where between(\"^START\", \"^STOP\")"], log.as_bytes())),
+        stdout(&bytebaker(&["run", "-le", "where between(\"^START\", \"^STOP\")"], log.as_bytes())),
         "START\na\na\nb\nSTOP\nSTART\nc\n"
     );
-    assert_eq!(stdout(&bb(&["run", "-le", "where changed"], b"a\na\nb\nb\na\n")), "a\nb\na\n");
-    assert_eq!(stdout(&bb(&["run", "-le", "if once { prepend(\"n\\n\") }"], b"1\n2\n")), "n\n1\n2\n");
+    assert_eq!(stdout(&bytebaker(&["run", "-le", "where changed"], b"a\na\nb\nb\na\n")), "a\nb\na\n");
+    assert_eq!(stdout(&bytebaker(&["run", "-le", "if once { prepend(\"n\\n\") }"], b"1\n2\n")), "n\n1\n2\n");
     // A total kept per record is visible after collect.
-    let o = bb(&["run", "-le", "length | acc_add(\"bytes\") | skip | collect | acc_get(\"bytes\")"], b"ab\ncde\n");
+    let o =
+        bytebaker(&["run", "-le", "length | acc_add(\"bytes\") | skip | collect | acc_get(\"bytes\")"], b"ab\ncde\n");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(stdout(&o), "5\n");
 }

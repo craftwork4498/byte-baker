@@ -3,7 +3,7 @@
 The `jq` operation runs a [jq](https://jqlang.org)-style filter, so you can
 pull data out of JSON without chaining many `get` and `map` steps:
 
-```bb
+```bbk
 jq(".users[] | select(.age > 30) | {name, email}")
 ```
 
@@ -17,7 +17,7 @@ A jq filter can produce any number of results:
 | Results | `jq` returns |
 |---------|--------------|
 | one | that value |
-| several | a list (which `bb` prints one item per line, like `jq -r`) |
+| several | a list (which `bytebaker` prints one item per line, like `jq -r`) |
 | none | `null` |
 
 Pass `all=true` to always get a list.
@@ -26,7 +26,7 @@ Because no results gives `null`, and `null` is false, `where jq(...)` keeps
 only the records the filter matches. Over JSON Lines:
 
 ```sh
-bb run -l -e 'where jq(r#".level == "error""#) | jq(r#""\(.host): \(.msg)""#)' app.jsonl
+bytebaker run -l -e 'where jq(r#".level == "error""#) | jq(r#""\(.host): \(.msg)""#)' app.jsonl
 ```
 
 Text results print without quotes, and maps and lists print as JSON. Add
@@ -37,12 +37,12 @@ Filters often contain double quotes. Write them as `r#"..."#` raw strings
 
 ## Variables
 
-The record's bb variables are visible in the filter when jq doesn't bind the
+The record's recipe variables are visible in the filter when jq doesn't bind the
 same name: `$file`, `$name`, `$line`, `$index`, `-v name=value` and values
 stored with `save`.
 
 ```sh
-bb run -l -e 'jq("{file: $name, line: $line, id}") | json_stringify' *.jsonl
+bytebaker run -l -e 'jq("{file: $name, line: $line, id}") | json_stringify' *.jsonl
 ```
 
 `$ENV` and `env` are deliberately not available, so a recipe from someone
@@ -75,14 +75,14 @@ Builtins:
 
 ## Differences from jq
 
-- **Key order.** Maps in bb are ordered by key, so object keys always come out
+- **Key order.** Maps in bytebaker are ordered by key, so object keys always come out
   sorted, as with `jq -S`. Results that depend on insertion order (`keys_unsorted`,
   `to_entries`, `.[]` over an object) follow sorted order instead.
 - **Not supported:** `def`, `label`/`break`, `input`/`inputs`, `$ENV`/`env`,
   `getpath` on streams, `tostream`, date functions, `limit`-style laziness (every
   expression is evaluated eagerly), SQL-style builtins and `$__loc__`.
 - **Truthiness.** Inside a filter, jq's rules apply: only `false` and `null`
-  are false. The value `jq` returns is then judged by bb's rules, where `0`
+  are false. The value `jq` returns is then judged by Byte Baker's rules, where `0`
   and `""` are false too.
 - **Bytes.** jq has no bytes type, so bytes are decoded as UTF-8 (invalid
   sequences become U+FFFD).
@@ -91,7 +91,7 @@ Builtins:
 
 Several ways to turn `{"a": [1, 2], "b": [3]}` into `[1, 2, 3]`:
 
-```bb
+```bbk
 jq("add")                # + concatenates lists
 jq("[.[][]]")            # every item of every list
 json_parse | values | flatten

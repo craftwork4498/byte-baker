@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bb run --lines
+#!/usr/bin/env -S bytebaker run --lines
 # Print just the matching parts, one per line.
 # shell: grep -oE 'user[0-9]+' access.log
 # input: access.log

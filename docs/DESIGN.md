@@ -3,7 +3,7 @@
 Byte Baker is a data-transformation workbench in the spirit of CyberChef, written
 entirely in Rust. Users build a *recipe* (a pipeline of operations, with branching)
 in a static web UI, then export it as a small script that runs over bulk data on
-their own machine with the `bb` CLI. The same engine runs in both places.
+their own machine with the `bytebaker` CLI. The same engine runs in both places.
 
 ## Goals
 
@@ -37,10 +37,10 @@ byte-baker/
 ├── mise.toml            # toolchain (rust + wasm target, trunk) and tasks
 ├── Cargo.toml           # workspace
 ├── docs/DESIGN.md
-├── examples/            # sample .bb recipes
+├── examples/            # sample .bbk recipes
 └── crates/
     ├── bb-core/         # byte-baker-core: Value, Op registry, ops, recipe AST, DSL, executor
-    ├── bb-cli/          # byte-baker: `bb` binary (also a library: embedded-recipe runner)
+    ├── bb-cli/          # byte-baker: `bytebaker` binary (also a library: embedded-recipe runner)
     ├── bb-macros/       # byte-baker-macros: main!/recipe!, recipes checked at compile time
     └── bb-web/          # Leptos CSR app (trunk), not published
 ```
@@ -52,7 +52,7 @@ publishes them in dependency order using crates.io Trusted Publishing, then
 attaches a Linux binary to a GitHub release and deploys GitHub Pages
 (`pages.yml`: the web UI at `/`, the book at `/book/`, built by `mise run
 site`). Pages deploys only from release tags (or by hand, defaulting to the
-latest tag). That way the web UI never offers operations the crates.io `bb`
+latest tag). That way the web UI never offers operations the crates.io `bytebaker`
 lacks, and exported recipes always run. CI (`ci.yml`) only builds the site.
 Actions are pinned to commit SHAs (Dependabot updates them), and release/Pages
 jobs use no build caches. See
@@ -128,7 +128,7 @@ enum Runner {
 ```
 
 - Ops are registered in a static `Registry` (a `BTreeMap` keyed by name). The UI
-  palette and `bb ops` are both generated from this metadata, so docs and UI never
+  palette and `bytebaker ops` are both generated from this metadata, so docs and UI never
   drift.
 - `Args` holds named `Value`s, already checked and filled with defaults before the
   op runs. Ops read them with typed helpers (`args.str("delimiter")`).
@@ -144,7 +144,7 @@ enum Runner {
   stream isn't held back). Workers run and render whole batches, joining
   plain outputs into one buffer, and the main thread writes batches back in
   order. A bounded permit channel caps the batches in flight, so memory stays
-  flat. The `bb` binary uses mimalloc (a default feature of `bb-cli`): with
+  flat. The `bytebaker` binary uses mimalloc (a default feature of `bb-cli`): with
   glibc malloc, freeing on one thread what another allocated made 12 threads
   *slower* than one.
 
@@ -240,12 +240,12 @@ link restores all of it, including the input; inflating is capped at 64 MiB.
 After that the address bar goes back to the readable `#recipe=` form, which
 links still accept.
 
-## The DSL (`.bb` files)
+## The DSL (`.bbk` files)
 
 ### Example
 
-```bb
-#!/usr/bin/env -S bb run
+```bbk
+#!/usr/bin/env -S bytebaker run
 # Decode base64 blobs; pretty-print JSON, hexdump anything else.
 trim
 from_base64
@@ -258,7 +258,7 @@ if is_utf8 {
 }
 ```
 
-```bb
+```bbk
 # For each domain (one per line, using --lines), fetch MX and A records in parallel.
 fork {
   branch { dns_lookup(type="MX") }
@@ -336,13 +336,19 @@ async fn run_with(recipe: &Recipe, input: Value, ctx: &Ctx, env: &Env) -> Outcom
 - `run_traced` calls back with the value after each top-level step (or `None`
   where the record was dropped). The UI uses it for per-step previews.
 
-## CLI (`bb`)
+## CLI (`bytebaker`)
+
+The command was called `bb` until 0.2. It was renamed because Babashka (a
+Clojure scripting tool) installs a `bb` too, and `.bb` is already used by
+Babashka scripts and by BitBake (Yocto) recipes. The crate and project keep
+the name Byte Baker; scripts use `.bbk`. Shebang lines naming `bb` still
+work in `bytebaker build`, and the web UI's library still imports `.bb` files.
 
 ```
-bb run <RECIPE> [INPUT...]       # RECIPE: path to .bb file
-bb run -e '<dsl>' [INPUT...]     # inline recipe
-bb check <RECIPE>                # parse + validate, print canonical form with --fmt
-bb ops [--json] [NAME]           # list / describe operations
+bytebaker run <RECIPE> [INPUT...]       # RECIPE: path to .bbk file
+bytebaker run -e '<dsl>' [INPUT...]     # inline recipe
+bytebaker check <RECIPE>                # parse + validate, print canonical form with --fmt
+bytebaker ops [--json] [NAME]           # list / describe operations
 ```
 
 `run` options:
@@ -370,39 +376,39 @@ bb ops [--json] [NAME]           # list / describe operations
 
 Records are read lazily, and at most `jobs` are in flight at once, so memory is
 bounded for large inputs (except `--slurp`, `--in-place`, `--out-dir` and the
-results gathered by `collect`, which are held until the end). If stdout is closed (`| head`), `bb` exits quietly.
+results gathered by `collect`, which are held until the end). If stdout is closed (`| head`), `bytebaker` exits quietly.
 
 ### Shell idioms
 
 <!-- ANCHOR: shell_idioms -->
-| shell | bb |
+| shell | bytebaker |
 |-------|----|
-| `grep -Hn ERROR *.log` | `bb run -le 'where contains("ERROR") \| format("{$file}:{$line}:{}")' *.log` |
-| `grep -v '^#'` | `bb run -le 'where not starts_with("#")'` |
-| `grep -oE '[0-9]+'` | `bb run -le 'regex_extract(r"\d+")'` |
-| `sed -i 's/a/b/g' *.txt` | `bb run -i -le 'replace("a", with="b")' *.txt` |
-| `head -n 3` | `bb run -m 3 -le ''` |
-| `grep -m 5 ERROR` | `bb run -m 5 -le 'where contains("ERROR")'` |
-| `sed '/^END$/q'` / `sed '/^END$/Q'` | `bb run -le 'if equals("END") { stop }'` / `{ stop \| skip }` |
-| `awk '{print $2, $1}'` | `bb run -le 'fields \| format("{1} {0}")'` |
-| `awk '$2 > 28 {print $1}'` | `bb run -le 'fields \| where (get("1") \| compare(">", 28)) \| get("0")'` |
-| `awk '{s+=$3} END {print s}'` | `bb run -le 'fields \| get("2") \| collect \| sum'` |
-| `awk '{s[$1]+=$3} END {for (k in s) print k, s[k]}'` | `bb run -le 'fields \| collect \| aggregate(by="0", value="2") \| map { format("{key} {value}") }'` |
-| `sort \| uniq -c \| sort -rn` | `bb run -le 'collect \| frequencies \| map { format("{count} {value}") }'` |
-| `sort -s -k2n` | `bb run -le 'fork { branch {} branch { fields \| get("1") } } \| collect \| sort(numeric=true, by="1") \| map { get("0") }'` |
-| `tr ' ' '\n' \| sort \| uniq -c \| sort -rn` | `bb run -e 'fields \| frequencies \| map { format("{count} {value}") }'` |
-| `find . -print0 \| xargs -0 sha256sum` | `find . -type f -print0 \| bb run -0 -f - -e 'sha256 \| format("{} {$file}")'` |
-| `xxd file` / `xxd -r` | `bb run -e to_hexdump file` / `bb run -e from_hexdump` |
-| `cut -d, -f2 data.csv` (but quote-aware) | `bb run -e 'csv_parse \| map { get("email") }' data.csv` |
-| `awk -F, '$3 > 30' data.csv` | `bb run -e 'csv_parse \| filter (get("age") \| compare(">", 30)) \| csv_format' data.csv` |
-| `awk '{s+=$2; print s}'` (running total) | `bb run -le 'fields \| get("1", default=0) \| acc_add("s")'` |
-| `sed -n '/^BEGIN/,/^END/p'` | `bb run -le 'where between("^BEGIN", "^END")'` |
-| `uniq` | `bb run -le 'where changed'` |
-| `awk '!seen[$1]++'` | `bb run -le 'where (fields \| first_time(by="0"))'` |
-| `awk 'BEGIN {print "n"} {print}'` | `bb run -le 'if once { prepend("n\n") }'` |
-| `comm -12 <(sort a) <(sort b)` | `bb run -s -e 'map { lines } \| intersection' a b` |
-| `jq -r 'select(.ok) \| .name'` | `bb run -le 'where jq(".ok") \| jq(".name")'` |
-| `xargs -P8 -n1 dig +short` | `bb run -j8 --allow-exec -le 'exec("dig +short {}")'` |
+| `grep -Hn ERROR *.log` | `bytebaker run -le 'where contains("ERROR") \| format("{$file}:{$line}:{}")' *.log` |
+| `grep -v '^#'` | `bytebaker run -le 'where not starts_with("#")'` |
+| `grep -oE '[0-9]+'` | `bytebaker run -le 'regex_extract(r"\d+")'` |
+| `sed -i 's/a/b/g' *.txt` | `bytebaker run -i -le 'replace("a", with="b")' *.txt` |
+| `head -n 3` | `bytebaker run -m 3 -le ''` |
+| `grep -m 5 ERROR` | `bytebaker run -m 5 -le 'where contains("ERROR")'` |
+| `sed '/^END$/q'` / `sed '/^END$/Q'` | `bytebaker run -le 'if equals("END") { stop }'` / `{ stop \| skip }` |
+| `awk '{print $2, $1}'` | `bytebaker run -le 'fields \| format("{1} {0}")'` |
+| `awk '$2 > 28 {print $1}'` | `bytebaker run -le 'fields \| where (get("1") \| compare(">", 28)) \| get("0")'` |
+| `awk '{s+=$3} END {print s}'` | `bytebaker run -le 'fields \| get("2") \| collect \| sum'` |
+| `awk '{s[$1]+=$3} END {for (k in s) print k, s[k]}'` | `bytebaker run -le 'fields \| collect \| aggregate(by="0", value="2") \| map { format("{key} {value}") }'` |
+| `sort \| uniq -c \| sort -rn` | `bytebaker run -le 'collect \| frequencies \| map { format("{count} {value}") }'` |
+| `sort -s -k2n` | `bytebaker run -le 'fork { branch {} branch { fields \| get("1") } } \| collect \| sort(numeric=true, by="1") \| map { get("0") }'` |
+| `tr ' ' '\n' \| sort \| uniq -c \| sort -rn` | `bytebaker run -e 'fields \| frequencies \| map { format("{count} {value}") }'` |
+| `find . -print0 \| xargs -0 sha256sum` | `find . -type f -print0 \| bytebaker run -0 -f - -e 'sha256 \| format("{} {$file}")'` |
+| `xxd file` / `xxd -r` | `bytebaker run -e to_hexdump file` / `bytebaker run -e from_hexdump` |
+| `cut -d, -f2 data.csv` (but quote-aware) | `bytebaker run -e 'csv_parse \| map { get("email") }' data.csv` |
+| `awk -F, '$3 > 30' data.csv` | `bytebaker run -e 'csv_parse \| filter (get("age") \| compare(">", 30)) \| csv_format' data.csv` |
+| `awk '{s+=$2; print s}'` (running total) | `bytebaker run -le 'fields \| get("1", default=0) \| acc_add("s")'` |
+| `sed -n '/^BEGIN/,/^END/p'` | `bytebaker run -le 'where between("^BEGIN", "^END")'` |
+| `uniq` | `bytebaker run -le 'where changed'` |
+| `awk '!seen[$1]++'` | `bytebaker run -le 'where (fields \| first_time(by="0"))'` |
+| `awk 'BEGIN {print "n"} {print}'` | `bytebaker run -le 'if once { prepend("n\n") }'` |
+| `comm -12 <(sort a) <(sort b)` | `bytebaker run -s -e 'map { lines } \| intersection' a b` |
+| `jq -r 'select(.ok) \| .name'` | `bytebaker run -le 'where jq(".ok") \| jq(".name")'` |
+| `xargs -P8 -n1 dig +short` | `bytebaker run -j8 --allow-exec -le 'exec("dig +short {}")'` |
 <!-- ANCHOR_END: shell_idioms -->
 
 **State across records.** The State ops keep values for the whole run in a
@@ -428,17 +434,17 @@ After a stop, a `collect` tail still runs on what was gathered, and
 `--in-place` rewrites only the files that were reached (the last one up to
 the stop, like `sed -i q`). The web UI's per-line mode stops the same way.
 
-Because `#` starts a comment, a recipe with `#!/usr/bin/env -S bb run` as its
-first line can be made executable and run directly: `./decode.bb *.txt`.
+Because `#` starts a comment, a recipe with `#!/usr/bin/env -S bytebaker run` as its
+first line can be made executable and run directly: `./decode.bbk *.txt`.
 
-### Standalone programs (`bb build`)
+### Standalone programs (`bytebaker build`)
 
-`bb build recipe.bb [-o OUT]` writes a cargo project into
+`bytebaker build recipe.bbk [-o OUT]` writes a cargo project into
 `~/.cache/byte-baker/build/<name>`. Its `main.rs` is
-`bb_macros::main!("<abs path>")`, with path dependencies on the bb source tree
+`bb_macros::main!("<abs path>")`, with path dependencies on the Byte Baker source tree
 (the build-time checkout, `--source`, or `BB_SOURCE`). When there is no
-checkout (bb installed from crates.io), it depends on the published
-`byte-baker`/`byte-baker-macros` at exactly bb's own version instead. The project is built in
+checkout (bytebaker installed from crates.io), it depends on the published
+`byte-baker`/`byte-baker-macros` at exactly bytebaker's own version instead. The project is built in
 release mode (LTO, one codegen unit, stripped) with a target directory shared
 by all recipes, and the binary is copied to `OUT`.
 
@@ -446,7 +452,7 @@ The proc macro (no syn/quote) reads the recipe, parses it with
 `bb_core::dsl::parse`, and emits `compile_error!("file:line:col: msg")` on
 failure. It emits `include_bytes!` of the recipe so that cargo tracks the
 file, and calls `bb_cli::run_embedded` with the source and the flags from the
-shebang line (`dsl::shebang_args`) as defaults. `run_embedded` reuses `bb
+shebang line (`dsl::shebang_args`) as defaults. `run_embedded` reuses `bytebaker
 run`'s clap arguments with `args_override_self`. User flags are appended after
 the defaults, so the user's value wins. Positionals are inputs, `-e` is hidden
 and rejected, and `--help` text comes from the recipe's header comment.
@@ -474,7 +480,7 @@ CyberChef-style three-column layout:
    plus a toggle between text and hexdump. Output updates automatically
    (debounced) on any change.
 4. **Variables.** A collapsible pane above the input sets run-wide variables,
-   the UI's `bb run -v name=value`. They're passed as the `Env` globals, so
+   the UI's `bytebaker run -v name=value`. They're passed as the `Env` globals, so
    they layer under the built-ins exactly as in the CLI.
    `Recipe::free_variables()` finds the variables a recipe reads but doesn't
    `save` itself, and the pane offers the unset ones as one-click rows. The
@@ -538,8 +544,8 @@ before it on their own and returns the setup error, unless one of those
 steps fails first.
 
 A **Script** tab shows the generated DSL with buttons to copy, download
-`recipe.bb`, and copy the CLI command
-(`bb run recipe.bb --lines input.txt`). The tab is editable: "Apply" parses the
+`recipe.bbk`, and copy the CLI command
+(`bytebaker run recipe.bbk --lines input.txt`). The tab is editable: "Apply" parses the
 text back into the visual recipe, with diagnostics shown on failure.
 
 **Saved recipes.** A **Saved** tab keeps a library of named recipes in
@@ -550,17 +556,17 @@ form, and entries whose recipe no longer parses are skipped on load. Names
 are unique: saving under an existing name updates that entry (keeping its
 star). Favourites sort first, then names case-insensitively. Each entry can
 be loaded (which sets the recipe, per-line setting and variables), renamed,
-copied ("name copy"), downloaded as a `.bb` script, or deleted. Loading asks
+copied ("name copy"), downloaded as a `.bbk` script, or deleted. Loading asks
 first when the current recipe is non-empty and not in the library. The tab
 shows which entry, if any, has exactly the current recipe, settings and
 variables. Every change re-reads storage before writing, so two open tabs
 don't undo each other's saves.
 
 Export writes the whole library as one JSON file. Import takes that file or
-`.bb` scripts (several at once). An identical entry with the same name is
-skipped and a different one gets a free name ("name (2)"). A `.bb` file is
+`.bbk` scripts (several at once). An identical entry with the same name is
+skipped and a different one gets a free name ("name (2)"). A `.bbk` file is
 named after its file stem, gets per-line mode from `--lines` in its shebang,
-and gets variables from `# var name=value` header lines, which is how `.bb`
+and gets variables from `# var name=value` header lines, which is how `.bbk`
 downloads from the library record them. The library logic is plain Rust in
 `library.rs` with unit tests; the component is a thin layer over it.
 
@@ -588,21 +594,21 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 2. Streaming mode for line-oriented recipes on huge inputs.
 3. Saved recipes from the CLI (the web UI has a library; see "Saved
    recipes" above): recipes in `~/.config/byte-baker/recipes/`, run by name
-   (`bb run @name`) and listed with `bb recipes`, reading the web UI's
-   `.bb` downloads as they are.
+   (`bytebaker run @name`) and listed with `bytebaker recipes`, reading the web UI's
+   `.bbk` downloads as they are.
 
 ## Implementation status (2026-12-18)
 
-Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bb run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and bb variables visible as `$name`). That covers the workspace,
+Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bytebaker run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and recipe variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
 `to_number`, `compare`, `raw_deflate`/`raw_inflate`), the AST with
 path-addressed editing, the DSL parser and printer (with round-trip tests),
-the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
+the executor, the `bytebaker` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
 tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing; checked against OpenSSL and published vectors), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
-- `bb check --write` keeps only the leading `#` header. Comments inside the
+- `bytebaker check --write` keeps only the leading `#` header. Comments inside the
   recipe are dropped because the AST doesn't store them.
 - The UI rebuilds the recipe DOM on every edit. Text arguments therefore
   commit on `change` (blur or Enter) rather than on every keystroke.

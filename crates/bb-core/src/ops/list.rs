@@ -137,7 +137,7 @@ pub static OPS: &[OpDef] = &[
     OpDef {
         name: "collect",
         category: Category::List,
-        description: "Gather records: with `bb run --lines` (or several files) the steps before run on each record, \
+        description: "Gather records: with `bytebaker run --lines` (or several files) the steps before run on each record, \
                       in parallel, and the steps after run once on the list of their results (like awk's END). \
                       Unlike --slurp, the input is never held in memory whole. On a single value it makes a one-item list.",
         args: &[],

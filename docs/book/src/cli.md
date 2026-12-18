@@ -1,16 +1,16 @@
-# Running recipes with `bb`
+# Running recipes with `bytebaker`
 
 ```text
-bb run RECIPE [INPUT...]      # RECIPE is a .bb file; INPUTs are files, `-` is stdin
-bb run -e 'DSL' [INPUT...]    # inline recipe
-bb check RECIPE [--fmt|-w]    # validate, print or rewrite in canonical form
-bb ops [NAME] [--json]        # list / describe operations
-bb ops --markdown DIR         # write the operation reference used by these docs
+bytebaker run RECIPE [INPUT...]      # RECIPE is a .bbk file; INPUTs are files, `-` is stdin
+bytebaker run -e 'DSL' [INPUT...]    # inline recipe
+bytebaker check RECIPE [--fmt|-w]    # validate, print or rewrite in canonical form
+bytebaker ops [NAME] [--json]        # list / describe operations
+bytebaker ops --markdown DIR         # write the operation reference used by these docs
 ```
 
 ## Records
 
-`bb run` streams **records** through the recipe:
+`bytebaker run` streams **records** through the recipe:
 
 | Mode | A record is |
 |------|-------------|
@@ -25,7 +25,7 @@ their results, like awk's `END` block:
 
 ```sh
 # awk '{s[$9] += $10} END {for (k in s) print k, s[k]}' access.log
-bb run -l -e 'fields | slice(8, 10) | collect
+bytebaker run -l -e 'fields | slice(8, 10) | collect
   | aggregate(by="0", value="1", using="sum")
   | map { format("{key} {value}") }' access.log
 ```
@@ -52,7 +52,7 @@ stays bounded however big the input is (except for what `--slurp` and
   the steps after `collect`.
 
 Batching doesn't delay a slow stream: a record is handed on as soon as the
-input pauses, so `tail -f log | bb run --line-buffered -l ...` prints each
+input pauses, so `tail -f log | bytebaker run --line-buffered -l ...` prints each
 line as it arrives.
 
 ## Output
@@ -88,8 +88,8 @@ line as it arrives.
 
 ## Standalone programs
 
-`bb build recipe.bb` compiles a recipe into a program that takes the same
-flags as `bb run`. See [Standalone programs](build.md).
+`bytebaker build recipe.bbk` compiles a recipe into a program that takes the same
+flags as `bytebaker run`. See [Standalone programs](build.md).
 
 ## Performance
 
@@ -99,7 +99,7 @@ operations (anything except network and `exec`) take a fast path that
 doesn't use the async runtime, and runs on every core. As a rough guide, on
 2 million lines (80 MB) with 12 cores:
 
-| Task | `bb` | `bb -t 1` | awk |
+| Task | `bytebaker` | `bytebaker -t 1` | awk |
 |------|------|-----------|-----|
 | `upper` every line | 0.18 s | 0.62 s | 1.40 s |
 | `where contains("user1") \| upper` | 0.20 s | 0.59 s | 0.36 s |

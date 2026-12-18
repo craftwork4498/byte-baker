@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Benchmark common text-processing jobs. Each job is timed as:
 #   - the shell pipeline, run inline and as an executable shell script
-#   - `bb run` with the recipe, on one thread and on all cores
-#   - the recipe compiled with `bb build`, on one thread and on all cores
+#   - `bytebaker run` with the recipe, on one thread and on all cores
+#   - the recipe compiled with `bytebaker build`, on one thread and on all cores
 #
 # Usage: bench/run.sh [TASK...]    (or: mise run bench [TASK...])
 #
@@ -11,7 +11,7 @@
 #   # shell: <the equivalent shell pipeline>
 #   # input: <its input, relative to the data directory>
 #   # compare: sorted      (optional: compare outputs sorted)
-# and its `#!/usr/bin/env -S bb run ...` line gives the bb flags.
+# and its `#!/usr/bin/env -S bytebaker run ...` line gives the bytebaker flags.
 #
 # Environment:
 #   BENCH_LINES   lines of generated log data (default 1000000)
@@ -58,26 +58,26 @@ say() { printf '\033[1m==> %s\033[0m\n' "$*" >&2; }
 recipes=()
 if (($#)); then
   for name in "$@"; do
-    f=$ROOT/bench/recipes/$name.bb
-    [[ -f $f ]] || { echo "bench: no recipe bench/recipes/$name.bb" >&2; exit 1; }
+    f=$ROOT/bench/recipes/$name.bbk
+    [[ -f $f ]] || { echo "bench: no recipe bench/recipes/$name.bbk" >&2; exit 1; }
     recipes+=("$f")
   done
 else
-  recipes=("$ROOT"/bench/recipes/*.bb)
+  recipes=("$ROOT"/bench/recipes/*.bbk)
 fi
 
 header() { sed -n "s/^# $2: //p" "$1" | head -1; }
-bb_flags() { sed -n '1s|^#!/usr/bin/env -S bb run *||p' "$1"; }
+bb_flags() { sed -n '1s|^#!/usr/bin/env -S bytebaker run *||p' "$1"; }
 
 # ---------- build ----------
-say "Building bb (release)"
+say "Building bytebaker (release)"
 cargo build --release --quiet -p byte-baker --manifest-path "$ROOT/Cargo.toml"
-BB=$ROOT/target/release/bb
+BB=$ROOT/target/release/bytebaker
 
 mkdir -p "$BIN" "$SCRIPTS" "$RES"
-say "Compiling the recipes with bb build (the first build compiles the dependencies)"
+say "Compiling the recipes with bytebaker build (the first build compiles the dependencies)"
 for f in "${recipes[@]}"; do
-  name=$(basename "$f" .bb)
+  name=$(basename "$f" .bbk)
   "$BB" build --quiet --output "$BIN/$name" "$f"
 done
 
@@ -116,16 +116,16 @@ fi
 cd "$DATA"
 
 # ---------- run ----------
-VARIANTS=("shell" "shell script" "bb run, 1 thread" "bb run" "bb build, 1 thread" "bb build")
+VARIANTS=("shell" "shell script" "bytebaker run, 1 thread" "bytebaker run" "bytebaker build, 1 thread" "bytebaker build")
 failed=0
 tasks=()
 for f in "${recipes[@]}"; do
-  name=$(basename "$f" .bb)
+  name=$(basename "$f" .bbk)
   shell=$(header "$f" shell)
   input=$(header "$f" input)
   compare=$(header "$f" compare)
   flags=$(bb_flags "$f")
-  # The pipeline as a script, the counterpart of running a .bb file.
+  # The pipeline as a script, the counterpart of running a .bbk file.
   printf '#!/usr/bin/env bash\n%s\n' "$shell" > "$SCRIPTS/$name.sh"
   chmod +x "$SCRIPTS/$name.sh"
   # Exit status 1 means "no match" to grep and friends, not failure.
@@ -176,20 +176,20 @@ done
 cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
 {
   echo "Byte Baker benchmarks: $LINES log lines ($(du -h access.log | cut -f1)), $RUNS runs each"
-  echo "$(nproc) CPUs${cpu:+, $cpu}; bb $("$BB" --version | cut -d' ' -f2)"
+  echo "$(nproc) CPUs${cpu:+, $cpu}; bytebaker $("$BB" --version | cut -d' ' -f2)"
   echo
   variants=$(printf '%s\n' "${VARIANTS[@]}" | jq -R . | jq -sc .)
   row() { printf '| %s ' "$@"; echo '|'; }
   rule() { printf '|------'; for _ in "$@"; do printf '|-----:'; done; echo '|'; }
-  echo "Mean wall-clock time. The last column compares the fastest bb variant with the inline shell."
+  echo "Mean wall-clock time. The last column compares the fastest bytebaker variant with the inline shell."
   echo
-  row task "${VARIANTS[@]}" "fastest bb vs shell"
+  row task "${VARIANTS[@]}" "fastest bytebaker vs shell"
   rule "${VARIANTS[@]}" ratio
   for name in "${tasks[@]}"; do
     jq -r --arg name "$name" --argjson variants "$variants" '
       def secs: if . < 0.01 then "\(. * 10000 | round / 10) ms" elif . < 0.1 then "\(. * 1000 | round) ms" else "\(. * 100 | round / 100) s" end;
       (.results | map({key: .name, value: .summary.time_wall_clock.mean}) | from_entries) as $m
-      | ([$variants[] | select(startswith("bb")) | $m[.]] | min) as $best
+      | ([$variants[] | select(startswith("bytebaker")) | $m[.]] | min) as $best
       | ($m["shell"] / $best) as $x
       | "| \($name) | " + ([$variants[] | $m[.] | secs] | join(" | ")) + " | "
         + (if $x >= 1 then "\($x * 10 | round / 10)× faster" else "\(1 / $x * 10 | round / 10)× slower" end) + " |"
@@ -211,7 +211,7 @@ cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
   echo
   for f in "${recipes[@]}"; do
     # shellcheck disable=SC2016 # the backticks are Markdown
-    printf -- '- %s: `%s`\n' "$(basename "$f" .bb)" "$(header "$f" shell)"
+    printf -- '- %s: `%s`\n' "$(basename "$f" .bbk)" "$(header "$f" shell)"
   done
 } | tee "$RES/summary.md"
 
