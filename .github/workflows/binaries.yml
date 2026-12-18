@@ -1,0 +1,125 @@
+# Build `bytebaker` for Linux (static, musl), macOS and Windows.
+#
+# Called by release.yml with `upload: true`, which attaches the archives and
+# SHA256SUMS to the GitHub release. Run it by hand (Actions -> Binaries -> Run
+# workflow) to try the builds without releasing: the archives are then kept
+# as workflow artifacts.
+#
+# No build cache, for the same reason as release.yml: these are what users
+# download.
+name: Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to build (default: the one selected above)"
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        description: "Tag to build"
+        required: true
+        type: string
+      upload:
+        description: "Attach the archives to the release for this tag"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller downloads; local release builds keep their symbols.
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest, cross: true }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      # rustup is on every runner; mise.toml pins the version. (mise itself
+      # would also install trunk, mdbook and the rest, which this doesn't need.)
+      - name: Install Rust
+        run: |
+          version=$(sed -n 's/^rust = { version = "\([^"]*\)".*/\1/p' mise.toml)
+          rustup toolchain install "$version" --profile minimal --target "${{ matrix.target }}"
+          rustup default "$version"
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        run: |
+          # aws-lc (TLS) ships prebuilt NASM objects for Windows.
+          if [[ "${{ matrix.target }}" == *windows* ]]; then export AWS_LC_SYS_PREBUILT_NASM=1; fi
+          cargo build --locked --release -p byte-baker --target "${{ matrix.target }}"
+      - name: Smoke test
+        if: ${{ !matrix.cross }}
+        run: |
+          bin="target/${{ matrix.target }}/release/bytebaker"
+          "$bin" --version
+          out=$(echo aGVsbG8= | "$bin" run -e 'from_base64 | upper')
+          [ "$out" = HELLO ] || { echo "::error::expected HELLO, got $out"; exit 1; }
+      - name: Package
+        id: package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          name="bytebaker-v$version-${{ matrix.target }}"
+          mkdir "$name"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            cp "target/${{ matrix.target }}/release/bytebaker.exe" "$name/"
+            7z a -tzip "$name.zip" "$name" > /dev/null
+            echo "file=$name.zip" >> "$GITHUB_OUTPUT"
+          else
+            cp "target/${{ matrix.target }}/release/bytebaker" "$name/"
+            tar czf "$name.tar.gz" "$name"
+            echo "file=$name.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ steps.package.outputs.file }}
+          if-no-files-found: error
+
+  upload:
+    name: Attach to release
+    if: inputs.upload
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.ref }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber *

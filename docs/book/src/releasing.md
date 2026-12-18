@@ -47,10 +47,16 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
    publishing dry run
 2. publishes the three crates in dependency order, skipping any whose version
    is already on crates.io
-3. creates a GitHub release with a Linux `bytebaker` binary attached
+3. creates a GitHub release, then builds `bytebaker` for Linux (x86-64 and
+   arm64, statically linked with musl), macOS (arm64 and x86-64) and Windows
+   (x86-64), and attaches the archives and a `SHA256SUMS` file
+   (`binaries.yml`)
 4. deploys the web UI and this book to GitHub Pages (`pages.yml`), so the site
    always matches the released `bytebaker`. A recipe built in the web UI then never
    uses an operation that the `bytebaker` on crates.io doesn't have.
+
+To try the binary builds without releasing, run the **Binaries** workflow by
+hand: the archives are kept as workflow artifacts.
 
 CI builds the site on every push to `main` and every pull request, but
 doesn't deploy it. To redeploy without a release (say, after fixing a typo in
