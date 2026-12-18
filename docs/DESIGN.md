@@ -521,7 +521,7 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 1. State across records (`collect` covers awk's `END`, `stop` covers `q`):
    `BEGIN` blocks, accumulators (`acc_add("k")`) and range conditions
    (`between(start, end)`).
-2. More ops: AES/DES, X.509 parsing (CSV, JWT and schemaless protobuf decoding are done; RS/ES-signed JWTs can be decoded but not checked).
+2. More ops: X.509 parsing, CFB/OFB modes (CSV, JWT, AES/DES and schemaless protobuf decoding are done; RS/ES-signed JWTs can be decoded but not checked).
 3. Streaming mode for line-oriented recipes on huge inputs.
 4. Encoding detection, stage 2 (stage 1 is done; see "Encoding detection"
    above): a brute-force block like CyberChef's Magic that searches chains
