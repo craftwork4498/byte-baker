@@ -350,7 +350,7 @@ fn App() -> impl IntoView {
         hover_zone: RwSignal::new(None),
         tab: RwSignal::new(Tab::Recipe),
         allow_net: RwSignal::new(true),
-        auto_run: RwSignal::new(true),
+        auto_run: RwSignal::new(false),
         per_line: RwSignal::new(util::url_hash().per_line),
         vars: RwSignal::new(initial_vars()),
         selected: RwSignal::new(None),
