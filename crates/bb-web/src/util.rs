@@ -65,10 +65,30 @@ pub fn local_remove(key: &str) {
     }
 }
 
+/// sessionStorage: one per tab, kept across reloads of that tab, empty in a
+/// new tab (unless the browser duplicates one).
+pub fn session_get(key: &str) -> Option<String> {
+    web_sys::window()?.session_storage().ok()??.get_item(key).ok()?
+}
+
+pub fn session_set(key: &str, val: &str) {
+    if let Some(Ok(Some(s))) = web_sys::window().map(|w| w.session_storage()) {
+        let _ = s.set_item(key, val);
+    }
+}
+
+pub fn session_remove(key: &str) {
+    if let Some(Ok(Some(s))) = web_sys::window().map(|w| w.session_storage()) {
+        let _ = s.remove_item(key);
+    }
+}
+
 /// Parsed URL fragment: `#lines=1&var=<name=value>&...&recipe=<dsl>`, as the
 /// address bar keeps it, or a share link's `#z=<data>` (see [`crate::share`]).
 #[derive(Default)]
 pub struct HashState {
+    /// A share link (`#z=`), rather than the address bar's own form.
+    pub shared: bool,
     pub recipe: Option<String>,
     pub per_line: bool,
     pub vars: Vec<(String, String)>,
@@ -83,7 +103,13 @@ pub fn url_hash() -> HashState {
         match part.split_once('=') {
             Some(("z", v)) => {
                 if let Some(s) = crate::share::decode(v) {
-                    return HashState { recipe: Some(s.recipe), per_line: s.per_line, vars: s.vars, input: s.input };
+                    return HashState {
+                        shared: true,
+                        recipe: Some(s.recipe),
+                        per_line: s.per_line,
+                        vars: s.vars,
+                        input: s.input,
+                    };
                 }
             }
             Some(("recipe", v)) => st.recipe = js_sys::decode_uri_component(v).ok().map(String::from),

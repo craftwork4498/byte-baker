@@ -58,8 +58,15 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
 The recipe, variables and per-line setting are saved in the URL, so a link
 reproduces your setup, and in localStorage. A link with a recipe brings its
 own variables; opening the bare address restores the ones you last used.
-The input (text, or a dropped file up to 1 MB) is kept in localStorage, so a
-reload brings it back.
+The input (text, or a dropped file up to 1 MB) belongs to the tab: a reload
+brings it back, and each tab can have its own. A link or a new tab starts
+with the link's input (or a sample), never one you used before; **Restore
+last input** brings back the last one you used, in any tab.
+
+A recipe that came from a link and makes network requests (`http_get`,
+`dns_lookup`, …) doesn't send them until you click **Allow network**.
+Otherwise a link could run its recipe on your input and send the result to
+someone else's server. Once allowed, the tab remembers it; a new tab asks again, even for your own last recipe.
 
 **Share** copies a link with the recipe, variables and per-line setting
 compressed into it. Tick "include input" to put the input in the link as well

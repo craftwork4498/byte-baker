@@ -41,6 +41,15 @@ pub fn InputPane(st: St) -> impl IntoView {
                     Input::File { name, bytes } => format!("{name} · {}", human_size(bytes.len())),
                 })}</span>
                 <span class="spacer"></span>
+                {move || st.restore.with(|r| r.as_ref().map(|last| {
+                    let label = format!("Restore last input ({})", human_size(last.size()));
+                    view! {
+                        <button class="subtle" title="Bring back the input you last used, in this or another tab"
+                            on:click=move |_| if let Some(last) = st.restore.get_untracked() { st.input.set(last) }>
+                            {label}
+                        </button>
+                    }
+                }))}
                 <label class="toggle" title="Run the recipe once per line, like bb run --lines ($line is set)">
                     <input type="checkbox" prop:checked=move || st.per_line.get()
                         on:change=move |ev| st.per_line.set(event_target_checked(&ev)) />
@@ -75,6 +84,28 @@ enum View {
     Auto,
     Json,
     Hex,
+}
+
+/// Network steps in a recipe that came from a link (or another tab) wait
+/// until the user allows them.
+fn network_notice(st: St) -> impl IntoView {
+    move || {
+        if st.allow_net.get() {
+            return None;
+        }
+        let ops = st.recipe.with(crate::network_ops);
+        (!ops.is_empty()).then(|| {
+            view! {
+                <div class="notice">
+                    <span>
+                        "This recipe makes network requests (" <code>{ops.join(", ")}</code>
+                        "). They're off until you allow them, because a recipe from a link could send your input elsewhere."
+                    </span>
+                    <button on:click=move |_| st.allow_net.set(true)>"Allow network"</button>
+                </div>
+            }
+        })
+    }
 }
 
 /// The value the Output pane shows: the selected step's, or the final one.
@@ -230,6 +261,7 @@ pub fn OutputPane(st: St) -> impl IntoView {
                 <button class="subtle" on:click=copy>"Copy"</button>
                 <button class="subtle" on:click=download>"Save"</button>
             </div>
+            {network_notice(st)}
             {suggestions(st)}
             {move || {
                 let m = mode.get();

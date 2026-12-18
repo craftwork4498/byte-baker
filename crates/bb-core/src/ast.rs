@@ -381,6 +381,26 @@ impl Recipe {
         read.retain(|v| !saved.contains(v) && !BUILTIN_VARS.contains(&v.as_str()) && v != "ENV" && v != "__loc__");
         read
     }
+
+    /// Names of the enabled operations anywhere in the recipe, each once,
+    /// sorted.
+    pub fn op_names(&self) -> BTreeSet<String> {
+        fn walk(nodes: &[Node], out: &mut BTreeSet<String>) {
+            for n in nodes {
+                if let Node::Op(call) = n
+                    && !call.disabled
+                {
+                    out.insert(call.op.clone());
+                }
+                for list in n.children() {
+                    walk(list, out);
+                }
+            }
+        }
+        let mut out = BTreeSet::new();
+        walk(&self.steps, &mut out);
+        out
+    }
 }
 
 #[cfg(test)]
@@ -442,5 +462,15 @@ mod tests {
         .unwrap();
         let free: Vec<_> = r.free_variables().into_iter().collect();
         assert_eq!(free, ["n", "prefix", "want"]);
+    }
+
+    #[test]
+    fn op_names_include_nested_and_skip_disabled() {
+        let mut r =
+            crate::dsl::parse("trim\nif contains(\"x\") { http_get } else { map { dns_lookup } }\nupper").unwrap();
+        let Node::Op(call) = &mut r.steps[2] else { panic!() };
+        call.disabled = true;
+        let names: Vec<_> = r.op_names().into_iter().collect();
+        assert_eq!(names, ["contains", "dns_lookup", "http_get", "trim"]);
     }
 }

@@ -16,7 +16,13 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 const STORAGE_KEY: &str = "byte-baker.recipe";
+/// The last input used in any tab (localStorage), offered with a button but
+/// never restored by itself: a link's recipe mustn't get to run on it.
 const INPUT_KEY: &str = "byte-baker.input";
+/// This tab's own recipe, input and network setting (sessionStorage).
+const TAB_RECIPE_KEY: &str = "byte-baker.tab.recipe";
+const TAB_INPUT_KEY: &str = "byte-baker.tab.input";
+const TAB_NET_KEY: &str = "byte-baker.tab.net";
 const PREVIEWS_KEY: &str = "byte-baker.previews";
 /// Larger inputs aren't saved: localStorage holds about 5 MB per site.
 const MAX_SAVED_INPUT: usize = 1 << 20;
@@ -164,6 +170,9 @@ pub struct St {
     pub selected: RwSignal<Option<usize>>,
     /// Show the per-step previews under the recipe's steps.
     pub show_previews: RwSignal<bool>,
+    /// The last input from another tab or visit, offered by a button until
+    /// the input changes.
+    pub restore: RwSignal<Option<Input>>,
     run_gen: StoredValue<u64>,
 }
 
@@ -318,19 +327,44 @@ impl St {
     }
 }
 
-fn initial_recipe() -> Recipe {
-    [util::url_hash().recipe, util::local_get(STORAGE_KEY), Some(SAMPLE.to_string())]
+/// What the page opens with.
+struct Startup {
+    recipe: Recipe,
+    input: Input,
+    restore: Option<Input>,
+    allow_net: bool,
+}
+
+/// Network operations in the recipe (in the registry's Network category).
+pub fn network_ops(r: &Recipe) -> Vec<String> {
+    r.op_names().into_iter().filter(|n| registry().get(n).is_some_and(|d| d.category == Category::Network)).collect()
+}
+
+/// A reload of this tab gets its input and network setting back. Anything
+/// else (a link, a new tab, a different recipe in the address bar) might be
+/// someone else's recipe, so it gets the link's input or the sample, and
+/// network steps wait until the user allows them. Otherwise a crafted link
+/// with `http_get` could send off whatever the visitor last pasted.
+fn startup() -> Startup {
+    let hash = util::url_hash();
+    let recipe = [hash.recipe.clone(), util::local_get(STORAGE_KEY), Some(SAMPLE.to_string())]
         .into_iter()
         .flatten()
         .find_map(|src| dsl::parse(&src).ok())
-        .unwrap_or_default()
-}
-
-fn initial_input() -> Input {
-    util::url_hash()
-        .input
-        .or_else(|| util::local_get(INPUT_KEY).and_then(|s| Input::from_saved(&s)))
-        .unwrap_or_else(|| Input::Text(SAMPLE_INPUT.into()))
+        .unwrap_or_default();
+    let printed = dsl::print(&recipe);
+    let own =
+        !hash.shared && util::session_get(TAB_RECIPE_KEY).is_some_and(|mine| hash.recipe.is_none() || mine == printed);
+    let tab_input = own.then(|| util::session_get(TAB_INPUT_KEY).and_then(|s| Input::from_saved(&s))).flatten();
+    let restored = tab_input.is_some();
+    let input = tab_input.or(hash.input).unwrap_or_else(|| Input::Text(SAMPLE_INPUT.into()));
+    let restore = (!restored)
+        .then(|| util::local_get(INPUT_KEY).and_then(|s| Input::from_saved(&s)))
+        .flatten()
+        .filter(|last| *last != input);
+    let allow_net =
+        if own { util::session_get(TAB_NET_KEY).as_deref() != Some("0") } else { network_ops(&recipe).is_empty() };
+    Startup { recipe, input, restore, allow_net }
 }
 
 /// A link's variables go with its recipe; otherwise use the saved ones.
@@ -341,20 +375,22 @@ fn initial_vars() -> vars::Vars {
 
 #[component]
 fn App() -> impl IntoView {
+    let start = startup();
     let st = St {
-        recipe: RwSignal::new(initial_recipe()),
-        input: RwSignal::new(initial_input()),
+        recipe: RwSignal::new(start.recipe),
+        input: RwSignal::new(start.input),
         output: RwSignal::new(None),
         running: RwSignal::new(false),
         drag: RwSignal::new(None),
         hover_zone: RwSignal::new(None),
         tab: RwSignal::new(Tab::Recipe),
-        allow_net: RwSignal::new(true),
-        auto_run: RwSignal::new(false),
+        allow_net: RwSignal::new(start.allow_net),
+        auto_run: RwSignal::new(true),
         per_line: RwSignal::new(util::url_hash().per_line),
         vars: RwSignal::new(initial_vars()),
         selected: RwSignal::new(None),
         show_previews: RwSignal::new(util::local_get(PREVIEWS_KEY).as_deref() != Some("0")),
+        restore: RwSignal::new(start.restore),
         run_gen: StoredValue::new(0),
     };
 
@@ -362,16 +398,30 @@ fn App() -> impl IntoView {
     Effect::new(move |_| {
         let src = st.recipe.with(dsl::print);
         util::local_set(STORAGE_KEY, &src);
+        util::session_set(TAB_RECIPE_KEY, &src);
         st.vars.with(vars::Vars::save);
         util::set_url_hash(&src, st.per_line.get(), &st.vars.with(vars::Vars::pairs));
     });
 
-    // Persist the input, when it's small enough. A bigger one clears the
-    // saved copy, so a reload doesn't bring back an older input.
+    // Persist the input for this tab, when it's small enough. A bigger one
+    // clears the saved copy, so a reload doesn't bring back an older input.
     Effect::new(move |_| match st.input.with(Input::to_saved) {
-        Some(saved) => util::local_set(INPUT_KEY, &saved),
-        None => util::local_remove(INPUT_KEY),
+        Some(saved) => util::session_set(TAB_INPUT_KEY, &saved),
+        None => util::session_remove(TAB_INPUT_KEY),
     });
+    // Once the input changes it's the latest one, for other tabs to offer.
+    Effect::watch(
+        move || st.input.track(),
+        move |_, _, _| {
+            st.restore.set(None);
+            match st.input.with_untracked(Input::to_saved) {
+                Some(saved) => util::local_set(INPUT_KEY, &saved),
+                None => util::local_remove(INPUT_KEY),
+            }
+        },
+        false,
+    );
+    Effect::new(move |_| util::session_set(TAB_NET_KEY, if st.allow_net.get() { "1" } else { "0" }));
 
     // Remember whether previews are shown; hiding them also goes back to the final output.
     Effect::new(move |_| {
