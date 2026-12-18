@@ -1,4 +1,4 @@
-//! Cryptography: AES, DES and JSON Web Tokens.
+//! Cryptography: AES, DES, JSON Web Tokens and X.509 certificates.
 
 use std::collections::BTreeMap;
 
@@ -69,6 +69,17 @@ pub static OPS: &[OpDef] = &[
         input: Kind::Bytes,
         output: Kind::Bytes,
         run: Runner::Sync(|v, a| des(v, a, false)),
+    },
+    OpDef {
+        name: "x509_parse",
+        category: Category::Crypto,
+        description: "Read an X.509 certificate (PEM, base64 or DER) into a map: subject, issuer, serial, validity \
+                      (UTC, ISO 8601), signature algorithm, public key, subject alternative names, CA flag, \
+                      key usages and SHA-1/SHA-256 fingerprints. A PEM bundle gives a list. The signature is not checked.",
+        args: &[],
+        input: Kind::Bytes,
+        output: Kind::Any,
+        run: Runner::Sync(x509_parse),
     },
     OpDef {
         name: "jwt_decode",
@@ -268,6 +279,144 @@ fn des(v: Value, a: &Args, enc: bool) -> Result<Value> {
         _ => block_mode!(TdesEde3, mode, enc, &key, &iv, &data, pad),
     };
     Ok(Value::Bytes(out))
+}
+
+/// Unix seconds as `YYYY-MM-DDTHH:MM:SSZ` (proleptic Gregorian, UTC).
+pub(crate) fn iso_utc(ts: i64) -> String {
+    let (days, secs) = (ts.div_euclid(86_400), ts.rem_euclid(86_400));
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
+fn x509_parse(v: Value, _: &Args) -> Result<Value> {
+    use x509_parser::pem::Pem;
+    let raw = v.into_bytes();
+    let trimmed = raw.trim_ascii();
+    // PEM may have text before and between the blocks (as CA bundles do).
+    let ders: Vec<Vec<u8>> = if let Some(start) = trimmed.windows(10).position(|w| w == b"-----BEGIN") {
+        let trimmed = &trimmed[start..];
+        let mut out = Vec::new();
+        for pem in Pem::iter_from_buffer(trimmed) {
+            let pem = pem.map_err(|e| Error::op(format!("invalid PEM: {e}")))?;
+            if pem.label.ends_with("CERTIFICATE") {
+                out.push(pem.contents);
+            }
+        }
+        if out.is_empty() {
+            return Err(Error::op("no CERTIFICATE block in this PEM"));
+        }
+        out
+    } else if trimmed.first() == Some(&0x30) {
+        vec![trimmed.to_vec()]
+    } else {
+        let text: String = String::from_utf8_lossy(trimmed).chars().filter(|c| !c.is_whitespace()).collect();
+        vec![BASE64.decode(text.as_bytes()).map_err(|_| Error::op("not a certificate: expected PEM, base64 or DER"))?]
+    };
+    let mut certs = ders.iter().map(|d| cert_to_value(d)).collect::<Result<Vec<_>>>()?;
+    Ok(if certs.len() == 1 { certs.remove(0) } else { Value::List(certs) })
+}
+
+fn cert_to_value(der: &[u8]) -> Result<Value> {
+    use sha1::Sha1;
+    use sha2::{Digest, Sha256};
+    use x509_parser::prelude::*;
+    let (_, cert) =
+        X509Certificate::from_der(der).map_err(|e| Error::op(format!("not a valid X.509 certificate: {e}")))?;
+    let reg = x509_parser::objects::oid_registry();
+    let oid_name = |oid: &x509_parser::der_parser::oid::Oid| {
+        x509_parser::objects::oid2sn(oid, reg).map(str::to_string).unwrap_or_else(|_| oid.to_id_string())
+    };
+    let text = |s: String| Value::Text(s);
+    let mut m = BTreeMap::new();
+    m.insert("version".into(), Value::Int(i64::from(cert.version().0) + 1));
+    m.insert("serial".into(), text(cert.raw_serial_as_string()));
+    m.insert(
+        "subject".into(),
+        text(cert.subject().to_string_with_registry(reg).unwrap_or_else(|_| cert.subject().to_string())),
+    );
+    m.insert(
+        "issuer".into(),
+        text(cert.issuer().to_string_with_registry(reg).unwrap_or_else(|_| cert.issuer().to_string())),
+    );
+    m.insert("not_before".into(), text(iso_utc(cert.validity().not_before.timestamp())));
+    m.insert("not_after".into(), text(iso_utc(cert.validity().not_after.timestamp())));
+    m.insert("signature_algorithm".into(), text(oid_name(&cert.signature_algorithm.algorithm)));
+    m.insert("self_signed".into(), Value::Bool(cert.subject() == cert.issuer()));
+
+    let spki = cert.public_key();
+    let mut key = BTreeMap::new();
+    key.insert("algorithm".into(), text(oid_name(&spki.algorithm.algorithm)));
+    if let Ok(pk) = spki.parsed() {
+        key.insert("bits".into(), Value::Int(pk.key_size() as i64));
+        if let x509_parser::public_key::PublicKey::RSA(rsa) = &pk
+            && let Ok(e) = rsa.try_exponent()
+        {
+            key.insert("exponent".into(), Value::Int(e as i64));
+        }
+    }
+    // EC keys name their curve in the algorithm parameters (RSA's are NULL).
+    let is_ec = spki.algorithm.algorithm.to_id_string() == "1.2.840.10045.2.1";
+    if let Some(curve) = spki.algorithm.parameters.as_ref().filter(|_| is_ec).and_then(|p| p.as_oid().ok()) {
+        key.insert("curve".into(), text(oid_name(&curve)));
+    }
+    m.insert("public_key".into(), Value::Map(key));
+
+    let mut sans = Vec::new();
+    if let Ok(Some(san)) = cert.subject_alternative_name() {
+        for name in &san.value.general_names {
+            sans.push(text(match name {
+                GeneralName::DNSName(d) => format!("DNS:{d}"),
+                GeneralName::RFC822Name(e) => format!("email:{e}"),
+                GeneralName::URI(u) => format!("URI:{u}"),
+                GeneralName::IPAddress(ip) => match ip.len() {
+                    4 => format!("IP:{}", std::net::Ipv4Addr::from(<[u8; 4]>::try_from(*ip).expect("4 bytes"))),
+                    16 => format!("IP:{}", std::net::Ipv6Addr::from(<[u8; 16]>::try_from(*ip).expect("16 bytes"))),
+                    _ => format!("IP:{}", data_encoding::HEXLOWER.encode(ip)),
+                },
+                other => other.to_string(),
+            }));
+        }
+    }
+    m.insert("san".into(), Value::List(sans));
+    m.insert("is_ca".into(), Value::Bool(cert.is_ca()));
+    let usages = match cert.key_usage() {
+        Ok(Some(ku)) => {
+            ku.value.to_string().split(", ").filter(|s| !s.is_empty()).map(|s| text(s.to_string())).collect()
+        }
+        _ => vec![],
+    };
+    m.insert("key_usage".into(), Value::List(usages));
+    let mut eku = Vec::new();
+    if let Ok(Some(e)) = cert.extended_key_usage() {
+        let e = e.value;
+        for (on, name) in [
+            (e.any, "any"),
+            (e.server_auth, "serverAuth"),
+            (e.client_auth, "clientAuth"),
+            (e.code_signing, "codeSigning"),
+            (e.email_protection, "emailProtection"),
+            (e.time_stamping, "timeStamping"),
+            (e.ocsp_signing, "OCSPSigning"),
+        ] {
+            if on {
+                eku.push(text(name.into()));
+            }
+        }
+        eku.extend(e.other.iter().map(|o| text(oid_name(o))));
+    }
+    m.insert("ext_key_usage".into(), Value::List(eku));
+    m.insert("sha1".into(), text(data_encoding::HEXLOWER.encode(&Sha1::digest(der))));
+    m.insert("sha256".into(), text(data_encoding::HEXLOWER.encode(&Sha256::digest(der))));
+    Ok(Value::Map(m))
 }
 
 fn b64url_decode(part: &str, what: &str) -> Result<Vec<u8>> {
@@ -489,6 +638,57 @@ mod tests {
         );
         assert!(err("des_encrypt", "x".into(), &[("key", &"00".repeat(7))]).contains("8, 16, 24-byte key"));
         assert!(err("aes_encrypt", "x".into(), &[("key", "zz")]).contains("not valid hex"));
+    }
+
+    // A test CA and an EC leaf it signed (made with openssl; see the x509 test).
+    const CHAIN: &str = include_str!("testdata/chain.pem");
+
+    #[test]
+    fn parses_certificates() {
+        let leaf_pem = &CHAIN[..CHAIN.find("-----END CERTIFICATE-----").unwrap() + 25];
+        let v = op("x509_parse", leaf_pem, &[]);
+        assert_eq!(
+            json(&v),
+            concat!(
+                r#"{"ext_key_usage":["serverAuth","clientAuth"],"is_ca":false,"issuer":"C=GB, O=Byte Baker Test, CN=Test Root CA","#,
+                r#""key_usage":["Digital Signature"],"not_after":"2027-03-18T12:03:22Z","not_before":"2026-12-18T12:03:22Z","#,
+                r#""public_key":{"algorithm":"id-ecPublicKey","bits":256,"curve":"prime256v1"},"#,
+                r#""san":["DNS:example.com","DNS:*.example.com","IP:192.0.2.1","IP:2001:db8::1","email:a@example.com"],"#,
+                r#""self_signed":false,"serial":"1a:fd:a5:95:67:c3:4f:68:20:8b:46:43:2d:b9:2a:7b:64:23:52:d5","#,
+                r#""sha1":"c536f2714943aed8e2387dc39f3f56d080befe0e","#,
+                r#""sha256":"c8bc0e2173acbd21c1d071b04ab21ef97cdbdcd5dce80327a656b0a6e19775fa","#,
+                r#""signature_algorithm":"sha256WithRSAEncryption","subject":"CN=example.com, O=Ex, Inc.","version":3}"#
+            )
+        );
+        // The same certificate as bare base64 and as DER.
+        let b64: String = leaf_pem.lines().filter(|l| !l.starts_with("-----")).collect();
+        assert_eq!(op("x509_parse", b64.as_str(), &[]), v);
+        let der = data_encoding::BASE64.decode(b64.as_bytes()).unwrap();
+        assert_eq!(op("x509_parse", Value::Bytes(der), &[]), v);
+
+        // A bundle gives a list; the CA is a self-signed RSA CA.
+        let all = op("x509_parse", CHAIN, &[]).into_list().unwrap();
+        assert_eq!(all.len(), 2);
+        let ca = all[1].clone().into_map().unwrap();
+        assert_eq!(json(&ca["public_key"]), r#"{"algorithm":"rsaEncryption","bits":2048,"exponent":65537}"#);
+        assert_eq!((ca["is_ca"].clone(), ca["self_signed"].clone()), (Value::Bool(true), Value::Bool(true)));
+        assert_eq!(json(&ca["key_usage"]), r#"["Key Cert Sign","CRL Sign"]"#);
+
+        assert!(try_op("x509_parse", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", &[]).is_err());
+        assert!(try_op("x509_parse", "hello", &[]).is_err());
+        let commented = format!("# Test Root CA\n{}", &CHAIN[leaf_pem.len()..]);
+        assert_eq!(op("x509_parse", commented.as_str(), &[]), all[1]);
+        assert!(try_op("x509_parse", Value::Bytes(vec![0x30, 0x03, 1, 2, 3]), &[]).is_err());
+    }
+
+    #[test]
+    fn iso_dates() {
+        use super::iso_utc;
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_utc(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(iso_utc(-1), "1969-12-31T23:59:59Z");
+        assert_eq!(iso_utc(253_402_300_799), "9999-12-31T23:59:59Z");
+        assert_eq!(iso_utc(-2_208_988_800), "1900-01-01T00:00:00Z");
     }
 
     #[test]

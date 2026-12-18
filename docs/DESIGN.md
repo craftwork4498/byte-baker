@@ -113,7 +113,7 @@ JSON instead.
 ```rust
 struct OpDef {
     name: &'static str,          // "from_base64": snake_case, used in the DSL
-    category: Category,          // Encoding, Text, Hashing, Compression, Data, List, Math, Logic, Network, System
+    category: Category,          // Encoding, Text, Hashing, Crypto, Compression, Data, List, Math, Logic, Network, System
     description: &'static str,
     args: &'static [ArgSpec],    // name, kind, default, choices, help
     input: Kind,
@@ -155,9 +155,10 @@ enum Runner {
 | Encoding    | `detect_encoding` (see below), `to_hex`, `from_hex`, `to_base64`, `from_base64` (standard/url, padding), `to_base32`, `from_base32`, `url_encode`, `url_decode`, `to_binary`, `from_binary`, `html_escape`, `html_unescape`, `decode_text`, `encode_text`; and in `ops/codecs.rs`: Base58 (bitcoin/ripple/flickr), Base62, Base85 (Ascii85/Z85/RFC 1924), Base45, octal, decimal, char codes (any base), hexdump (`hexdump -C` out; `hexdump -C`/`xxd` in), quoted-printable, string and Unicode escapes, Punycode (and IDN), Morse, `swap_endianness` |
 | Text        | `upper`, `lower`, `reverse`, `trim`, `replace` (regex), `regex_extract`, `split`, `fields` (awk-style), `substring` (cut -c), `join`, `lines`, `length`, `rot13`, `rot47`, `prepend`, `append`, `format` (template: `{}`, `{0}`, `{key}`, `{$var}`) |
 | Hashing     | `md5`, `sha1`, `sha256`, `sha512`, `crc32`; `hash(algorithm)` (MD4/5, SHA-1, SHA-2, SHA-3, Keccak, BLAKE2b/s, BLAKE3, RIPEMD-160, Whirlpool, SM3), `all_hashes`, `shake`, `hmac`, `checksum` (Adler-32, Fletcher, CRC-8/16/32/64 variants), `ntlm` |
+| Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, GCM with the tag appended), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_verify`/`jwt_sign` (HS256/384/512), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key, SANs, usages, fingerprints). Keys, IVs and secrets as text, hex or base64 |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
 | Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate` |
-| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
+| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
 | List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by`, `union`, `intersection`, `difference`, `symmetric_difference` (on a list of lists, e.g. from `fork`) |
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean`, `median`, `stddev`, `variance`, `luhn` |
 | Logic       | `contains`, `matches` (regex), `starts_with`, `ends_with`, `equals`, `is_hex`, `is_base64`, `is_utf8`, `not` |
@@ -521,7 +522,9 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 1. State across records (`collect` covers awk's `END`, `stop` covers `q`):
    `BEGIN` blocks, accumulators (`acc_add("k")`) and range conditions
    (`between(start, end)`).
-2. More ops: X.509 parsing, CFB/OFB modes (CSV, JWT, AES/DES and schemaless protobuf decoding are done; RS/ES-signed JWTs can be decoded but not checked).
+2. More ops. Done: CSV, JWT, AES/DES, X.509, schemaless protobuf. Next
+   candidates: RSA/ECDSA-signed JWTs (decoded today, not checked), CFB/OFB
+   modes, ChaCha20-Poly1305, protobuf encoding, and CSR/private-key parsing.
 3. Streaming mode for line-oriented recipes on huge inputs.
 4. Encoding detection, stage 2 (stage 1 is done; see "Encoding detection"
    above): a brute-force block like CyberChef's Magic that searches chains
@@ -543,7 +546,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bb` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), and early exit (`stop`, `-m`).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, JWT, X.509; checked against OpenSSL and published vectors), and early exit (`stop`, `-m`).
 
 Known gaps:
 - `bb check --write` keeps only the leading `#` header. Comments inside the
