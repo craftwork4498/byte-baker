@@ -143,6 +143,35 @@ pub struct Output {
     pub picked: Option<(usize, Option<Value>)>,
 }
 
+/// On a phone-sized screen one panel shows at a time, picked from the
+/// bottom bar (the CSS hides the others; wider screens show all of them).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MobileView {
+    Ops,
+    Recipe,
+    Input,
+    Output,
+}
+
+impl MobileView {
+    fn as_str(self) -> &'static str {
+        match self {
+            MobileView::Ops => "ops",
+            MobileView::Recipe => "recipe",
+            MobileView::Input => "input",
+            MobileView::Output => "output",
+        }
+    }
+}
+
+/// The width below which the layout is the one-panel phone layout. Keep in
+/// step with the `@media` rule in style.css.
+const NARROW: &str = "(max-width: 760px)";
+
+pub fn is_narrow() -> bool {
+    window().match_media(NARROW).ok().flatten().is_some_and(|m| m.matches())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Recipe,
@@ -170,6 +199,8 @@ pub struct St {
     pub selected: RwSignal<Option<usize>>,
     /// Show the per-step previews under the recipe's steps.
     pub show_previews: RwSignal<bool>,
+    /// Which panel shows on a narrow screen.
+    pub mobile_view: RwSignal<MobileView>,
     /// The last input from another tab or visit, offered by a button until
     /// the input changes.
     pub restore: RwSignal<Option<Input>>,
@@ -186,6 +217,14 @@ impl St {
     }
 
     /// Complete a drop into `list` at `idx`.
+    /// Pick up a step to place by tapping a gap in the recipe (touch
+    /// screens, where drag and drop isn't available).
+    pub fn pick_up(&self, d: Drag) {
+        self.drag.set(Some(d));
+        self.tab.set(Tab::Recipe);
+        self.mobile_view.set(MobileView::Recipe);
+    }
+
     pub fn drop_at(&self, list: NodePath, idx: usize) {
         match self.drag.get_untracked() {
             Some(Drag::New(n)) => self.edit(|r| {
@@ -391,6 +430,7 @@ fn App() -> impl IntoView {
         selected: RwSignal::new(None),
         show_previews: RwSignal::new(util::local_get(PREVIEWS_KEY).as_deref() != Some("0")),
         restore: RwSignal::new(start.restore),
+        mobile_view: RwSignal::new(MobileView::Recipe),
         run_gen: StoredValue::new(0),
     };
 
@@ -495,7 +535,15 @@ fn App() -> impl IntoView {
                 <share::ShareButton st />
                 <button on:click=move |_| st.run_now()>"Run ▶"</button>
             </header>
-            <main>
+            <div class="placing-bar">
+                {move || st.drag.with(|d| match d {
+                    Some(Drag::New(n)) => format!("Tap a gap to put {} there", n.label()),
+                    Some(Drag::Move(_)) => "Tap a gap to move the step there".to_string(),
+                    None => String::new(),
+                })}
+                <button class="subtle" on:click=move |_| { st.drag.set(None); st.hover_zone.set(None); }>"Cancel"</button>
+            </div>
+            <main data-view=move || st.mobile_view.get().as_str()>
                 <Palette st />
                 <section class="recipe-col">
                     <div class="tabs">
@@ -526,6 +574,16 @@ fn App() -> impl IntoView {
                     <panes::OutputPane st />
                 </section>
             </main>
+            <nav class="mobile-nav">
+                {[(MobileView::Ops, "Operations"), (MobileView::Recipe, "Recipe"), (MobileView::Input, "Input"), (MobileView::Output, "Output")]
+                    .into_iter()
+                    .map(|(v, label)| view! {
+                        <button class:active=move || st.mobile_view.get() == v
+                            class:has-error=move || v == MobileView::Output && st.err_path().is_some()
+                            on:click=move |_| st.mobile_view.set(v)>{label}</button>
+                    })
+                    .collect_view()}
+            </nav>
         </div>
     }
 }
@@ -551,13 +609,15 @@ fn Palette(st: St) -> impl IntoView {
                      make: std::sync::Arc<dyn Fn() -> Node + Send + Sync>,
                      control: bool| {
         let make2 = make.clone();
+        let make3 = make.clone();
         view! {
             <li class="op-item" class:control=control draggable="true" title=desc
                 on:dragstart=move |ev: leptos::ev::DragEvent| {
                     if let Some(dt) = ev.data_transfer() { let _ = dt.set_data("text/plain", label); }
                     st.drag.set(Some(Drag::New(make())));
                 }
-                on:dblclick=move |_| st.edit(|r| r.steps.push(make2()))>
+                on:click=move |_| if is_narrow() { st.pick_up(Drag::New(make3())) }
+                on:dblclick=move |_| if !is_narrow() { st.edit(|r| r.steps.push(make2())) }>
                 {label}
             </li>
         }
@@ -568,7 +628,10 @@ fn Palette(st: St) -> impl IntoView {
             <input type="search" placeholder="Search operations…"
                 prop:value=move || filter.get()
                 on:input=move |ev| filter.set(event_target_value(&ev)) />
-            <div class="hint">"Drag into the recipe, or double-click to append."</div>
+            <div class="hint">
+                <span class="wide-only">"Drag into the recipe, or double-click to append."</span>
+                <span class="narrow-only">"Tap an operation, then tap where it goes in the recipe."</span>
+            </div>
             {move || {
                 let f = filter.get();
                 let ctl: Vec<_> = control.iter()

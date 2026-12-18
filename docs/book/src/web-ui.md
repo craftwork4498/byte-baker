@@ -12,6 +12,12 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   conditions, `fork` branches and so on. Arguments get form fields generated
   from each operation's definition. In text fields, `\n` and `\t` mean
   newline and tab. The step that failed is outlined in red.
+- **On a phone** the app shows one panel at a time: switch between
+  Operations, Recipe, Input and Output with the bar at the bottom. Tap an
+  operation, then tap one of the "+ here" gaps in the recipe to put it there
+  (inside an `if`, `where` or `map` too). The ↕ button on a step picks it up
+  to move it the same way, and **Cancel** puts it back. Tapping a step's
+  preview opens it in Output.
 - **Step previews**: under each top-level step, a line shows its result's
   type, how long the step took, and the start of the value. Click it to see
   the whole value in Output (with the text, JSON and hexdump views, Copy and

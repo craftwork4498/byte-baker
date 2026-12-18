@@ -42,10 +42,20 @@ fn drop_zone(st: St, list: NodePath, idx: usize, empty: bool, placeholder: &'sta
                     st.hover_zone.set(Some(key2.clone()));
                 }
             }
-            on:drop=move |ev: leptos::ev::DragEvent| {
-                ev.prevent_default();
-                ev.stop_propagation();
-                st.drop_at(list.clone(), idx);
+            on:drop={
+                let list = list.clone();
+                move |ev: leptos::ev::DragEvent| {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    st.drop_at(list.clone(), idx);
+                }
+            }
+            // Tap to place what was picked up (touch screens).
+            on:click=move |ev| {
+                if st.drag.with_untracked(Option::is_some) {
+                    ev.stop_propagation();
+                    st.drop_at(list.clone(), idx);
+                }
             }>
             {empty.then_some(placeholder)}
         </div>
@@ -69,6 +79,7 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
     let p_drag = path.clone();
     let p_del = path.clone();
     let p_dis = path.clone();
+    let p_move = path.clone();
 
     let body = match node {
         Node::Op(c) => match def {
@@ -122,6 +133,8 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
                 <span class="name">{label}</span>
                 {sig.map(|s| view! { <span class="sig">{s}</span> })}
                 <span class="spacer"></span>
+                <button class="icon narrow-only" title="Move step"
+                    on:click=move |_| st.pick_up(Drag::Move(p_move.clone()))>"↕"</button>
                 {(!is_control).then(|| view! {
                     <button class="icon" title=if disabled { "Enable step" } else { "Disable step" }
                         on:click=move |_| st.edit(|r| {
@@ -159,7 +172,13 @@ fn step_preview(st: St, i: usize) -> impl IntoView {
                 <div class="preview" class:selected=selected class:dropped=dropped
                     title=move || if selected() { "Showing this value in Output: click to show the final output" }
                         else { "Show the value after this step in Output" }
-                    on:click=move |_| st.selected.update(|s| *s = if *s == Some(i) { None } else { Some(i) })>
+                    on:click=move |_| {
+                        st.selected.update(|s| *s = if *s == Some(i) { None } else { Some(i) });
+                        // On a phone the Output panel isn't beside the recipe: go to it.
+                        if crate::is_narrow() && st.selected.get_untracked() == Some(i) {
+                            st.mobile_view.set(crate::MobileView::Output);
+                        }
+                    }>
                     <span class="pv-what">{p.what}</span>
                     <span class="pv-ms">{format_ms(p.ms)}</span>
                     <span class="pv-snip">{p.snippet}</span>

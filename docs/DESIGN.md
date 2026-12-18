@@ -495,6 +495,16 @@ CyberChef-style three-column layout:
    variables are stored in the URL fragment (`var=name%3Dvalue`, repeated) and
    localStorage, and the Script tab's commands include them as `-v` flags.
 
+**Phones** (under 760 px wide). One panel shows at a time, picked from a
+bottom bar (Operations, Recipe, Input, Output): `main[data-view=…]` and
+CSS hide the others, so the desktop layout is untouched. HTML5 drag and drop
+doesn't work on most touch browsers, so tapping an operation (or a card's ↕
+button) "picks it up" by setting the same `St::drag` a drag would, switches
+to the recipe, and turns every drop zone into a "+ here" tap target, nested
+slots included; tapping one calls the same `St::drop_at`. A bar at the top
+says what's being placed and can cancel. Tapping a step preview opens the
+Output panel.
+
 **Encoding detection** (`bb_core::detect`). For each decoder there is a cheap
 check of whether the value fits its rules: character set, length and
 padding, markers such as `<~ ~>`, `xn--`, `%XX`, `\uXXXX` or `&lt;`, the
