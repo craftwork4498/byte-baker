@@ -98,7 +98,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.target }}
+          name: bin-${{ matrix.target }}
           path: ${{ steps.package.outputs.file }}
           if-no-files-found: error
 
@@ -113,6 +113,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          # Only this workflow's archives: a release run also has the Pages
+          # site's artifact.
+          pattern: bin-*
           path: dist
           merge-multiple: true
       - name: Upload
