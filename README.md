@@ -11,30 +11,30 @@
 | [Releases](https://github.com/craftwork4498/byte-baker/releases)
 | [crates.io](https://crates.io/crates/byte-baker)
 
-A CyberChef-style data workbench in Rust. Build a recipe by drag-and-drop in a
-static web app, then export it as a `.bbk` script and run it over bulk data with
-the `bytebaker` CLI. Both use the same engine.
+**Build a recipe visually, then run the same recipe over millions of lines.**
 
-Documentation is an mdbook in `docs/book` (`mise run docs:serve`). Its operation reference is generated from the registry with `bytebaker ops --markdown`. [docs/DESIGN.md](docs/DESIGN.md) covers the architecture.
+Byte Baker is a CyberChef-style data workbench in Rust. In the
+[web app](https://craftwork4498.github.io/byte-baker/), drag typed steps such as
+`from_base64`, `regex_extract`, `jq`, `sha256` or `x509_parse` into a recipe,
+with branches and loops, and see each step's result as you go. Then export the
+recipe as a `.bbk` script and run it with the `bytebaker` CLI over files and
+stdin, on every core. Both use the same engine, so what you saw in the browser
+is what you get on 10 GB of logs. There are
+[160 operations](https://craftwork4498.github.io/byte-baker/book/ops/index.html)
+for encodings, hashing, crypto, compression, JSON, CSV, text and networking.
 
-## Setup
+<p align="center">
+  <img src="docs/book/src/images/screenshot.png" alt="The web app: a recipe that keeps non-2xx requests from an access log and URL-decodes them, with each step's result shown under it" width="900">
+</p>
 
-The toolchain is managed with [mise](https://mise.jdx.dev): Rust 1.100.1 with the
-wasm32 target, plus [trunk](https://trunkrs.dev).
+## Install
 
 ```sh
-mise install
-mise run test        # all native tests
-mise run lint        # fmt + clippy (native and wasm)
-mise run hooks       # install git pre-commit hooks (prek): fmt, clippy, tests, docs
-mise run check       # run every hook on all files
-mise run web         # dev server for the UI (hot reload)
-mise run web:build   # static site -> crates/bb-web/dist
-mise run cli -- ops  # run the CLI via cargo
-mise run docs        # build the mdbook (docs/book/book); docs:serve for live reload
-cargo install --path crates/bb-cli   # install `bytebaker` from this checkout
-mise run release:check   # package every crate as crates.io would
+cargo install byte-baker      # installs the `bytebaker` command
 ```
+
+Prebuilt binaries are on the [Releases](https://github.com/craftwork4498/byte-baker/releases) page.
+The web app needs no install: it runs entirely in your browser, and your data stays there unless a recipe uses network steps.
 
 ## CLI
 
@@ -60,7 +60,7 @@ bytebaker run --help         # all flags and more examples
 
 Lists print one item per line (`--json` gives JSON). `where`/`skip` drop
 records. `$file`, `$name`, `$line` and `$index` are set for every record. See
-[docs/DESIGN.md](docs/DESIGN.md#shell-idioms) for the full table.
+the [shell idioms](https://craftwork4498.github.io/byte-baker/book/shell-idioms.html) page for the full table.
 
 ## DSL at a glance
 
@@ -81,16 +81,20 @@ fork { branch { md5 } branch { dns_lookup(type="MX") } }
 - upper   # leading "-" disables a step
 ```
 
-## Layout
+## Crates
 
-Published to crates.io as `byte-baker` (the `bytebaker` command), `byte-baker-core` and `byte-baker-macros`. See the [Releasing](docs/book/src/releasing.md) page.
+| crate | | purpose |
+|-------|-|---------|
+| [`byte-baker`](https://crates.io/crates/byte-baker) | [docs.rs](https://docs.rs/byte-baker) | the `bytebaker` command; `bytebaker build` compiles a recipe into a standalone program |
+| [`byte-baker-core`](https://crates.io/crates/byte-baker-core) | [docs.rs](https://docs.rs/byte-baker-core) | `Value` types, operations, recipe AST, DSL parser and printer, executor (native and wasm) |
+| [`byte-baker-macros`](https://crates.io/crates/byte-baker-macros) | [docs.rs](https://docs.rs/byte-baker-macros) | `main!`/`recipe!`: recipes checked at compile time |
 
-| crate | purpose |
-|-------|---------|
-| `crates/bb-core` | `Value` types, op registry and ops, recipe AST, DSL parser/printer, executor (native + wasm) |
-| `crates/bb-cli`  | the `bytebaker` binary; `bytebaker build` compiles a recipe into a standalone program |
-| `crates/bb-macros` | `main!`/`recipe!` proc macros: recipes checked at compile time |
-| `crates/bb-web`  | Leptos CSR UI, built with trunk |
+The web app (`crates/bb-web`, Leptos, built with trunk) isn't published as a crate.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the toolchain setup, tests and hooks,
+and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## License
 

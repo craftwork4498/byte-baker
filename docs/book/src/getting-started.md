@@ -2,13 +2,14 @@
 
 ## Install
 
-The repository uses [mise](https://mise.jdx.dev) to pin the toolchain (Rust
-with the wasm target, trunk and mdbook):
-
 ```sh
-mise install
-cargo install --path crates/bb-cli     # installs `bytebaker`
+cargo install byte-baker     # installs the `bytebaker` command
 ```
+
+Or download a prebuilt binary from the
+[Releases](https://github.com/craftwork4498/byte-baker/releases) page. To build
+from a checkout, see
+[CONTRIBUTING.md](https://github.com/craftwork4498/byte-baker/blob/main/CONTRIBUTING.md).
 
 The command is `bytebaker`. For something shorter, add an alias such as
 `alias bb=bytebaker`, unless you use Babashka, which installs its own `bb`.
