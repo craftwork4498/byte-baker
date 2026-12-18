@@ -464,6 +464,17 @@ reason}`; the web UI shows them above the output as a "Looks like:" row.
 Clicking one inserts it after the selected step (and selects it, so the
 next suggestions follow the chain) or appends it.
 
+Some checks need to know whether text reads as English: `english_score`
+combines how close the letter frequencies are to English (cosine
+similarity) with the share of common English words, scaled down when the
+text is mostly digits or punctuation, so JSON, logs and hex score near 0.
+With it the detector finds Caesar shifts (all 25 rotations are tried; the
+best is suggested as `rot13` or `rot13(amount=k)` when it reads clearly
+better, or when every word of a short text becomes a common word), ROT47,
+and form encoding that only uses `+` for spaces. base58 that carries a
+valid base58check checksum (Bitcoin addresses) is suggested with high
+confidence even though it decodes to binary.
+
 **Step previews.** Runs go through `run_traced`, so each top-level card gets a
 one-line footer: type, time, and the start of the value (`preview::Tracer`
 keeps only these summaries, plus a clone of the one selected step's value).
@@ -534,10 +545,7 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 4. Encoding detection, stage 2 (stage 1 is done; see "Encoding detection"
    above): a brute-force block like CyberChef's Magic that searches chains
    of decoders a few levels deep, keeps branches whose output scores well,
-   and offers the best chains as steps to insert. Stage 1 also misses some
-   things a smarter judge would catch: base58check (Bitcoin addresses: check
-   the checksum), ROT13 and other ciphers of English (needs an
-   "English-likeness" score), and `+`-for-space form encoding.
+   and offers the best chains as steps to insert.
 5. Saved recipes from the CLI (the web UI has a library; see "Saved
    recipes" above): recipes in `~/.config/byte-baker/recipes/`, run by name
    (`bb run @name`) and listed with `bb recipes`, reading the web UI's

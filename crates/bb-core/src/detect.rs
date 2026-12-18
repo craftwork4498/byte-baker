@@ -229,6 +229,38 @@ fn detect_text(s: &str, out: &mut Vec<Guess>) {
     } else if ["\\n", "\\t", "\\x", "\\r", "\\\""].iter().any(|e| t.contains(e)) {
         consider(out, &input, "unescape_string", &[], 0.7, &why("backslash escapes"));
     }
+    // Rotated letters (ROT13 or another Caesar shift), and ROT47.
+    let here = english_score(t);
+    if t.split_whitespace().count() >= 2 && t.chars().filter(char::is_ascii_alphabetic).count() >= 8 {
+        let best = (1..26i64).map(|k| (k, english_score(&rotate_letters(t, k)))).max_by(|a, b| a.1.total_cmp(&b.1));
+        // Short texts can't show letter frequencies; there, every word must be a common one.
+        if let Some((k, score)) = best
+            && (score >= 0.6 || all_common_words(&rotate_letters(t, k)))
+            && score >= here + 0.3
+        {
+            let args: &[(&'static str, Value)] = if k == 13 { &[] } else { &[("amount", Value::Int(k))] };
+            consider(out, &input, "rot13", args, 0.9, &why(&format!("letters read as English when rotated by {k}")));
+        }
+    }
+    if t.chars().filter(|c| ('!'..='~').contains(c)).count() >= 8 {
+        let rotated = rot47(t);
+        let score = english_score(&rotated);
+        if score >= 0.6 && score >= here + 0.3 {
+            consider(out, &input, "rot47", &[], 0.9, &why("reads as English after ROT47"));
+        }
+    }
+    // Form encoding with only `+` for spaces (`%XX` is handled above).
+    if percent == 0
+        && t.contains('+')
+        && !t.contains(char::is_whitespace)
+        && t.split('+').filter(|w| !w.is_empty()).count() >= 2
+    {
+        let decoded = t.replace('+', " ");
+        if english_score(&decoded) >= 0.4 {
+            consider(out, &input, "url_decode", &[], 0.8, &why("words joined by + (form encoding)"));
+        }
+    }
+
     // One `=XX` is as likely a setting (`timeout=30`) as quoted-printable.
     let qp = count_escapes(t, "=", 2, |c| c.is_ascii_digit() || (c.is_ascii_uppercase() && c.is_ascii_hexdigit()));
     let soft_breaks = t.contains("=\n") || t.contains("=\r\n");
@@ -273,7 +305,25 @@ fn detect_text(s: &str, out: &mut Vec<Guess>) {
     if pad == 0 && (6..=MAX_BIGNUM).contains(&n) {
         let b58 = |c: char| c.is_ascii_alphanumeric() && !matches!(c, '0' | 'O' | 'I' | 'l');
         if compact.chars().all(b58) {
-            consider(out, &input, "from_base58", &[], 0.55, &why("base58 alphabet"));
+            match base58check_version(&input) {
+                Some(version) => consider_binary(
+                    out,
+                    &input,
+                    "from_base58",
+                    &[],
+                    0.95,
+                    &why(&format!(
+                        "base58 with a valid base58check checksum (version byte {version:#04x}{})",
+                        match (version, n) {
+                            (0x00, 25..=34) => ", a Bitcoin address",
+                            (0x05, 25..=34) => ", a Bitcoin script address",
+                            _ => "",
+                        }
+                    )),
+                    0.9,
+                ),
+                None => consider(out, &input, "from_base58", &[], 0.55, &why("base58 alphabet")),
+            }
         } else if compact.chars().all(|c| c.is_ascii_alphanumeric()) {
             consider(out, &input, "from_base62", &[], 0.35, &why("base62 alphabet"));
         }
@@ -289,6 +339,88 @@ fn detect_text(s: &str, out: &mut Vec<Guess>) {
     if t.len() >= 3 && t.len() % 3 != 1 && t.chars().all(b45) && t.chars().any(|c| c.is_ascii_uppercase()) {
         consider(out, &input, "from_base45", &[], 0.45, &why("base45 alphabet"));
     }
+}
+
+/// The version byte, if `v` decodes from base58 with a valid base58check
+/// checksum (the last 4 bytes are the start of SHA-256(SHA-256(the rest))).
+fn base58check_version(v: &Value) -> Option<u8> {
+    use sha2::{Digest, Sha256};
+    let Value::Bytes(b) = try_op("from_base58", &[], v)? else { return None };
+    if b.len() < 5 {
+        return None;
+    }
+    let (body, check) = b.split_at(b.len() - 4);
+    (Sha256::digest(Sha256::digest(body))[..4] == *check).then_some(body[0])
+}
+
+fn rotate_letters(s: &str, k: i64) -> String {
+    let k = k.rem_euclid(26) as u8;
+    s.chars()
+        .map(|c| match c {
+            'a'..='z' => ((c as u8 - b'a' + k) % 26 + b'a') as char,
+            'A'..='Z' => ((c as u8 - b'A' + k) % 26 + b'A') as char,
+            c => c,
+        })
+        .collect()
+}
+
+fn rot47(s: &str) -> String {
+    s.chars().map(|c| if ('!'..='~').contains(&c) { (b'!' + (c as u8 - b'!' + 47) % 94) as char } else { c }).collect()
+}
+
+/// English letter frequencies (percent), a to z.
+const ENGLISH_FREQ: [f64; 26] = [
+    8.17, 1.49, 2.78, 4.25, 12.70, 2.23, 2.02, 6.09, 6.97, 0.15, 0.77, 4.03, 2.41, 6.75, 7.51, 1.93, 0.10, 5.99, 6.33,
+    9.06, 2.76, 0.98, 2.36, 0.15, 1.97, 0.07,
+];
+
+/// Common English words, plus a few that turn up in puzzles and secrets.
+const COMMON_WORDS: &[&str] = &[
+    "the", "of", "and", "to", "a", "in", "is", "it", "you", "that", "he", "was", "for", "on", "are", "with", "as", "i",
+    "his", "they", "be", "at", "one", "have", "this", "from", "or", "had", "by", "not", "but", "what", "some", "we",
+    "can", "out", "other", "were", "all", "there", "when", "up", "use", "your", "how", "said", "an", "each", "she",
+    "which", "do", "their", "time", "if", "will", "way", "about", "many", "then", "them", "would", "like", "so",
+    "these", "her", "make", "see", "him", "two", "has", "look", "more", "day", "could", "go", "come", "did", "no",
+    "most", "people", "my", "over", "know", "than", "call", "who", "may", "down", "been", "now", "find", "any", "new",
+    "work", "take", "get", "place", "made", "where", "after", "back", "only", "me", "give", "our", "very", "just",
+    "good", "us", "here", "must", "why", "well", "also", "world", "hello", "message", "secret", "flag", "password",
+    "key", "please", "thanks", "meet", "attack", "dawn",
+];
+
+/// Two or more words, every one of them in [`COMMON_WORDS`].
+fn all_common_words(s: &str) -> bool {
+    let words: Vec<String> =
+        s.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect();
+    words.len() >= 2 && words.iter().all(|w| COMMON_WORDS.contains(&w.as_str()))
+}
+
+/// How much `s` reads like English prose, 0 to 1: letter frequencies and
+/// common words, scaled down when it is mostly digits or punctuation.
+/// Structured text (JSON, logs, hex) and scrambled letters score near 0.
+pub fn english_score(s: &str) -> f64 {
+    let s: String = s.chars().take(4096).collect();
+    let mut counts = [0f64; 26];
+    let mut letters = 0usize;
+    for c in s.chars().filter(char::is_ascii_alphabetic) {
+        counts[(c.to_ascii_lowercase() as u8 - b'a') as usize] += 1.0;
+        letters += 1;
+    }
+    if letters < 6 {
+        return 0.0;
+    }
+    let dot: f64 = counts.iter().zip(ENGLISH_FREQ).map(|(a, b)| a * b).sum();
+    let norm =
+        counts.iter().map(|a| a * a).sum::<f64>().sqrt() * ENGLISH_FREQ.iter().map(|b| b * b).sum::<f64>().sqrt();
+    let freq = ((dot / norm - 0.55) / 0.3).clamp(0.0, 1.0);
+    let words: Vec<String> =
+        s.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect();
+    let common = words.iter().filter(|w| COMMON_WORDS.contains(&w.as_str())).count() as f64 / words.len().max(1) as f64;
+    let confidence = (words.len() as f64 / 3.0).min(1.0);
+    let word = (common / 0.4).min(1.0) * confidence;
+    let chars = s.chars().count() as f64;
+    let alpha = s.chars().filter(|c| c.is_ascii_alphabetic() || *c == ' ').count() as f64 / chars;
+    let alpha = ((alpha - 0.5) / 0.3).clamp(0.0, 1.0);
+    alpha * (0.45 * freq + 0.55 * word)
 }
 
 /// The start of a long text, cut where a decoder can still read it: at a
@@ -487,6 +619,48 @@ mod tests {
     }
 
     #[test]
+    fn english_scores() {
+        for s in [
+            "The quick brown fox jumps over the lazy dog.",
+            "Meet me at the usual place at 10pm",
+            "This is a secret message, please do not share it with anyone else.",
+        ] {
+            assert!(english_score(s) > 0.7, "{s}: {}", english_score(s));
+        }
+        for s in [
+            "Guvf vf n frperg zrffntr, cyrnfr qb abg funer vg jvgu nalbar ryfr.",
+            "SGVsbG8sIFdvcmxkIQ==",
+            "qwkzj fptxv mbnlr gdyhs wkqzp",
+            r#"{"hello": "world", "n": [1, 2, 3]}"#,
+            r#"127.0.0.1 - - [16/Dec/2026:00:00:00] "GET /index.html HTTP/1.1" 200 512"#,
+            "68656c6c6f",
+        ] {
+            assert!(english_score(s) < 0.3, "{s}: {}", english_score(s));
+        }
+    }
+
+    #[test]
+    fn finds_rotations_form_encoding_and_base58check() {
+        let g = &detect(&Value::from("Guvf vf n frperg zrffntr, cyrnfr qb abg funer vg."))[0];
+        assert_eq!(
+            (g.step().as_str(), &g.output),
+            ("rot13", &Value::from("This is a secret message, please do not share it."))
+        );
+        assert_eq!(detect(&Value::from("uryyb jbeyq"))[0].output, Value::from("hello world"));
+        // Caesar's own shift of 3, undone by rotating 23.
+        let g = &detect(&Value::from("Wkh txlfn eurzq ira mxpsv ryhu wkh odcb grj"))[0];
+        assert_eq!(g.step(), "rot13(amount=23)");
+        let g = &detect(&Value::from("%9:D :D 2 D64C6E >6DD286[ A=62D6 5@ ?@E D92C6 :E]"))[0];
+        assert_eq!((g.op, &g.output), ("rot47", &Value::from("This is a secret message, please do not share it.")));
+        let g = &detect(&Value::from("meet+me+at+the+usual+place"))[0];
+        assert_eq!((g.op, &g.output), ("url_decode", &Value::Bytes(b"meet me at the usual place".to_vec())));
+        // The Bitcoin genesis address: base58check, so suggested although it decodes to binary.
+        let g = &detect(&Value::from("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"))[0];
+        assert_eq!(g.op, "from_base58");
+        assert!(g.score > 0.8 && g.reason.contains("Bitcoin address"), "{} {}", g.score, g.reason);
+    }
+
+    #[test]
     fn plain_text_gets_no_confident_guess() {
         for s in [
             "hello world",
@@ -505,6 +679,10 @@ mod tests {
             "Meet me at the usual place at 10pm",
             r#"127.0.0.1 - - [16/Dec/2026:00:00:00] "GET /index.html HTTP/1.1" 200 512"#,
             "deadbeef",
+            "C++ and Rust are both fine",
+            "a+b+c",
+            "Hello there, General Kenobi",
+            "this is just a normal sentence about nothing much",
         ] {
             assert_eq!(ops(s), Vec::<&str>::new(), "{s}");
         }
