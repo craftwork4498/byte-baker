@@ -699,7 +699,7 @@ feature goes in when it fits that, and in the form that fits it best.
 
 ### Next, in order
 
-**1. Foundations** (makes the later phases cheaper and the wasm smaller)
+**1. Foundations** (done 2026-12-19; made the later phases cheaper and the wasm smaller)
 
 - ~~Split `ops/crypto.rs`~~ Done: `symmetric.rs` (AES, ChaCha20, DES),
   `x509.rs` (certificates, CSRs, `key_parse`), `jwt.rs`, and `keys.rs` (key
