@@ -84,8 +84,9 @@ Builtins:
 - **Truthiness.** Inside a filter, jq's rules apply: only `false` and `null`
   are false. The value `jq` returns is then judged by Byte Baker's rules, where `0`
   and `""` are false too.
-- **Bytes.** jq has no bytes type, so bytes are decoded as UTF-8 (invalid
-  sequences become U+FFFD).
+- **Bytes.** jq has no bytes type. Text or bytes given to `jq` directly
+  are parsed as JSON. Bytes inside a list or map become a string if they
+  are valid UTF-8, otherwise `{"bytes": "<base64>"}`, as in JSON output.
 
 ## Combining lists from a map
 

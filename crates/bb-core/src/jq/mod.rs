@@ -76,10 +76,18 @@ pub fn run(filter: &str, input: Value, env: Option<&Env>) -> Result<Vec<Value>> 
     })
 }
 
-/// jq has no bytes type: treat bytes as (lossily decoded) strings.
+/// jq has no bytes type: bytes that are UTF-8 become strings, others
+/// `{"bytes": "<base64>"}`, as in JSON output.
 pub(crate) fn normalize(v: Value) -> Value {
     match v {
-        Value::Bytes(b) => Value::Text(String::from_utf8_lossy(&b).into_owned()),
+        // As in `Value::to_json`: UTF-8 bytes are text, others a tagged object.
+        Value::Bytes(b) => match String::from_utf8(b) {
+            Ok(s) => Value::Text(s),
+            Err(e) => {
+                let b64 = data_encoding::BASE64.encode(e.as_bytes());
+                Value::Map([("bytes".to_string(), Value::Text(b64))].into())
+            }
+        },
         Value::List(l) => Value::List(l.into_iter().map(normalize).collect()),
         Value::Map(m) => Value::Map(m.into_iter().map(|(k, v)| (k, normalize(v))).collect()),
         v => v,

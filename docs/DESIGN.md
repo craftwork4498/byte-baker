@@ -723,9 +723,12 @@ feature goes in when it fits that, and in the form that fits it best.
   `bb_core::library` holds entries, the bundle JSON, `.bbk` conversion and
   summaries; the web app and `bytebaker recipes` both use it, and a bundle
   imported by the CLI is written in canonical DSL form.
-- Decide how bytes appear in JSON output. Today non-UTF-8 bytes become hex
-  and UTF-8 bytes become text, so bytes `ff` and text `"ff"` look the same in
-  `--json`/`--jsonl`.
+- ~~Decide how bytes appear in JSON output~~ Done: UTF-8 bytes are a
+  string, other bytes `{"bytes": "<base64>"}` (was a hex string, which
+  looked like text). The same rule applies to `--json`/`--jsonl`,
+  `json_stringify`, lists and maps converted to text, and jq input (which
+  used to decode lossily). `json_parse` doesn't turn the object back into
+  bytes, since real JSON often has a `bytes` key.
 - ~~Split `bb-cli/src/run.rs`~~ Done: `run/input.rs` (sources),
   `run/output.rs` (rendering, ordered writing, in-place files),
   `run/worker.rs` (the worker and the parallel runner); `run/mod.rs` keeps

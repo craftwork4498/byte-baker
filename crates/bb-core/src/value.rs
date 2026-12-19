@@ -190,7 +190,9 @@ impl Value {
 
     // ---------- JSON bridging ----------
 
-    /// Convert to JSON. Bytes become text if valid UTF-8, otherwise a hex string.
+    /// Convert to JSON. Bytes that are valid UTF-8 become a string; other
+    /// bytes become `{"bytes": "<base64>"}`, so they can't be mistaken for
+    /// text (bytes `ff` and the text `"ff"` used to look the same).
     pub fn to_json(&self) -> serde_json::Value {
         use serde_json::Value as J;
         match self {
@@ -201,7 +203,7 @@ impl Value {
             Value::Text(s) => J::String(s.clone()),
             Value::Bytes(b) => match std::str::from_utf8(b) {
                 Ok(s) => J::String(s.to_owned()),
-                Err(_) => J::String(data_encoding::HEXLOWER.encode(b)),
+                Err(_) => serde_json::json!({ "bytes": data_encoding::BASE64.encode(b) }),
             },
             Value::List(l) => J::Array(l.iter().map(Value::to_json).collect()),
             Value::Map(m) => J::Object(m.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()),

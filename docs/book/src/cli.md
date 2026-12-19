@@ -64,6 +64,10 @@ line as it arrives.
 - A **list prints one item per line**, so `regex_extract` acts like `grep -o`.
 - Maps and numbers print as compact JSON. `--json` prints every output as
   JSON; `--jsonl` adds `source`, `line` and `input` to each record.
+- In JSON, bytes that are valid UTF-8 are written as a string. Other bytes
+  are written as `{"bytes": "<base64>"}`, so `printf ff | bytebaker run
+  --json -e from_hex` prints `{"bytes":"/w=="}` and can't be mistaken for
+  the text `"ff"`. `json_stringify` and `jq` use the same rule.
 - A record dropped by `where`/`skip` prints nothing.
 
 ## Flags

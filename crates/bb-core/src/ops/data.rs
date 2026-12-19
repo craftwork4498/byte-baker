@@ -16,7 +16,9 @@ pub static OPS: &[OpDef] = &[
     OpDef {
         name: "json_stringify",
         category: Category::Data,
-        description: "Serialise a value as JSON text. Text input that is already JSON is re-formatted.",
+        description: "Serialise a value as JSON text. Text input that is already JSON is re-formatted. \
+                      Bytes that are valid UTF-8 become a string; other bytes become \
+                      `{\"bytes\": \"<base64>\"}` so they can't be mistaken for text.",
         args: &[ArgSpec::bool("pretty", false, "Indent output")],
         input: Kind::Any,
         output: Kind::Text,
@@ -45,6 +47,7 @@ pub static OPS: &[OpDef] = &[
         description: "Run a jq filter, e.g. `.items[] | {name, id}`. JSON text is parsed first. \
                       One result is returned as is, several as a list, none as null \
                       (so `where jq(\"select(.ok)\")` drops records). $file and other recipe variables are visible. \
+                      Bytes in a list or map that aren't valid UTF-8 reach the filter as `{\"bytes\": \"<base64>\"}`. \
                       See the jq filters page for what is supported.",
         args: &[
             ArgSpec::text_req("filter", "jq filter"),

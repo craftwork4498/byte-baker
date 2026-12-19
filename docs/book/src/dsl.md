@@ -29,7 +29,8 @@ automatically when that's safe:
   than being silently corrupted; use `decode_text(lossy=true)` to opt in to
   lossy conversion.
 - numbers ↔ text in decimal.
-- lists and maps → text as JSON.
+- lists and maps → text as JSON. Bytes inside them that aren't valid
+  UTF-8 become `{"bytes": "<base64>"}`.
 
 **Truthiness** (used by conditions): `null`, `false`, `0`, and empty
 text, bytes, lists and maps are false. Everything else is true.
