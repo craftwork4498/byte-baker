@@ -730,7 +730,10 @@ feature goes in when it fits that, and in the form that fits it best.
   `run/output.rs` (rendering, ordered writing, in-place files),
   `run/worker.rs` (the worker and the parallel runner); `run/mod.rs` keeps
   the arguments and `cmd_run`.
-- Split jq's builtins from its evaluator (`jq/eval.rs`).
+- ~~Split jq's builtins from its evaluator~~ Done: `jq/eval.rs` (the
+  evaluator, paths and assignment), `jq/builtins.rs` (the builtin table and
+  `Eval::call`), `jq/value.rs` (comparison, arithmetic, paths, `@format`s,
+  regexes).
 
 **2. Logs and incident triage**
 

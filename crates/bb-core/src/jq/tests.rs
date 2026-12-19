@@ -4,7 +4,7 @@ use super::*;
 fn jq(filter: &str, input: &str) -> String {
     let v = Value::from_json(serde_json::from_str(input).unwrap());
     match run(filter, v, None) {
-        Ok(out) => out.iter().map(eval::to_json).collect::<Vec<_>>().join("\n"),
+        Ok(out) => out.iter().map(value::to_json).collect::<Vec<_>>().join("\n"),
         Err(e) => format!("error: {e}"),
     }
 }
@@ -228,5 +228,5 @@ fn deeply_nested_filter_parses_quickly() {
 fn bb_variables_are_visible() {
     let env = Env::new([("file".to_owned(), Value::from("a.json"))]);
     let out = run("{f: $file, n: .n}", Value::from_json(serde_json::json!({"n": 1})), Some(&env)).unwrap();
-    assert_eq!(eval::to_json(&out[0]), r#"{"f":"a.json","n":1}"#);
+    assert_eq!(value::to_json(&out[0]), r#"{"f":"a.json","n":1}"#);
 }

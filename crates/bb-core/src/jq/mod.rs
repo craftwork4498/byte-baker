@@ -9,9 +9,11 @@
 //! date functions, and SQL-style or stream builtins. Object keys come out
 //! sorted, because maps are ordered by key.
 
+mod builtins;
 mod eval;
 mod lex;
 mod parse;
+mod value;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -69,7 +71,7 @@ pub fn run(filter: &str, input: Value, env: Option<&Env>) -> Result<Vec<Value>> 
     ev.eval(&expr, &normalize(input), &eval::Vars::default()).map_err(|eval::JqError(v)| {
         Error::op(match v {
             Value::Text(s) => s,
-            v => format!("{} (not a string)", eval::to_json(&v)),
+            v => format!("{} (not a string)", value::to_json(&v)),
         })
     })
 }

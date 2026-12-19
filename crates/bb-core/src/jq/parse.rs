@@ -3,8 +3,9 @@
 //! comparison, `+ -`, `* / %`, unary `-`, postfix (`.a`, `[i]`, `[]`, `?`).
 
 use super::SyntaxError;
-use super::eval::{FORMATS, builtin_arity};
+use super::builtins::builtin_arity;
 use super::lex::{Part, Tok, Token};
+use super::value::FORMATS;
 use crate::Value;
 
 #[derive(Debug, Clone)]
