@@ -659,6 +659,19 @@ Known gaps:
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
   list ops, or `collect`, instead).
-- The release wasm is about 2.6 MB, 980 KB gzipped (regex, reqwest, Leptos,
-  ICU data for IDNA; the CyberChef group 1 ops added 230 KB). Size hasn't been
-  optimised yet.
+- The release wasm is about 2.8 MB, 1.1 MB gzipped. The web build uses its
+  own `wasm-release` profile (opt-level `z` for every crate, not just bb-web;
+  native code at `z` runs about 1.5x slower than at 3, which matters little
+  for browser-sized inputs) plus `wasm-opt -Oz`; that took it from 3.9 MB
+  (1.5 MB gzipped). Before wasm-opt, the largest parts are bb-core's own code
+  (~680 KB), regex (~440 KB with regex-syntax and aho-corasick), Leptos
+  (~275 KB) and RSA's bignum arithmetic (~130 KB), plus ~680 KB of data
+  (Unicode tables for regex and IDNA, among others). Tried and not worth it:
+  opt-level `s` (bigger than `z`), opt-level 2 for bb-core and the hot crates
+  (gives most of the size back, because generic dependency code is compiled
+  inside bb-core), `wasm-opt --converge` (2 KB), and unicode-rs for IDNA
+  (ICU4X is the smaller back end). Turning off regex's `perf-*` features on
+  wasm would help, but `leptos_config` depends on regex with default
+  features, and features are unified. Replacing x509-parser with the `der`
+  and `x509-cert` crates that RSA and ECDSA already pull in is the next
+  candidate.

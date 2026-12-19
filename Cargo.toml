@@ -27,3 +27,9 @@ codegen-units = 1
 
 [profile.release.package.bb-web]
 opt-level = "z"
+
+# The web app (trunk uses it via data-cargo-profile in index.html): small
+# code for every crate, not just bb-web. The CLI keeps `release`.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
