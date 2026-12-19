@@ -710,8 +710,12 @@ feature goes in when it fits that, and in the form that fits it best.
   `organizationIdentifier`, and secp521r1 keys reporting 521 bits (was
   528). New op: `asn1_parse` (`ops/asn1.rs`, which also holds the OID names
   and string decoding the X.509 ops use). Wasm: -40 KB raw, -14 KB gzipped.
-- One hash-algorithm type shared by `hash`, `hmac`, JWT and RSA/ECDSA, so
-  every op offers the same set.
+- ~~One hash-algorithm table~~ Done: `ops/digests.rs` maps hash names to
+  implementations once (`with_signature_digest!` for SHA-1/2/3, which have
+  the OIDs PKCS#1 v1.5 needs; `with_digest!` adds MD4/5, Keccak, BLAKE2,
+  RIPEMD, Whirlpool and SM3), with shared `digest` and `hmac` helpers.
+  `hash`, `hmac`, the JWT ops and RSA/ECDSA use it; RSA and ECDSA gained
+  SHA-224, SHA-512/224, SHA-512/256 and SHA-3 (checked against OpenSSL).
 - Move the saved-recipe library format (entries, bundle JSON, summaries)
   from `bb-web` and `bb-cli` into `bb-core`; both currently parse it.
 - Decide how bytes appear in JSON output. Today non-UTF-8 bytes become hex

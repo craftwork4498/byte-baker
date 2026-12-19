@@ -4,13 +4,11 @@ use std::rc::Rc;
 
 use getrandom::SysRng;
 use getrandom::rand_core::UnwrapErr;
-use sha2::Digest;
 
+use super::digests::{self, ECDSA_HASHES, SIGNATURE_HASHES, with_signature_digest};
 use super::keys::{PrivateKey, PublicKey, key_bytes, private_key, public_key};
 use super::prelude::*;
 
-const RSA_HASHES: &[&str] = &["sha1", "sha256", "sha384", "sha512"];
-const EC_HASHES: &[&str] = &["auto", "sha1", "sha256", "sha384", "sha512"];
 const SIG_FORMATS: &[&str] = &["hex", "base64"];
 
 const PUBLIC_KEY_HELP: &str = "Public key: PEM or base64 (a public key, certificate or private key) or a JWK";
@@ -27,7 +25,7 @@ pub static OPS: &[OpDef] = &[
         args: &[
             ArgSpec::text_req("key", PUBLIC_KEY_HELP),
             ArgSpec::choice("padding", &["oaep", "pkcs1"], "oaep", "Padding scheme"),
-            ArgSpec::choice("hash", RSA_HASHES, "sha256", "Hash for OAEP"),
+            ArgSpec::choice("hash", SIGNATURE_HASHES, "sha256", "Hash for OAEP"),
         ],
         input: Kind::Bytes,
         output: Kind::Bytes,
@@ -41,7 +39,7 @@ pub static OPS: &[OpDef] = &[
         args: &[
             ArgSpec::text_req("key", PRIVATE_KEY_HELP),
             ArgSpec::choice("padding", &["oaep", "pkcs1"], "oaep", "Padding scheme"),
-            ArgSpec::choice("hash", RSA_HASHES, "sha256", "Hash for OAEP"),
+            ArgSpec::choice("hash", SIGNATURE_HASHES, "sha256", "Hash for OAEP"),
         ],
         input: Kind::Bytes,
         output: Kind::Bytes,
@@ -55,7 +53,7 @@ pub static OPS: &[OpDef] = &[
                       to_base64 to print it.",
         args: &[
             ArgSpec::text_req("key", PRIVATE_KEY_HELP),
-            ArgSpec::choice("hash", RSA_HASHES, "sha256", "Hash of the message"),
+            ArgSpec::choice("hash", SIGNATURE_HASHES, "sha256", "Hash of the message"),
             ArgSpec::choice("padding", &["pkcs1", "pss"], "pkcs1", "Signature scheme"),
         ],
         input: Kind::Bytes,
@@ -72,7 +70,7 @@ pub static OPS: &[OpDef] = &[
             ArgSpec::text_req("key", PUBLIC_KEY_HELP),
             ArgSpec::text_req("signature", "The signature"),
             ArgSpec::choice("signature_format", SIG_FORMATS, "hex", "How the signature is written"),
-            ArgSpec::choice("hash", RSA_HASHES, "sha256", "Hash of the message"),
+            ArgSpec::choice("hash", SIGNATURE_HASHES, "sha256", "Hash of the message"),
             ArgSpec::choice("padding", &["pkcs1", "pss"], "pkcs1", "Signature scheme"),
         ],
         input: Kind::Bytes,
@@ -87,7 +85,7 @@ pub static OPS: &[OpDef] = &[
                       JWTs and WebCrypto. `auto` hashes with SHA-256 for P-256 and SHA-384 for P-384.",
         args: &[
             ArgSpec::text_req("key", PRIVATE_KEY_HELP),
-            ArgSpec::choice("hash", EC_HASHES, "auto", "Hash of the message"),
+            ArgSpec::choice("hash", ECDSA_HASHES, "auto", "Hash of the message"),
             ArgSpec::choice("format", &["der", "raw"], "der", "Signature format"),
         ],
         input: Kind::Bytes,
@@ -103,7 +101,7 @@ pub static OPS: &[OpDef] = &[
             ArgSpec::text_req("key", PUBLIC_KEY_HELP),
             ArgSpec::text_req("signature", "The signature, DER or raw"),
             ArgSpec::choice("signature_format", SIG_FORMATS, "hex", "How the signature is written"),
-            ArgSpec::choice("hash", EC_HASHES, "auto", "Hash of the message"),
+            ArgSpec::choice("hash", ECDSA_HASHES, "auto", "Hash of the message"),
         ],
         input: Kind::Bytes,
         output: Kind::Bool,
@@ -113,30 +111,6 @@ pub static OPS: &[OpDef] = &[
 
 fn rng() -> UnwrapErr<SysRng> {
     UnwrapErr(SysRng)
-}
-
-/// Run `$body` with `$D` bound to the hash type named by `$name`.
-macro_rules! with_hash {
-    ($name:expr, $D:ident => $body:expr) => {
-        match $name {
-            "sha1" => {
-                type $D = sha1::Sha1;
-                $body
-            }
-            "sha384" => {
-                type $D = sha2::Sha384;
-                $body
-            }
-            "sha512" => {
-                type $D = sha2::Sha512;
-                $body
-            }
-            _ => {
-                type $D = sha2::Sha256;
-                $body
-            }
-        }
-    };
 }
 
 fn rsa_public(a: &Args) -> Result<Rc<PublicKey>> {
@@ -162,7 +136,7 @@ fn rsa_encrypt(v: Value, a: &Args) -> Result<Value> {
     let out = if a.str("padding") == "pkcs1" {
         k.encrypt(&mut rng(), rsa::Pkcs1v15Encrypt, &msg)
     } else {
-        with_hash!(a.str("hash"), D => k.encrypt(&mut rng(), rsa::Oaep::<D>::new(), &msg))
+        with_signature_digest!(a.str("hash"), D => k.encrypt(&mut rng(), rsa::Oaep::<D>::new(), &msg), other => return Err(Error::Arg(format!("unsupported hash {other:?}"))))
     };
     out.map(Value::Bytes)
         .map_err(|e| Error::op(format!("RSA encryption failed: {e} (the input may be too long for the key)")))
@@ -175,7 +149,7 @@ fn rsa_decrypt(v: Value, a: &Args) -> Result<Value> {
     let out = if a.str("padding") == "pkcs1" {
         k.decrypt_blinded(&mut rng(), rsa::Pkcs1v15Encrypt, &msg)
     } else {
-        with_hash!(a.str("hash"), D => k.decrypt_blinded(&mut rng(), rsa::Oaep::<D>::new(), &msg))
+        with_signature_digest!(a.str("hash"), D => k.decrypt_blinded(&mut rng(), rsa::Oaep::<D>::new(), &msg), other => return Err(Error::Arg(format!("unsupported hash {other:?}"))))
     };
     // Deliberately vague: details of padding failures help attackers.
     out.map(Value::Bytes).map_err(|_| Error::op("RSA decryption failed: wrong key, padding or hash, or corrupt data"))
@@ -187,9 +161,9 @@ fn rsa_sign(v: Value, a: &Args) -> Result<Value> {
     let PrivateKey::Rsa(k) = &*k else { unreachable!() };
     let msg = v.into_bytes();
     let sig = if a.str("padding") == "pss" {
-        with_hash!(a.str("hash"), D => rsa::pss::SigningKey::<D>::new(k.clone()).sign_with_rng(&mut rng(), &msg).to_vec())
+        with_signature_digest!(a.str("hash"), D => rsa::pss::SigningKey::<D>::new(k.clone()).sign_with_rng(&mut rng(), &msg).to_vec(), other => return Err(Error::Arg(format!("unsupported hash {other:?}"))))
     } else {
-        with_hash!(a.str("hash"), D => rsa::pkcs1v15::SigningKey::<D>::new(k.clone()).sign(&msg).to_vec())
+        with_signature_digest!(a.str("hash"), D => rsa::pkcs1v15::SigningKey::<D>::new(k.clone()).sign(&msg).to_vec(), other => return Err(Error::Arg(format!("unsupported hash {other:?}"))))
     };
     Ok(Value::Bytes(sig))
 }
@@ -206,20 +180,19 @@ fn rsa_verify(v: Value, a: &Args) -> Result<Value> {
     let msg = v.into_bytes();
     let ok = if a.str("padding") == "pss" {
         rsa::pss::Signature::try_from(&sig[..]).is_ok_and(|s| {
-            with_hash!(a.str("hash"), D => rsa::pss::VerifyingKey::<D>::new_with_auto_salt_len(k.clone()).verify(&msg, &s).is_ok())
+            with_signature_digest!(a.str("hash"), D => rsa::pss::VerifyingKey::<D>::new_with_auto_salt_len(k.clone()).verify(&msg, &s).is_ok(), _ => false)
         })
     } else {
         rsa::pkcs1v15::Signature::try_from(&sig[..]).is_ok_and(|s| {
-            with_hash!(a.str("hash"), D => rsa::pkcs1v15::VerifyingKey::<D>::new(k.clone()).verify(&msg, &s).is_ok())
+            with_signature_digest!(a.str("hash"), D => rsa::pkcs1v15::VerifyingKey::<D>::new(k.clone()).verify(&msg, &s).is_ok(), _ => false)
         })
     };
     Ok(Value::Bool(ok))
 }
 
 /// The digest ECDSA signs: `hash`, or the curve's own hash for `auto`.
-fn ec_digest(hash: &str, curve_hash: &str, msg: &[u8]) -> Vec<u8> {
-    let hash = if hash == "auto" { curve_hash } else { hash };
-    with_hash!(hash, D => D::digest(msg).to_vec())
+fn ec_digest(hash: &str, curve_hash: &str, msg: &[u8]) -> Result<Vec<u8>> {
+    digests::digest(if hash == "auto" { curve_hash } else { hash }, msg)
 }
 
 fn ecdsa_sign(v: Value, a: &Args) -> Result<Value> {
@@ -230,11 +203,11 @@ fn ecdsa_sign(v: Value, a: &Args) -> Result<Value> {
     let fail = |e: p256::ecdsa::Error| Error::op(format!("ECDSA signing failed: {e}"));
     let sig = match &*k {
         PrivateKey::P256(k) => {
-            let s: p256::ecdsa::Signature = k.sign_prehash(&ec_digest(a.str("hash"), "sha256", &msg)).map_err(fail)?;
+            let s: p256::ecdsa::Signature = k.sign_prehash(&ec_digest(a.str("hash"), "sha256", &msg)?).map_err(fail)?;
             if der { s.to_der().as_bytes().to_vec() } else { s.to_bytes().to_vec() }
         }
         PrivateKey::P384(k) => {
-            let s: p384::ecdsa::Signature = k.sign_prehash(&ec_digest(a.str("hash"), "sha384", &msg)).map_err(fail)?;
+            let s: p384::ecdsa::Signature = k.sign_prehash(&ec_digest(a.str("hash"), "sha384", &msg)?).map_err(fail)?;
             if der { s.to_der().as_bytes().to_vec() } else { s.to_bytes().to_vec() }
         }
         other => return Err(Error::Arg(format!("this needs a P-256 or P-384 key, not {}", other.describe()))),
@@ -248,12 +221,18 @@ fn ecdsa_verify(v: Value, a: &Args) -> Result<Value> {
     let sig = signature_arg(a)?;
     let msg = v.into_bytes();
     let ok = match &*k {
-        PublicKey::P256(k) => p256::ecdsa::Signature::from_der(&sig)
-            .or_else(|_| p256::ecdsa::Signature::from_slice(&sig))
-            .is_ok_and(|s| k.verify_prehash(&ec_digest(a.str("hash"), "sha256", &msg), &s).is_ok()),
-        PublicKey::P384(k) => p384::ecdsa::Signature::from_der(&sig)
-            .or_else(|_| p384::ecdsa::Signature::from_slice(&sig))
-            .is_ok_and(|s| k.verify_prehash(&ec_digest(a.str("hash"), "sha384", &msg), &s).is_ok()),
+        PublicKey::P256(k) => {
+            let digest = ec_digest(a.str("hash"), "sha256", &msg)?;
+            p256::ecdsa::Signature::from_der(&sig)
+                .or_else(|_| p256::ecdsa::Signature::from_slice(&sig))
+                .is_ok_and(|s| k.verify_prehash(&digest, &s).is_ok())
+        }
+        PublicKey::P384(k) => {
+            let digest = ec_digest(a.str("hash"), "sha384", &msg)?;
+            p384::ecdsa::Signature::from_der(&sig)
+                .or_else(|_| p384::ecdsa::Signature::from_slice(&sig))
+                .is_ok_and(|s| k.verify_prehash(&digest, &s).is_ok())
+        }
         other => return Err(Error::Arg(format!("this needs a P-256 or P-384 key, not {}", other.describe()))),
     };
     Ok(Value::Bool(ok))
@@ -308,6 +287,19 @@ mod tests {
         bad.replace_range(0..2, "00");
         assert!(!verify("rsa_verify", td!("rsa.pub.pem"), &bad, &[]));
         assert!(!verify("rsa_verify", td!("rsa.pub.pem"), "00", &[]));
+    }
+
+    #[test]
+    fn other_hashes_match_openssl() {
+        for (hash, want) in
+            [("sha3-256", td!("rsa-pkcs1-sha3-256.sig.hex")), ("sha512-256", td!("rsa-pkcs1-sha512-256.sig.hex"))]
+        {
+            let sig = op("rsa_sign", MSG, &args(&[("key", td!("rsa.pem")), ("hash", hash)]));
+            assert_eq!(hex(&sig), want.trim(), "{hash}");
+        }
+        let sig = td!("ec384-sha3-384.der.hex").trim();
+        assert!(verify("ecdsa_verify", td!("ec384.pub.pem"), sig, &[("hash", "sha3-384")]));
+        assert!(!verify("ecdsa_verify", td!("ec384.pub.pem"), sig, &[]));
     }
 
     #[test]

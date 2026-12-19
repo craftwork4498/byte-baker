@@ -2,64 +2,10 @@ use md5::Md5;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 
+use super::digests::{self, HASHES, HMAC_HASHES, digest};
 use super::prelude::*;
 
 const OUT: ArgSpec = ArgSpec::choice("output", &["hex", "bytes"], "hex", "Hex text or raw digest bytes");
-
-/// Algorithms for `hash` and `all_hashes`.
-const HASHES: &[&str] = &[
-    "md4",
-    "md5",
-    "sha1",
-    "sha224",
-    "sha256",
-    "sha384",
-    "sha512",
-    "sha512-224",
-    "sha512-256",
-    "sha3-224",
-    "sha3-256",
-    "sha3-384",
-    "sha3-512",
-    "keccak-224",
-    "keccak-256",
-    "keccak-384",
-    "keccak-512",
-    "blake2b-256",
-    "blake2b-512",
-    "blake2s-256",
-    "blake3",
-    "ripemd-160",
-    "whirlpool",
-    "sm3",
-];
-
-/// Algorithms for `hmac`: every hash except BLAKE3, which has its own keyed mode.
-const HMAC_HASHES: &[&str] = &[
-    "md4",
-    "md5",
-    "sha1",
-    "sha224",
-    "sha256",
-    "sha384",
-    "sha512",
-    "sha512-224",
-    "sha512-256",
-    "sha3-224",
-    "sha3-256",
-    "sha3-384",
-    "sha3-512",
-    "keccak-224",
-    "keccak-256",
-    "keccak-384",
-    "keccak-512",
-    "blake2b-256",
-    "blake2b-512",
-    "blake2s-256",
-    "ripemd-160",
-    "whirlpool",
-    "sm3",
-];
 
 const CHECKSUMS: &[&str] = &[
     "adler32",
@@ -184,115 +130,6 @@ fn finish(digest: Vec<u8>, a: &Args) -> Result<Value> {
     Ok(if a.str("output") == "bytes" { Value::Bytes(digest) } else { Value::Text(hex(&digest)) })
 }
 
-/// Run `$body` with `$D` bound to the digest type named by `$name`, or
-/// evaluate `$other` for names that aren't RustCrypto digests.
-macro_rules! with_digest {
-    ($name:expr, $D:ident => $body:expr, $other:pat => $fallback:expr) => {
-        match $name {
-            "md4" => {
-                type $D = md4::Md4;
-                $body
-            }
-            "md5" => {
-                type $D = Md5;
-                $body
-            }
-            "sha1" => {
-                type $D = Sha1;
-                $body
-            }
-            "sha224" => {
-                type $D = sha2::Sha224;
-                $body
-            }
-            "sha256" => {
-                type $D = Sha256;
-                $body
-            }
-            "sha384" => {
-                type $D = sha2::Sha384;
-                $body
-            }
-            "sha512" => {
-                type $D = Sha512;
-                $body
-            }
-            "sha512-224" => {
-                type $D = sha2::Sha512_224;
-                $body
-            }
-            "sha512-256" => {
-                type $D = sha2::Sha512_256;
-                $body
-            }
-            "sha3-224" => {
-                type $D = sha3::Sha3_224;
-                $body
-            }
-            "sha3-256" => {
-                type $D = sha3::Sha3_256;
-                $body
-            }
-            "sha3-384" => {
-                type $D = sha3::Sha3_384;
-                $body
-            }
-            "sha3-512" => {
-                type $D = sha3::Sha3_512;
-                $body
-            }
-            "keccak-224" => {
-                type $D = sha3::Keccak224;
-                $body
-            }
-            "keccak-256" => {
-                type $D = sha3::Keccak256;
-                $body
-            }
-            "keccak-384" => {
-                type $D = sha3::Keccak384;
-                $body
-            }
-            "keccak-512" => {
-                type $D = sha3::Keccak512;
-                $body
-            }
-            "blake2b-256" => {
-                type $D = blake2::Blake2b256;
-                $body
-            }
-            "blake2b-512" => {
-                type $D = blake2::Blake2b512;
-                $body
-            }
-            "blake2s-256" => {
-                type $D = blake2::Blake2s256;
-                $body
-            }
-            "ripemd-160" => {
-                type $D = ripemd::Ripemd160;
-                $body
-            }
-            "whirlpool" => {
-                type $D = whirlpool::Whirlpool;
-                $body
-            }
-            "sm3" => {
-                type $D = sm3::Sm3;
-                $body
-            }
-            $other => $fallback,
-        }
-    };
-}
-
-fn digest(name: &str, b: &[u8]) -> Result<Vec<u8>> {
-    with_digest!(name, D => Ok(D::digest(b).to_vec()), other => match other {
-        "blake3" => Ok(blake3::hash(b).as_bytes().to_vec()),
-        _ => Err(Error::Arg(format!("unknown hash algorithm {other:?}"))),
-    })
-}
-
 fn shake(v: Value, a: &Args) -> Result<Value> {
     use shake::{ExtendableOutput, Update, XofReader};
     let len = match a.int("length") {
@@ -314,20 +151,13 @@ fn shake(v: Value, a: &Args) -> Result<Value> {
 }
 
 fn hmac(v: Value, a: &Args) -> Result<Value> {
-    use hmac::{KeyInit, Mac, SimpleHmac};
     let key = match a.str("key_format") {
         "hex" => data_encoding::HEXLOWER_PERMISSIVE
             .decode(a.str("key").replace([' ', ':'], "").as_bytes())
             .map_err(|e| Error::Arg(format!("invalid hex key: {e}")))?,
         _ => a.str("key").as_bytes().to_vec(),
     };
-    let b = v.into_bytes();
-    let tag = with_digest!(a.str("algorithm"), D => {
-        let mut mac = <SimpleHmac<D> as KeyInit>::new_from_slice(&key).expect("HMAC takes keys of any length");
-        mac.update(&b);
-        mac.finalize().into_bytes().to_vec()
-    }, other => return Err(Error::Arg(format!("unsupported HMAC algorithm {other:?}"))));
-    finish(tag, a)
+    finish(digests::hmac(a.str("algorithm"), &key, &v.into_bytes())?, a)
 }
 
 /// Fletcher checksum over little-endian words of `W` bytes (the last word

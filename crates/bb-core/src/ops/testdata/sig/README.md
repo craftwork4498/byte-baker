@@ -21,4 +21,7 @@ openssl dgst -sha256 -sign ec256.pem -out ec256-sha256.der msg.txt
 openssl dgst -sha384 -sign ec384.pem -out ec384-sha384.der msg.txt
 openssl pkeyutl -encrypt -pubin -inkey rsa.pub.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in msg.txt -out rsa-oaep-sha256.bin
 openssl pkeyutl -encrypt -pubin -inkey rsa.pub.pem -pkeyopt rsa_padding_mode:pkcs1 -in msg.txt -out rsa-pkcs1.bin
+openssl dgst -sha3-256 -sign rsa.pem -out rsa-pkcs1-sha3-256.sig msg.txt
+openssl dgst -sha512-256 -sign rsa.pem -out rsa-pkcs1-sha512-256.sig msg.txt
+openssl dgst -sha3-384 -sign ec384.pem -out ec384-sha3-384.der msg.txt
 ```

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use data_encoding::BASE64URL_NOPAD;
-use hmac::{KeyInit, Mac, SimpleHmac};
 
+use super::digests::{self, with_signature_digest};
 use super::keys::{KEY_FORMATS, PublicKey, key_bytes};
 use super::prelude::*;
 
@@ -97,25 +97,19 @@ fn jwt_decode(v: Value, _: &Args) -> Result<Value> {
     ])))
 }
 
+/// The hash in a JWA algorithm name: `RS384` -> `sha384`.
+fn jwa_hash(alg: &str) -> String {
+    format!("sha{}", &alg[2..])
+}
+
 fn hmac_sign(alg: &str, key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
-    macro_rules! mac {
-        ($d:ty) => {{
-            let mut m = <SimpleHmac<$d> as KeyInit>::new_from_slice(key).expect("HMAC takes keys of any length");
-            m.update(data);
-            m.finalize().into_bytes().to_vec()
-        }};
+    match alg {
+        "HS256" | "HS384" | "HS512" => digests::hmac(&jwa_hash(alg), key, data),
+        "none" => Ok(vec![]),
+        other => Err(Error::op(format!(
+            "JWT algorithm {other:?} isn't supported for signing or checking (only HS256, HS384, HS512); jwt_decode still reads it"
+        ))),
     }
-    Ok(match alg {
-        "HS256" => mac!(sha2::Sha256),
-        "HS384" => mac!(sha2::Sha384),
-        "HS512" => mac!(sha2::Sha512),
-        "none" => vec![],
-        other => {
-            return Err(Error::op(format!(
-                "JWT algorithm {other:?} isn't supported for signing or checking (only HS256, HS384, HS512); jwt_decode still reads it"
-            )));
-        }
-    })
 }
 
 /// Compare without stopping at the first difference.
@@ -155,19 +149,16 @@ impl PublicKey {
         Ok(match (self, alg) {
             (PublicKey::Rsa(k), "RS256" | "RS384" | "RS512") => {
                 let Ok(sig) = rsa::pkcs1v15::Signature::try_from(sig) else { return Ok(false) };
-                match alg {
-                    "RS256" => rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(k.clone()).verify(msg, &sig).is_ok(),
-                    "RS384" => rsa::pkcs1v15::VerifyingKey::<sha2::Sha384>::new(k.clone()).verify(msg, &sig).is_ok(),
-                    _ => rsa::pkcs1v15::VerifyingKey::<sha2::Sha512>::new(k.clone()).verify(msg, &sig).is_ok(),
-                }
+                with_signature_digest!(jwa_hash(alg).as_str(), D => {
+                    rsa::pkcs1v15::VerifyingKey::<D>::new(k.clone()).verify(msg, &sig).is_ok()
+                }, _ => unreachable!("RS256/384/512"))
             }
             (PublicKey::Rsa(k), "PS256" | "PS384" | "PS512") => {
                 let Ok(sig) = rsa::pss::Signature::try_from(sig) else { return Ok(false) };
-                match alg {
-                    "PS256" => rsa::pss::VerifyingKey::<sha2::Sha256>::new(k.clone()).verify(msg, &sig).is_ok(),
-                    "PS384" => rsa::pss::VerifyingKey::<sha2::Sha384>::new(k.clone()).verify(msg, &sig).is_ok(),
-                    _ => rsa::pss::VerifyingKey::<sha2::Sha512>::new(k.clone()).verify(msg, &sig).is_ok(),
-                }
+                // JWA (RFC 7518) fixes the salt length to the hash length.
+                with_signature_digest!(jwa_hash(alg).as_str(), D => {
+                    rsa::pss::VerifyingKey::<D>::new(k.clone()).verify(msg, &sig).is_ok()
+                }, _ => unreachable!("PS256/384/512"))
             }
             (PublicKey::P256(k), "ES256") => {
                 p256::ecdsa::Signature::from_slice(sig).is_ok_and(|s| k.verify(msg, &s).is_ok())

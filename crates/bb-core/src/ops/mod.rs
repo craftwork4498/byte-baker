@@ -6,6 +6,7 @@ pub mod bitwise;
 pub mod codecs;
 pub mod compress;
 pub mod data;
+pub(crate) mod digests;
 pub mod encoding;
 pub mod formats;
 pub mod hash;
