@@ -726,8 +726,11 @@ feature goes in when it fits that, and in the form that fits it best.
 - Decide how bytes appear in JSON output. Today non-UTF-8 bytes become hex
   and UTF-8 bytes become text, so bytes `ff` and text `"ff"` look the same in
   `--json`/`--jsonl`.
-- Split `bb-cli/src/run.rs` into input sources, output sinks and the
-  parallel runner; split jq's builtins from its evaluator.
+- ~~Split `bb-cli/src/run.rs`~~ Done: `run/input.rs` (sources),
+  `run/output.rs` (rendering, ordered writing, in-place files),
+  `run/worker.rs` (the worker and the parallel runner); `run/mod.rs` keeps
+  the arguments and `cmd_run`.
+- Split jq's builtins from its evaluator (`jq/eval.rs`).
 
 **2. Logs and incident triage**
 
