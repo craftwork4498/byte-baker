@@ -1,13 +1,12 @@
 //! Public-key cryptography: RSA encryption and signatures, ECDSA signatures.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use getrandom::SysRng;
 use getrandom::rand_core::UnwrapErr;
 use sha2::Digest;
 
-use super::crypto::{PublicKey, key_bytes, read_der};
+use super::keys::{PrivateKey, PublicKey, key_bytes, private_key, public_key};
 use super::prelude::*;
 
 const RSA_HASHES: &[&str] = &["sha1", "sha256", "sha384", "sha512"];
@@ -112,88 +111,6 @@ pub static OPS: &[OpDef] = &[
     },
 ];
 
-/// A private key for signing and decrypting.
-enum PrivateKey {
-    Rsa(rsa::PrivateKey),
-    P256(p256::ecdsa::SigningKey),
-    P384(p384::ecdsa::SigningKey),
-}
-
-impl PrivateKey {
-    fn load(src: &str) -> Result<PrivateKey> {
-        let ders = read_der(src.trim().as_bytes(), &|l| l.ends_with("PRIVATE KEY"), "private key")?;
-        let (label, der) = &ders[0];
-        if label.as_deref() == Some("ENCRYPTED PRIVATE KEY") {
-            return Err(Error::Arg(
-                "encrypted private keys aren't supported; decrypt it first (openssl pkey -in key.pem)".into(),
-            ));
-        }
-        use p256::pkcs8::DecodePrivateKey;
-        use rsa::pkcs1::DecodeRsaPrivateKey;
-        if let Ok(k) = rsa::PrivateKey::from_pkcs8_der(der).or_else(|_| rsa::PrivateKey::from_pkcs1_der(der)) {
-            return Ok(PrivateKey::Rsa(k));
-        }
-        if let Ok(k) = p256::SecretKey::from_pkcs8_der(der).or_else(|_| p256::SecretKey::from_sec1_der(der)) {
-            return Ok(PrivateKey::P256(k.into()));
-        }
-        if let Ok(k) = p384::SecretKey::from_pkcs8_der(der).or_else(|_| p384::SecretKey::from_sec1_der(der)) {
-            return Ok(PrivateKey::P384(k.into()));
-        }
-        Err(Error::Arg("unsupported private key: expected RSA, P-256 or P-384".into()))
-    }
-
-    fn describe(&self) -> &'static str {
-        match self {
-            PrivateKey::Rsa(_) => "an RSA key",
-            PrivateKey::P256(_) => "a P-256 key",
-            PrivateKey::P384(_) => "a P-384 key",
-        }
-    }
-
-    fn public(&self) -> PublicKey {
-        match self {
-            PrivateKey::Rsa(k) => PublicKey::Rsa(k.to_public_key()),
-            PrivateKey::P256(k) => PublicKey::P256(*k.verifying_key()),
-            PrivateKey::P384(k) => PublicKey::P384(*k.verifying_key()),
-        }
-    }
-}
-
-fn describe_public(k: &PublicKey) -> &'static str {
-    match k {
-        PublicKey::Rsa(_) => "an RSA key",
-        PublicKey::P256(_) => "a P-256 key",
-        PublicKey::P384(_) => "a P-384 key",
-    }
-}
-
-thread_local! {
-    // Parsing a key (RSA especially) costs far more than using it once, and
-    // a recipe uses the same key for every record: keep the last one.
-    static PRIVATE: RefCell<Option<(String, Rc<PrivateKey>)>> = const { RefCell::new(None) };
-    static PUBLIC: RefCell<Option<(String, Rc<PublicKey>)>> = const { RefCell::new(None) };
-}
-
-fn private_key(src: &str) -> Result<Rc<PrivateKey>> {
-    if let Some(k) = PRIVATE.with_borrow(|c| c.as_ref().filter(|(s, _)| s == src).map(|(_, k)| k.clone())) {
-        return Ok(k);
-    }
-    let k = Rc::new(PrivateKey::load(src)?);
-    PRIVATE.set(Some((src.to_string(), k.clone())));
-    Ok(k)
-}
-
-/// A public key, or the public half of a private key.
-fn public_key(src: &str) -> Result<Rc<PublicKey>> {
-    if let Some(k) = PUBLIC.with_borrow(|c| c.as_ref().filter(|(s, _)| s == src).map(|(_, k)| k.clone())) {
-        return Ok(k);
-    }
-    let k = if src.contains("PRIVATE KEY-----") { private_key(src)?.public() } else { PublicKey::load(src, None)? };
-    let k = Rc::new(k);
-    PUBLIC.set(Some((src.to_string(), k.clone())));
-    Ok(k)
-}
-
 fn rng() -> UnwrapErr<SysRng> {
     UnwrapErr(SysRng)
 }
@@ -226,7 +143,7 @@ fn rsa_public(a: &Args) -> Result<Rc<PublicKey>> {
     let k = public_key(a.str("key"))?;
     match *k {
         PublicKey::Rsa(_) => Ok(k),
-        ref other => Err(Error::Arg(format!("this needs an RSA key, not {}", describe_public(other)))),
+        ref other => Err(Error::Arg(format!("this needs an RSA key, not {}", other.describe()))),
     }
 }
 
@@ -337,7 +254,7 @@ fn ecdsa_verify(v: Value, a: &Args) -> Result<Value> {
         PublicKey::P384(k) => p384::ecdsa::Signature::from_der(&sig)
             .or_else(|_| p384::ecdsa::Signature::from_slice(&sig))
             .is_ok_and(|s| k.verify_prehash(&ec_digest(a.str("hash"), "sha384", &msg), &s).is_ok()),
-        other => return Err(Error::Arg(format!("this needs a P-256 or P-384 key, not {}", describe_public(other)))),
+        other => return Err(Error::Arg(format!("this needs a P-256 or P-384 key, not {}", other.describe()))),
     };
     Ok(Value::Bool(ok))
 }

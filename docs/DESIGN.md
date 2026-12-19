@@ -698,9 +698,10 @@ feature goes in when it fits that, and in the form that fits it best.
 
 **1. Foundations** (makes the later phases cheaper and the wasm smaller)
 
-- Split `ops/crypto.rs` (1,400 lines) into `symmetric.rs`, `x509.rs`,
-  `jwt.rs` and a shared `keys.rs` (the PEM/DER and JWK loaders that
-  `pubkey.rs` and the JWT code both use).
+- ~~Split `ops/crypto.rs`~~ Done: `symmetric.rs` (AES, ChaCha20, DES),
+  `x509.rs` (certificates, CSRs, `key_parse`), `jwt.rs`, and `keys.rs` (key
+  arguments, PEM/DER reading, public and private key loading with the
+  per-thread cache) shared by `jwt.rs` and `pubkey.rs`.
 - One ASN.1 stack: move X.509/CSR parsing from x509-parser (with asn1-rs,
   der-parser, oid-registry) to RustCrypto's `x509-cert`, and drop the
   hand-written DER helpers. This also gives a generic `asn1_parse`.

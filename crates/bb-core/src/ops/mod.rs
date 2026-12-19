@@ -4,11 +4,12 @@ pub mod binfmt;
 pub mod bitwise;
 pub mod codecs;
 pub mod compress;
-pub mod crypto;
 pub mod data;
 pub mod encoding;
 pub mod formats;
 pub mod hash;
+pub mod jwt;
+pub mod keys;
 pub mod list;
 pub mod logic;
 pub mod math;
@@ -16,8 +17,10 @@ pub mod net;
 pub mod pgp;
 pub mod pubkey;
 pub mod state;
+pub mod symmetric;
 pub mod system;
 pub mod text;
+pub mod x509;
 
 use crate::registry::OpDef;
 
@@ -28,7 +31,9 @@ pub static ALL: &[&[OpDef]] = &[
     bitwise::OPS,
     text::OPS,
     hash::OPS,
-    crypto::OPS,
+    symmetric::OPS,
+    x509::OPS,
+    jwt::OPS,
     pubkey::OPS,
     pgp::OPS,
     compress::OPS,
