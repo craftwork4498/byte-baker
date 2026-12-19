@@ -47,7 +47,13 @@ ecb = "0.2"
 ctr = "0.10"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 cipher = { version = "0.5", features = ["alloc", "block-padding"] }
-x509-parser = { version = "0.18", default-features = false }
+# X.509 and key formats: the RustCrypto family RSA and ECDSA already use, so
+# there is one ASN.1 implementation (`der`) in the build.
+x509-cert = { version = "0.3", default-features = false, features = ["std", "hazmat"] }
+der = { version = "0.8", features = ["alloc", "oid"] }
+pkcs1 = "0.8"
+pkcs8 = "0.11"
+sec1 = { version = "0.8", default-features = false, features = ["der"] }
 cfb-mode = { version = "0.9", default-features = false }
 ofb = { version = "0.7", default-features = false }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }

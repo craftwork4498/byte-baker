@@ -2,8 +2,24 @@
 
 use std::collections::BTreeMap;
 
+use der::asn1::ObjectIdentifier;
+use der::oid::AssociatedOid;
+use der::{Decode, Encode, Tagged};
+use x509_cert::certificate::{CertificateInner, Raw};
+use x509_cert::ext::Extension;
+use x509_cert::ext::pkix::name::GeneralName;
+use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectAltName};
+use x509_cert::name::Name;
+use x509_cert::spki::SubjectPublicKeyInfoOwned;
+
+use super::asn1::{int_bits, oid_name, string_value, uint_value};
 use super::keys::read_der;
 use super::prelude::*;
+
+/// Certificates are read without RFC 5280's extra checks (such as serial
+/// number length), so that real-world certificates that bend the rules can
+/// still be inspected.
+type Certificate = CertificateInner<Raw>;
 
 pub static OPS: &[OpDef] = &[
     OpDef {
@@ -71,126 +87,48 @@ fn csr_parse(v: Value, _: &Args) -> Result<Value> {
     Ok(one_or_list(ders.iter().map(|(_, d)| csr_to_value(d)).collect::<Result<Vec<_>>>()?))
 }
 
-fn oid_name(oid: &x509_parser::der_parser::oid::Oid) -> String {
-    x509_parser::objects::oid2sn(oid, x509_parser::objects::oid_registry())
-        .map(str::to_string)
-        .unwrap_or_else(|_| oid.to_id_string())
+/// The SubjectPublicKeyInfo inside a certificate, as DER.
+pub(super) fn certificate_spki(der: &[u8]) -> Result<Vec<u8>> {
+    let cert = Certificate::from_der(der).map_err(|e| Error::Arg(format!("invalid certificate: {e}")))?;
+    cert.tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+        .map_err(|e| Error::Arg(format!("invalid certificate: {e}")))
+}
+
+/// A name as `C=GB, O=Example, CN=example.com`: attributes in the order
+/// they appear, multi-valued RDNs joined with `+`.
+fn name_text(name: &Name) -> String {
+    name.iter_rdn()
+        .map(|rdn| {
+            rdn.iter()
+                .map(|atv| {
+                    let value = string_value(atv.value.tag(), atv.value.value())
+                        .unwrap_or_else(|| format!("#{}", data_encoding::HEXLOWER.encode(atv.value.value())));
+                    format!("{}={value}", oid_name(&atv.oid))
+                })
+                .collect::<Vec<_>>()
+                .join(" + ")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Key sizes for algorithms whose keys don't say (EdDSA, X25519, …).
 fn fixed_key_bits(algorithm: &str) -> Option<i64> {
-    match algorithm.to_ascii_lowercase().as_str() {
-        "1.3.101.110" | "1.3.101.112" | "x25519" | "ed25519" => Some(256),
-        "1.3.101.111" | "x448" => Some(448),
-        "1.3.101.113" | "ed448" => Some(456),
+    match algorithm {
+        "x25519" | "ed25519" => Some(256),
+        "x448" => Some(448),
+        "ed448" => Some(456),
         _ => None,
     }
-}
-
-/// The summary of a public key: algorithm, bits, exponent (RSA), curve
-/// (EC), and the SHA-256 of its SubjectPublicKeyInfo (as used for pinning).
-fn spki_summary(spki: &x509_parser::x509::SubjectPublicKeyInfo) -> Value {
-    use sha2::{Digest, Sha256};
-    let mut key = BTreeMap::new();
-    let alg = oid_name(&spki.algorithm.algorithm);
-    if let Ok(pk) = spki.parsed() {
-        if pk.key_size() > 0 {
-            key.insert("bits".into(), Value::Int(pk.key_size() as i64));
-        }
-        if let x509_parser::public_key::PublicKey::RSA(rsa) = &pk
-            && let Ok(e) = rsa.try_exponent()
-        {
-            key.insert("exponent".into(), Value::Int(e as i64));
-        }
-    }
-    if let Some(bits) = fixed_key_bits(&spki.algorithm.algorithm.to_id_string()) {
-        key.insert("bits".into(), Value::Int(bits));
-    }
-    // EC keys name their curve in the algorithm parameters (RSA's are NULL).
-    let is_ec = spki.algorithm.algorithm.to_id_string() == "1.2.840.10045.2.1";
-    if let Some(curve) = spki.algorithm.parameters.as_ref().filter(|_| is_ec).and_then(|p| p.as_oid().ok()) {
-        key.insert("curve".into(), Value::Text(oid_name(&curve)));
-    }
-    key.insert("algorithm".into(), Value::Text(alg));
-    key.insert("spki_sha256".into(), Value::Text(data_encoding::HEXLOWER.encode(&Sha256::digest(spki.raw))));
-    Value::Map(key)
-}
-
-fn general_names(names: &[x509_parser::extensions::GeneralName]) -> Value {
-    use x509_parser::extensions::GeneralName;
-    Value::List(
-        names
-            .iter()
-            .map(|name| {
-                Value::Text(match name {
-                    GeneralName::DNSName(d) => format!("DNS:{d}"),
-                    GeneralName::RFC822Name(e) => format!("email:{e}"),
-                    GeneralName::URI(u) => format!("URI:{u}"),
-                    GeneralName::IPAddress(ip) => match ip.len() {
-                        4 => format!("IP:{}", std::net::Ipv4Addr::from(<[u8; 4]>::try_from(*ip).expect("4 bytes"))),
-                        16 => format!("IP:{}", std::net::Ipv6Addr::from(<[u8; 16]>::try_from(*ip).expect("16 bytes"))),
-                        _ => format!("IP:{}", data_encoding::HEXLOWER.encode(ip)),
-                    },
-                    other => other.to_string(),
-                })
-            })
-            .collect(),
-    )
-}
-
-/// One DER element: (tag, contents, the bytes after it).
-fn der_tlv(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
-    let (&tag, rest) = b.split_first()?;
-    let (&first, rest) = rest.split_first()?;
-    let (len, rest) = if first < 0x80 {
-        (first as usize, rest)
-    } else {
-        let n = (first & 0x7f) as usize;
-        if n == 0 || n > 4 || rest.len() < n {
-            return None;
-        }
-        (rest[..n].iter().fold(0usize, |acc, &x| acc << 8 | x as usize), &rest[n..])
-    };
-    (rest.len() >= len).then(|| (tag, &rest[..len], &rest[len..]))
-}
-
-/// The elements of a DER SEQUENCE.
-fn der_seq(b: &[u8]) -> Option<Vec<(u8, &[u8])>> {
-    let (tag, mut body, _) = der_tlv(b)?;
-    if tag != 0x30 {
-        return None;
-    }
-    let mut out = Vec::new();
-    while !body.is_empty() {
-        let (t, c, rest) = der_tlv(body)?;
-        out.push((t, c));
-        body = rest;
-    }
-    Some(out)
-}
-
-/// Bits in a DER INTEGER's magnitude.
-fn int_bits(b: &[u8]) -> i64 {
-    let b: &[u8] = &b[b.iter().take_while(|&&x| x == 0).count()..];
-    match b.first() {
-        Some(&top) => (b.len() as i64 - 1) * 8 + (8 - top.leading_zeros() as i64),
-        None => 0,
-    }
-}
-
-fn int_u64(b: &[u8]) -> Option<i64> {
-    let b: &[u8] = &b[b.iter().take_while(|&&x| x == 0).count()..];
-    (b.len() <= 7).then(|| b.iter().fold(0i64, |acc, &x| acc << 8 | i64::from(x)))
-}
-
-fn oid_text(content: &[u8]) -> String {
-    oid_name(&x509_parser::der_parser::oid::Oid::new(std::borrow::Cow::Borrowed(content)))
 }
 
 fn curve_bits(curve: &str) -> Option<i64> {
     match curve {
         "prime256v1" | "secp256k1" | "brainpoolP256r1" => Some(256),
         "secp384r1" | "brainpoolP384r1" => Some(384),
+        "brainpoolP512r1" => Some(512),
         "secp521r1" => Some(521),
         "secp224r1" => Some(224),
         "prime192v1" => Some(192),
@@ -200,76 +138,90 @@ fn curve_bits(curve: &str) -> Option<i64> {
 
 type KeyInfo = BTreeMap<String, Value>;
 
-/// A key layout to try: (public or private, format name, reader).
-type KeyReader<'a> = (&'static str, &'static str, &'a dyn Fn() -> Option<KeyInfo>);
+const ID_EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
 
 fn rsa_info(n: &[u8], e: &[u8]) -> KeyInfo {
     let mut m = KeyInfo::new();
     m.insert("algorithm".into(), Value::Text("rsaEncryption".into()));
     m.insert("bits".into(), Value::Int(int_bits(n)));
-    if let Some(e) = int_u64(e) {
+    if let Some(e) = uint_value(e) {
         m.insert("exponent".into(), Value::Int(e));
     }
     m
 }
 
-/// PKCS#1 RSAPrivateKey: SEQUENCE { version, n, e, d, … }.
-fn pkcs1_private(der: &[u8]) -> Option<KeyInfo> {
-    let s = der_seq(der)?;
-    (s.len() >= 9 && s.iter().take(3).all(|(t, _)| *t == 0x02)).then(|| rsa_info(s[1].1, s[2].1))
-}
-
-/// PKCS#1 RSAPublicKey: SEQUENCE { n, e }.
-fn pkcs1_public(der: &[u8]) -> Option<KeyInfo> {
-    let s = der_seq(der)?;
-    (s.len() == 2 && s.iter().all(|(t, _)| *t == 0x02)).then(|| rsa_info(s[0].1, s[1].1))
-}
-
-/// SEC1 ECPrivateKey: SEQUENCE { 1, privateKey, [0] curve, [1] publicKey }.
-fn sec1_private(der: &[u8], curve: Option<String>) -> Option<KeyInfo> {
-    let s = der_seq(der)?;
-    if s.len() < 2 || s[0] != (0x02, &[1u8][..]) || s[1].0 != 0x04 {
-        return None;
-    }
-    let curve = curve.or_else(|| {
-        s.iter()
-            .find(|(t, _)| *t == 0xa0)
-            .and_then(|(_, c)| der_tlv(c))
-            .filter(|(t, ..)| *t == 0x06)
-            .map(|(_, oid, _)| oid_text(oid))
-    });
+fn ec_info(curve: Option<ObjectIdentifier>, point_len: Option<usize>) -> KeyInfo {
     let mut m = KeyInfo::new();
     m.insert("algorithm".into(), Value::Text("id-ecPublicKey".into()));
+    let curve = curve.map(|c| oid_name(&c));
+    // An uncompressed point is 04 || x || y.
+    let bits = curve.as_deref().and_then(curve_bits).or_else(|| point_len.map(|l| (l as i64 - 1) / 2 * 8));
+    if let Some(bits) = bits {
+        m.insert("bits".into(), Value::Int(bits));
+    }
     if let Some(c) = curve {
-        if let Some(bits) = curve_bits(&c) {
-            m.insert("bits".into(), Value::Int(bits));
-        }
         m.insert("curve".into(), Value::Text(c));
     }
-    Some(m)
+    m
 }
 
-/// PKCS#8 PrivateKeyInfo: SEQUENCE { version, AlgorithmIdentifier, privateKey, … }.
+/// The summary of a public key: algorithm, bits, exponent (RSA), curve
+/// (EC), and the SHA-256 of its SubjectPublicKeyInfo (as used for pinning).
+fn spki_summary(spki: &SubjectPublicKeyInfoOwned) -> KeyInfo {
+    use sha2::{Digest, Sha256};
+    let alg = oid_name(&spki.algorithm.oid);
+    let key = spki.subject_public_key.raw_bytes();
+    let mut m = if spki.algorithm.oid == ID_EC_PUBLIC_KEY {
+        let curve = spki.algorithm.parameters.as_ref().and_then(|p| p.decode_as::<ObjectIdentifier>().ok());
+        ec_info(curve, Some(key.len()))
+    } else if let Some(rsa) =
+        matches!(alg.as_str(), "rsaEncryption" | "rsassaPss" | "rsaesOaep").then(|| pkcs1_public(key)).flatten()
+    {
+        rsa
+    } else {
+        let mut m = KeyInfo::new();
+        if let Some(bits) = fixed_key_bits(&alg) {
+            m.insert("bits".into(), Value::Int(bits));
+        }
+        m
+    };
+    m.insert("algorithm".into(), Value::Text(alg));
+    if let Ok(der) = spki.to_der() {
+        m.insert("spki_sha256".into(), Value::Text(data_encoding::HEXLOWER.encode(&Sha256::digest(der))));
+    }
+    m
+}
+
+/// PKCS#1 RSAPrivateKey.
+fn pkcs1_private(der: &[u8]) -> Option<KeyInfo> {
+    let k = pkcs1::RsaPrivateKey::<pkcs1::UintRef>::from_der(der).ok()?;
+    Some(rsa_info(k.modulus.as_bytes(), k.public_exponent.as_bytes()))
+}
+
+/// PKCS#1 RSAPublicKey.
+fn pkcs1_public(der: &[u8]) -> Option<KeyInfo> {
+    let k = pkcs1::RsaPublicKey::<pkcs1::UintRef>::from_der(der).ok()?;
+    Some(rsa_info(k.modulus.as_bytes(), k.public_exponent.as_bytes()))
+}
+
+/// SEC1 ECPrivateKey; the curve comes from PKCS#8 when it wraps one.
+fn sec1_private(der: &[u8], curve: Option<ObjectIdentifier>) -> Option<KeyInfo> {
+    let k = sec1::EcPrivateKey::from_der(der).ok()?;
+    Some(ec_info(curve.or_else(|| k.parameters.and_then(|p| p.named_curve())), k.public_key.map(<[u8]>::len)))
+}
+
+/// PKCS#8 PrivateKeyInfo.
 fn pkcs8_private(der: &[u8]) -> Option<KeyInfo> {
-    let s = der_seq(der)?;
-    if s.len() < 3 || s[0].0 != 0x02 || s[1].0 != 0x30 || s[2].0 != 0x04 {
-        return None;
-    }
-    let mut alg = s[1].1;
-    let (t, oid, rest) = der_tlv(alg)?;
-    if t != 0x06 {
-        return None;
-    }
-    alg = rest;
-    let algorithm = oid_text(oid);
-    let params = der_tlv(alg).filter(|(t, ..)| *t == 0x06).map(|(_, p, _)| oid_text(p));
+    let k = pkcs8::PrivateKeyInfoRef::from_der(der).ok()?;
+    let algorithm = oid_name(&k.algorithm.oid);
+    let inner = k.private_key.as_bytes();
     Some(match algorithm.as_str() {
         "rsaEncryption" | "rsassaPss" => {
-            let mut m = pkcs1_private(s[2].1)?;
+            let mut m = pkcs1_private(inner)?;
             m.insert("algorithm".into(), Value::Text(algorithm));
             m
         }
-        "id-ecPublicKey" => sec1_private(s[2].1, params)?,
+        "id-ecPublicKey" => sec1_private(inner, k.algorithm.parameters_oid().ok())?,
         other => {
             let mut m = KeyInfo::new();
             if let Some(bits) = fixed_key_bits(other) {
@@ -280,6 +232,9 @@ fn pkcs8_private(der: &[u8]) -> Option<KeyInfo> {
         }
     })
 }
+
+/// A key layout to try: (public or private, format name, reader).
+type KeyReader<'a> = (&'static str, &'static str, &'a dyn Fn() -> Option<KeyInfo>);
 
 fn key_parse(v: Value, _: &Args) -> Result<Value> {
     let ders = read_der(&v.into_bytes(), &|l| l.ends_with("KEY"), "key")?;
@@ -292,19 +247,9 @@ fn key_parse(v: Value, _: &Args) -> Result<Value> {
                 return Err(Error::op("OpenSSH private keys aren't supported; convert with ssh-keygen -p -m PKCS8"));
             }
             _ => {
-                let spki = || {
-                    use x509_parser::prelude::FromDer;
-                    x509_parser::x509::SubjectPublicKeyInfo::from_der(der)
-                        .ok()
-                        .filter(|(rest, _)| rest.is_empty())
-                        .map(|(_, k)| k)
-                };
-                let summary = |v: Value| match v {
-                    Value::Map(m) => m,
-                    _ => KeyInfo::new(),
-                };
+                let spki = || SubjectPublicKeyInfoOwned::from_der(der).ok().map(|k| spki_summary(&k));
                 let tries: [KeyReader; 5] = [
-                    ("public key", "SubjectPublicKeyInfo", &|| spki().map(|k| summary(spki_summary(&k)))),
+                    ("public key", "SubjectPublicKeyInfo", &spki),
                     ("private key", "PKCS#8", &|| pkcs8_private(der)),
                     ("private key", "PKCS#1", &|| pkcs1_private(der)),
                     ("private key", "SEC1", &|| sec1_private(der, None)),
@@ -322,30 +267,93 @@ fn key_parse(v: Value, _: &Args) -> Result<Value> {
     Ok(one_or_list(out))
 }
 
+fn general_names(names: &[GeneralName]) -> Value {
+    Value::List(
+        names
+            .iter()
+            .map(|name| {
+                Value::Text(match name {
+                    GeneralName::DnsName(d) => format!("DNS:{d}"),
+                    GeneralName::Rfc822Name(e) => format!("email:{e}"),
+                    GeneralName::UniformResourceIdentifier(u) => format!("URI:{u}"),
+                    GeneralName::IpAddress(ip) => {
+                        let ip = ip.as_bytes();
+                        match ip.len() {
+                            4 => format!("IP:{}", std::net::Ipv4Addr::from(<[u8; 4]>::try_from(ip).expect("4 bytes"))),
+                            16 => {
+                                format!("IP:{}", std::net::Ipv6Addr::from(<[u8; 16]>::try_from(ip).expect("16 bytes")))
+                            }
+                            _ => format!("IP:{}", data_encoding::HEXLOWER.encode(ip)),
+                        }
+                    }
+                    GeneralName::DirectoryName(n) => format!("dirName:{}", name_text(n)),
+                    GeneralName::RegisteredId(oid) => format!("RID:{oid}"),
+                    GeneralName::OtherName(o) => format!("otherName:{}", oid_name(&o.type_id)),
+                    GeneralName::EdiPartyName(_) => "ediPartyName".into(),
+                })
+            })
+            .collect(),
+    )
+}
+
+const KEY_USAGES: &[&str] = &[
+    "Digital Signature",
+    "Non Repudiation",
+    "Key Encipherment",
+    "Data Encipherment",
+    "Key Agreement",
+    "Key Cert Sign",
+    "CRL Sign",
+    "Encipher Only",
+    "Decipher Only",
+];
+
+fn key_usages(ku: &KeyUsage) -> Vec<Value> {
+    let bits = ku.0.bits();
+    KEY_USAGES.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, n)| Value::Text((*n).into())).collect()
+}
+
+fn decode_ext<'a, T: Decode<'a>>(e: &'a Extension) -> Option<T> {
+    T::from_der(e.extn_value.as_bytes()).ok()
+}
+
 fn csr_to_value(der: &[u8]) -> Result<Value> {
-    use x509_parser::prelude::*;
-    let (_, csr) = X509CertificationRequest::from_der(der)
+    let csr = x509_cert::request::CertReq::from_der(der)
         .map_err(|e| Error::op(format!("not a valid certificate request: {e}")))?;
-    let info = &csr.certification_request_info;
-    let reg = x509_parser::objects::oid_registry();
+    let info = &csr.info;
     let mut m = BTreeMap::new();
-    m.insert(
-        "subject".into(),
-        Value::Text(info.subject.to_string_with_registry(reg).unwrap_or_else(|_| info.subject.to_string())),
-    );
-    m.insert("public_key".into(), spki_summary(&info.subject_pki));
-    m.insert("signature_algorithm".into(), Value::Text(oid_name(&csr.signature_algorithm.algorithm)));
+    m.insert("subject".into(), Value::Text(name_text(&info.subject)));
+    m.insert("public_key".into(), Value::Map(spki_summary(&info.public_key)));
+    m.insert("signature_algorithm".into(), Value::Text(oid_name(&csr.algorithm.oid)));
     let mut san = Value::List(vec![]);
     let mut exts = Vec::new();
-    if let Some(requested) = csr.requested_extensions() {
-        for e in requested {
-            match e {
-                ParsedExtension::SubjectAlternativeName(s) => san = general_names(&s.general_names),
-                ParsedExtension::BasicConstraints(b) => exts.push(Value::Text(format!("basicConstraints CA:{}", b.ca))),
-                ParsedExtension::KeyUsage(k) => exts.push(Value::Text(format!("keyUsage {k}"))),
-                ParsedExtension::ExtendedKeyUsage(_) => exts.push(Value::Text("extendedKeyUsage".into())),
-                _ => {}
+    let requested = info
+        .attributes
+        .iter()
+        .filter(|a| a.oid == x509_cert::request::ExtensionReq::OID)
+        .flat_map(|a| a.values.iter())
+        .filter_map(|v| v.decode_as::<x509_cert::request::ExtensionReq>().ok())
+        .flat_map(|r| r.0);
+    for e in requested {
+        match oid_name(&e.extn_id).as_str() {
+            "subjectAltName" => {
+                if let Some(s) = decode_ext::<SubjectAltName>(&e) {
+                    san = general_names(&s.0);
+                }
             }
+            "basicConstraints" => {
+                if let Some(b) = decode_ext::<BasicConstraints>(&e) {
+                    exts.push(Value::Text(format!("basicConstraints CA:{}", b.ca)));
+                }
+            }
+            "keyUsage" => {
+                if let Some(k) = decode_ext::<KeyUsage>(&e) {
+                    let names: Vec<String> = key_usages(&k).into_iter().filter_map(|v| v.into_text().ok()).collect();
+                    exts.push(Value::Text(format!("keyUsage {}", names.join(", "))));
+                }
+            }
+            "extendedKeyUsage" => exts.push(Value::Text("extendedKeyUsage".into())),
+            _ => {}
         }
     }
     m.insert("san".into(), san);
@@ -356,59 +364,44 @@ fn csr_to_value(der: &[u8]) -> Result<Value> {
 fn cert_to_value(der: &[u8]) -> Result<Value> {
     use sha1::Sha1;
     use sha2::{Digest, Sha256};
-    use x509_parser::prelude::*;
-    let (_, cert) =
-        X509Certificate::from_der(der).map_err(|e| Error::op(format!("not a valid X.509 certificate: {e}")))?;
-    let reg = x509_parser::objects::oid_registry();
+    let cert = Certificate::from_der(der).map_err(|e| Error::op(format!("not a valid X.509 certificate: {e}")))?;
+    let tbs = cert.tbs_certificate();
     let text = |s: String| Value::Text(s);
     let mut m = BTreeMap::new();
-    m.insert("version".into(), Value::Int(i64::from(cert.version().0) + 1));
-    m.insert("serial".into(), text(cert.raw_serial_as_string()));
-    m.insert(
-        "subject".into(),
-        text(cert.subject().to_string_with_registry(reg).unwrap_or_else(|_| cert.subject().to_string())),
-    );
-    m.insert(
-        "issuer".into(),
-        text(cert.issuer().to_string_with_registry(reg).unwrap_or_else(|_| cert.issuer().to_string())),
-    );
-    m.insert("not_before".into(), text(iso_utc(cert.validity().not_before.timestamp())));
-    m.insert("not_after".into(), text(iso_utc(cert.validity().not_after.timestamp())));
-    m.insert("signature_algorithm".into(), text(oid_name(&cert.signature_algorithm.algorithm)));
-    m.insert("self_signed".into(), Value::Bool(cert.subject() == cert.issuer()));
+    m.insert("version".into(), Value::Int(tbs.version() as i64 + 1));
+    let serial: Vec<String> = tbs.serial_number().as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    m.insert("serial".into(), text(serial.join(":")));
+    m.insert("subject".into(), text(name_text(tbs.subject())));
+    m.insert("issuer".into(), text(name_text(tbs.issuer())));
+    let time = |t: x509_cert::time::Time| iso_utc(t.to_unix_duration().as_secs() as i64);
+    m.insert("not_before".into(), text(time(tbs.validity().not_before)));
+    m.insert("not_after".into(), text(time(tbs.validity().not_after)));
+    m.insert("signature_algorithm".into(), text(oid_name(&cert.signature_algorithm().oid)));
+    m.insert("self_signed".into(), Value::Bool(tbs.subject() == tbs.issuer()));
+    m.insert("public_key".into(), Value::Map(spki_summary(tbs.subject_public_key_info())));
 
-    m.insert("public_key".into(), spki_summary(cert.public_key()));
-    let sans = match cert.subject_alternative_name() {
-        Ok(Some(san)) => general_names(&san.value.general_names),
-        _ => Value::List(vec![]),
-    };
-    m.insert("san".into(), sans);
-    m.insert("is_ca".into(), Value::Bool(cert.is_ca()));
-    let usages = match cert.key_usage() {
-        Ok(Some(ku)) => {
-            ku.value.to_string().split(", ").filter(|s| !s.is_empty()).map(|s| text(s.to_string())).collect()
-        }
-        _ => vec![],
-    };
-    m.insert("key_usage".into(), Value::List(usages));
-    let mut eku = Vec::new();
-    if let Ok(Some(e)) = cert.extended_key_usage() {
-        let e = e.value;
-        for (on, name) in [
-            (e.any, "any"),
-            (e.server_auth, "serverAuth"),
-            (e.client_auth, "clientAuth"),
-            (e.code_signing, "codeSigning"),
-            (e.email_protection, "emailProtection"),
-            (e.time_stamping, "timeStamping"),
-            (e.ocsp_signing, "OCSPSigning"),
-        ] {
-            if on {
-                eku.push(text(name.into()));
+    let (mut sans, mut is_ca, mut usages, mut eku) = (Value::List(vec![]), false, vec![], vec![]);
+    for e in tbs.extensions().into_iter().flatten() {
+        match oid_name(&e.extn_id).as_str() {
+            "subjectAltName" => {
+                if let Some(s) = decode_ext::<SubjectAltName>(e) {
+                    sans = general_names(&s.0);
+                }
             }
+            "basicConstraints" => is_ca = decode_ext::<BasicConstraints>(e).is_some_and(|b| b.ca),
+            "keyUsage" => usages = decode_ext::<KeyUsage>(e).map(|k| key_usages(&k)).unwrap_or_default(),
+            "extendedKeyUsage" => {
+                for oid in decode_ext::<ExtendedKeyUsage>(e).map(|x| x.0).unwrap_or_default() {
+                    let name = oid_name(&oid);
+                    eku.push(text(if name == "anyExtendedKeyUsage" { "any".into() } else { name }));
+                }
+            }
+            _ => {}
         }
-        eku.extend(e.other.iter().map(|o| text(oid_name(o))));
     }
+    m.insert("san".into(), sans);
+    m.insert("is_ca".into(), Value::Bool(is_ca));
+    m.insert("key_usage".into(), Value::List(usages));
     m.insert("ext_key_usage".into(), Value::List(eku));
     m.insert("sha1".into(), text(data_encoding::HEXLOWER.encode(&Sha1::digest(der))));
     m.insert("sha256".into(), text(data_encoding::HEXLOWER.encode(&Sha256::digest(der))));

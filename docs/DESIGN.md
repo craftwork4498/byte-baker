@@ -161,7 +161,7 @@ enum Runner {
 | Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_sign` (HS256/384/512), `jwt_verify` (HS*, RS*, PS*, ES256/384; key as PEM, DER, certificate, JWK or JWKS picked by `kid`), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64. Added after the MVP (`ops/pubkey.rs`, `ops/pgp.rs`): `rsa_encrypt`/`rsa_decrypt` (OAEP or PKCS#1 v1.5), `rsa_sign`/`rsa_verify` (PKCS#1 v1.5 or PSS), `ecdsa_sign`/`ecdsa_verify` (P-256/P-384, RFC 6979, DER or raw), `pgp_armour`/`pgp_dearmour` |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
 | Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate`, `raw_deflate`, `raw_inflate` |
-| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
+| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `asn1_parse` (DER tree, like `openssl asn1parse`), `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
 | List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by`, `union`, `intersection`, `difference`, `symmetric_difference` (on a list of lists, e.g. from `fork`) |
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean`, `median`, `stddev`, `variance`, `luhn` |
 | Logic       | `contains`, `matches` (regex), `starts_with`, `ends_with`, `equals`, `is_hex`, `is_base64`, `is_utf8`, `not` |
@@ -702,9 +702,14 @@ feature goes in when it fits that, and in the form that fits it best.
   `x509.rs` (certificates, CSRs, `key_parse`), `jwt.rs`, and `keys.rs` (key
   arguments, PEM/DER reading, public and private key loading with the
   per-thread cache) shared by `jwt.rs` and `pubkey.rs`.
-- One ASN.1 stack: move X.509/CSR parsing from x509-parser (with asn1-rs,
-  der-parser, oid-registry) to RustCrypto's `x509-cert`, and drop the
-  hand-written DER helpers. This also gives a generic `asn1_parse`.
+- ~~One ASN.1 stack~~ Done: X.509, CSR and key parsing use RustCrypto's
+  `x509-cert`, `pkcs1`, `pkcs8` and `sec1` on the same `der` crate as RSA and
+  ECDSA, replacing x509-parser (with asn1-rs, der-parser and oid-registry)
+  and the hand-written DER helpers. Output is unchanged across the system CA
+  bundle (118 certificates) except `emailAddress=` (was `Email=`), named
+  `organizationIdentifier`, and secp521r1 keys reporting 521 bits (was
+  528). New op: `asn1_parse` (`ops/asn1.rs`, which also holds the OID names
+  and string decoding the X.509 ops use). Wasm: -40 KB raw, -14 KB gzipped.
 - One hash-algorithm type shared by `hash`, `hmac`, JWT and RSA/ECDSA, so
   every op offers the same set.
 - Move the saved-recipe library format (entries, bundle JSON, summaries)
@@ -807,6 +812,8 @@ nested drag-and-drop editor, live run, error highlighting, an editable script
 tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), CLI saved recipes (`run @name`, `recipes`), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
+- Certificates with a validity date before 1970 don't parse: the `der`
+  crate's date type starts at the Unix epoch. (x509-parser accepted them.)
 - `bytebaker check --write` keeps only the leading `#` header. Comments inside the
   recipe are dropped because the AST doesn't store them.
 - The UI rebuilds the recipe DOM on every edit. Text arguments therefore
@@ -814,7 +821,7 @@ Known gaps:
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
   list ops, or `collect`, instead).
-- The release wasm is about 2.8 MB, 1.1 MB gzipped. The web build uses its
+- The release wasm is about 2.77 MB, 1.09 MB gzipped. The web build uses its
   own `wasm-release` profile (opt-level `z` for every crate, not just bb-web;
   native code at `z` runs about 1.5x slower than at 3, which matters little
   for browser-sized inputs) plus `wasm-opt -Oz`; that took it from 3.9 MB
@@ -827,6 +834,5 @@ Known gaps:
   inside bb-core), `wasm-opt --converge` (2 KB), and unicode-rs for IDNA
   (ICU4X is the smaller back end). Turning off regex's `perf-*` features on
   wasm would help, but `leptos_config` depends on regex with default
-  features, and features are unified. Replacing x509-parser with the `der`
-  and `x509-cert` crates that RSA and ECDSA already pull in is the next
-  candidate.
+  features, and features are unified. Moving from x509-parser to `x509-cert`
+  saved 14 KB gzipped.

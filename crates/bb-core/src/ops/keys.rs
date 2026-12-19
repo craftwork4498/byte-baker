@@ -30,16 +30,13 @@ pub(crate) fn key_bytes(a: &Args, name: &str, format_arg: &str) -> Result<Vec<u8
 /// bundles) whose label `want` accepts, with their labels; or the input
 /// itself as DER, or as bare base64 of DER (label `None`).
 pub(super) fn read_der(raw: &[u8], want: &dyn Fn(&str) -> bool, what: &str) -> Result<Vec<(Option<String>, Vec<u8>)>> {
-    use x509_parser::pem::Pem;
     let trimmed = raw.trim_ascii();
-    if let Some(start) = trimmed.windows(10).position(|w| w == b"-----BEGIN") {
-        let mut out = Vec::new();
-        for pem in Pem::iter_from_buffer(&trimmed[start..]) {
-            let pem = pem.map_err(|e| Error::op(format!("invalid PEM: {e}")))?;
-            if want(&pem.label) {
-                out.push((Some(pem.label), pem.contents));
-            }
-        }
+    if trimmed.windows(10).any(|w| w == b"-----BEGIN") {
+        let out: Vec<_> = pem_blocks(&String::from_utf8_lossy(trimmed))?
+            .into_iter()
+            .filter(|(label, _)| want(label))
+            .map(|(label, der)| (Some(label), der))
+            .collect();
         if out.is_empty() {
             return Err(Error::op(format!("no {what} in this PEM")));
         }
@@ -52,6 +49,36 @@ pub(super) fn read_der(raw: &[u8], want: &dyn Fn(&str) -> bool, what: &str) -> R
     let der =
         BASE64.decode(text.as_bytes()).map_err(|_| Error::op(format!("not a {what}: expected PEM, base64 or DER")))?;
     Ok(vec![(None, der)])
+}
+
+/// Every `-----BEGIN X-----` ... `-----END X-----` block in `text`, as
+/// (label, contents). Text between blocks and RFC 1421 headers inside them
+/// (`Proc-Type: ...`) are skipped.
+fn pem_blocks(text: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut out = Vec::new();
+    let mut lines = text.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        let Some(label) = line.strip_prefix("-----BEGIN ").and_then(|l| l.strip_suffix("-----")) else { continue };
+        let end = format!("-----END {label}-----");
+        let mut b64 = String::new();
+        let mut ended = false;
+        for line in lines.by_ref() {
+            if line == end {
+                ended = true;
+                break;
+            }
+            if !line.contains(':') {
+                b64.push_str(line);
+            }
+        }
+        if !ended {
+            return Err(Error::op(format!("invalid PEM: no {end} line")));
+        }
+        let der =
+            BASE64.decode(b64.as_bytes()).map_err(|_| Error::op(format!("invalid PEM: bad base64 in {label}")))?;
+        out.push((label.to_string(), der));
+    }
+    Ok(out)
 }
 
 /// A public key for checking JWT signatures.
@@ -76,14 +103,8 @@ impl PublicKey {
             "public key or certificate",
         )?;
         let (label, der) = &ders[0];
-        let spki = if label.as_deref() == Some("CERTIFICATE") {
-            use x509_parser::prelude::*;
-            let (_, cert) =
-                X509Certificate::from_der(der).map_err(|e| Error::Arg(format!("invalid certificate: {e}")))?;
-            cert.public_key().raw.to_vec()
-        } else {
-            der.clone()
-        };
+        let spki =
+            if label.as_deref() == Some("CERTIFICATE") { super::x509::certificate_spki(der)? } else { der.clone() };
         use p256::pkcs8::DecodePublicKey;
         use rsa::pkcs1::DecodeRsaPublicKey;
         if let Ok(k) = rsa::PublicKey::from_public_key_der(&spki).or_else(|_| rsa::PublicKey::from_pkcs1_der(&spki)) {
