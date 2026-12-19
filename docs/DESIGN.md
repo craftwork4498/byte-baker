@@ -609,8 +609,11 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 1. More ops. Done: CSV, JWT (HMAC, RSA, PSS, ECDSA), AES/DES/ChaCha20, X.509,
    CSR and key parsing, schemaless protobuf. Further ideas: RSA/ECDSA signing
    and encryption, PGP armour, CBOR/MessagePack.
-2. Streaming mode for line-oriented recipes on huge inputs.
-3. Saved recipes from the CLI (the web UI has a library; see "Saved
+
+Streaming line-oriented recipes over huge inputs, once on this list, is done:
+`run --lines` (and `-0`) streams records, so memory stays bounded by the
+records in flight rather than the input size.
+2. Saved recipes from the CLI (the web UI has a library; see "Saved
    recipes" above): recipes in `~/.config/byte-baker/recipes/`, run by name
    (`bytebaker run @name`) and listed with `bytebaker recipes`, reading the web UI's
    `.bbk` downloads as they are.
@@ -630,7 +633,6 @@ Known gaps:
   recipe are dropped because the AST doesn't store them.
 - The UI rebuilds the recipe DOM on every edit. Text arguments therefore
   commit on `change` (blur or Enter) rather than on every keystroke.
-- No per-step previews yet.
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
   list ops, or `collect`, instead).
