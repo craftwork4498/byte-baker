@@ -472,6 +472,29 @@ compiled into a `Plan`, interpretation overhead is small (an empty recipe over
 2M lines costs 0.36 s, mostly I/O), so codegen wouldn't make anything faster.
 The benefits are distribution, compile-time validation and baked-in defaults.
 
+### Saved recipes
+
+Saved recipes are `.bbk` files in a recipes directory: `$BYTEBAKER_RECIPES`,
+else `$XDG_CONFIG_HOME/byte-baker/recipes`, else
+`~/.config/byte-baker/recipes`. The files are the web UI's downloads as they
+are, so there is no second format.
+
+- `bytebaker run @name` runs `name`, `name.bbk`, or the file the web UI would
+  name a recipe called `name` (`dsl::script_stem`: `"my recipe"` ->
+  `my-recipe.bbk`). The flags on the file's shebang line are applied as if
+  the file had been run directly. They are inserted before the user's
+  arguments and the command is parsed again with `args_override_self`, so a
+  flag the user gives wins.
+- `# var name=value` lines in the leading comment block are variable
+  defaults for any recipe file (by path or `@name`, and in `bytebaker build`
+  programs). `-v` wins.
+- `bytebaker recipes` lists the directory (name, shebang flags, a one-line
+  summary, or the parse error); `bytebaker recipes NAME` prints one;
+  `--dir` prints the directory. `--import FILE...` copies `.bbk` files byte
+  for byte, or unpacks a web UI library export (JSON) with `dsl::script`, the
+  same function the web UI downloads with. An identical file is left alone;
+  a different one is skipped (exit 1) unless `--force`.
+
 ## Web UI (`bb-web`)
 
 CyberChef-style three-column layout:
@@ -610,42 +633,167 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 - CLI integration tests (`assert_cmd`-style, using `std::process::Command`).
 - Network ops are tested behind `#[ignore]` so CI doesn't depend on the network.
 
-## Roadmap after the MVP
+## Roadmap
 
-Everything on the original list is done:
+### Done since the MVP
 
-- More ops: CSV, JWT (HMAC, RSA, PSS, ECDSA), AES/DES/ChaCha20, X.509, CSR
-  and key parsing, schemaless protobuf, then RSA encryption and signatures,
-  ECDSA signatures, PGP armour, and CBOR/MessagePack.
-- Streaming line-oriented recipes over huge inputs: `run --lines` and `-0`
-  stream records, so memory is bounded by the records in flight rather than
-  the input size.
-- Saved recipes in the CLI (see below).
+More ops (CSV, JWT, AES/DES/ChaCha20, X.509/CSR/key parsing, protobuf, RSA
+and ECDSA, PGP armour, CBOR, MessagePack), streaming `--lines`/`-0` over
+huge inputs, CLI saved recipes, and the `wasm-release` size profile. See
+"Implementation status" for the full list.
 
-Still open: the web app's size (see "Known gaps").
+### How we add features
 
-## Saved recipes in the CLI
+CyberChef is a useful checklist of what people reach for, not a spec. It has
+about 460 operations, many of them one per variant (MD2, MD4, MD5, …), UI
+conveniences, or novelties. Byte Baker is a typed pipeline language that
+runs the same in a browser and over gigabytes on the command line. A
+feature goes in when it fits that, and in the form that fits it best.
 
-Saved recipes are `.bbk` files in a recipes directory: `$BYTEBAKER_RECIPES`,
-else `$XDG_CONFIG_HOME/byte-baker/recipes`, else
-`~/.config/byte-baker/recipes`. The files are the web UI's downloads as they
-are, so there is no second format.
+1. **Start from a task, not from the list.** Each addition should serve a
+   workflow we care about: log processing, IOC and incident triage, API and
+   token debugging, data format wrangling, CTF puzzles. Say which one in the
+   commit. If the task is already a two-step recipe, a doc example may be
+   better than a new op.
+2. **Compose before adding.** Prefer one op with an `algorithm`, `format` or
+   `op` argument (`hash`, `checksum`, `bitwise`, `math`) to a family of
+   near-identical ops. Prefer control flow to special-case ops: CyberChef's
+   "ROT13 brute force" is a `fork` or a `map` here, "Head"/"Tail" are
+   `first`/`slice`, "Subsection" should be a block form (see below), not an op.
+3. **Return typed values.** Parsers return maps and lists that `get`, `jq`,
+   `where` and `format` can work with, not pre-formatted text. Encoders take
+   values, not only text. Ops that report on secrets describe them and never
+   print the key material (`key_parse`).
+4. **Consistent names and arguments.** `snake_case`; pairs as
+   `to_x`/`from_x`, `x_encode`/`x_decode`, `x_encrypt`/`x_decrypt`,
+   `x_sign`/`x_verify`; shared argument names and formats (`key`,
+   `key_format` of text/hex/base64, `signature`, `signature_format`, `hash`,
+   `padding`, `sequence`). Mention alternative search terms in the
+   description (`armour (armor)`), since the palette searches descriptions.
+5. **Same result everywhere.** Ops must build for wasm and behave the same
+   in the browser and the CLI (System ops like `exec` are the exception,
+   and say so). Pure-Rust dependencies only. Deterministic unless
+   randomness is the point (and then from `getrandom`).
+6. **Watch the web app's size.** Note the wasm size change (gzipped) in the
+   commit for any new dependency. A small hand-written codec beats a large
+   crate (CBOR and MessagePack are ~22 KB of code); reuse crates already in
+   the tree (prefer the RustCrypto `der`/`spki` family that RSA and ECDSA
+   already use). Anything over ~50 KB gzipped needs a reason.
+7. **Correct, and proven so.** Test with vectors from the spec and against a
+   reference implementation, in both directions where there is an inverse
+   (we produce, they accept; they produce, we accept). Keep reference data in
+   `ops/testdata/` with a note on how it was made. Bound recursion and
+   allocation on hostile input.
+8. **Safe defaults.** Modern defaults (OAEP with SHA-256, RSA blinding,
+   constant-time comparisons), vague errors where details help attackers
+   (padding failures), no network or program execution without an opt-in.
+9. **Fast on the CLI.** Sync ops run on every core, so keep them sync unless
+   they wait on I/O. Cache work that depends only on arguments (parsed keys,
+   compiled filters) per thread.
+10. **Documented as part of the change.** The op description is its reference
+    page. Update this file's operation table, the roadmap and the
+    implementation status, and any book page the feature touches.
 
-- `bytebaker run @name` runs `name`, `name.bbk`, or the file the web UI would
-  name a recipe called `name` (`dsl::script_stem`: `"my recipe"` ->
-  `my-recipe.bbk`). The flags on the file's shebang line are applied as if
-  the file had been run directly. They are inserted before the user's
-  arguments and the command is parsed again with `args_override_self`, so a
-  flag the user gives wins.
-- `# var name=value` lines in the leading comment block are variable
-  defaults for any recipe file (by path or `@name`, and in `bytebaker build`
-  programs). `-v` wins.
-- `bytebaker recipes` lists the directory (name, shebang flags, a one-line
-  summary, or the parse error); `bytebaker recipes NAME` prints one;
-  `--dir` prints the directory. `--import FILE...` copies `.bbk` files byte
-  for byte, or unpacks a web UI library export (JSON) with `dsl::script`, the
-  same function the web UI downloads with. An identical file is left alone;
-  a different one is skipped (exit 1) unless `--force`.
+### Next, in order
+
+**1. Foundations** (makes the later phases cheaper and the wasm smaller)
+
+- Split `ops/crypto.rs` (1,400 lines) into `symmetric.rs`, `x509.rs`,
+  `jwt.rs` and a shared `keys.rs` (the PEM/DER and JWK loaders that
+  `pubkey.rs` and the JWT code both use).
+- One ASN.1 stack: move X.509/CSR parsing from x509-parser (with asn1-rs,
+  der-parser, oid-registry) to RustCrypto's `x509-cert`, and drop the
+  hand-written DER helpers. This also gives a generic `asn1_parse`.
+- One hash-algorithm type shared by `hash`, `hmac`, JWT and RSA/ECDSA, so
+  every op offers the same set.
+- Move the saved-recipe library format (entries, bundle JSON, summaries)
+  from `bb-web` and `bb-cli` into `bb-core`; both currently parse it.
+- Decide how bytes appear in JSON output. Today non-UTF-8 bytes become hex
+  and UTF-8 bytes become text, so bytes `ff` and text `"ff"` look the same in
+  `--json`/`--jsonl`.
+- Split `bb-cli/src/run.rs` into input sources, output sinks and the
+  parallel runner; split jq's builtins from its evaluator.
+
+**2. Logs and incident triage**
+
+- Date and time: parse (formats, Unix seconds/millis, Windows FILETIME),
+  format, convert time zones, differences. There are none today.
+- Extractors returning lists: IPs (v4/v6), emails, URLs, domains, MACs,
+  hashes, file paths, dates, and `strings` (printable runs in binary data).
+- Network values: `url_parse` (to a map), defang/fang, IP format changes,
+  CIDR ranges and membership, IPv6 expansion, MAC formatting.
+- **Subsection** as a block on `replace`: run steps on each regex match and
+  splice the results back, e.g. `replace(r"[A-Za-z0-9+/]{20,}=*") { from_base64 }`.
+- Text: case conversions (swap, title, snake, camel, kebab), wrap, pad,
+  line numbers, strip ANSI codes / HTML tags / NUL bytes, Unicode
+  normalisation and diacritic removal, Levenshtein and Hamming distance,
+  diff.
+
+**3. Formats and archives**
+
+- YAML in and out; PEM⇄DER; OID⇄hex; integers in any radix; float⇄bytes;
+  VarInt; MIME (RFC 2047 words and multipart); BSON.
+- Archives as lists of `{name, data, ...}` entries, so `map` and `where`
+  work on them: zip/unzip, tar/untar. Compression: bzip2, xz/LZMA, LZ4.
+
+**4. Crypto breadth**
+
+- Key derivation and password hashing: PBKDF2, HKDF, scrypt, bcrypt and
+  Argon2 (hash, verify, parse), EVP_BytesToKey.
+- Keys: generate RSA/EC key pairs, PEM⇄JWK, public key from a certificate or
+  private key, SSH public keys, X.509 CRLs, ECDSA signature DER⇄raw.
+- Ciphers: RC4, Blowfish, Salsa20/XSalsa20, SM4, AES key wrap, Fernet.
+
+**5. Analysis and CTF**
+
+- Classical ciphers (Vigenère, affine, Atbash, rail fence, Bacon, A1Z26,
+  substitution), with brute force done by composition plus a scoring op.
+- Index of coincidence, chi-square, frequency analysis.
+- More hashes and checksums only where asked for: SSDEEP/CTPH, MurmurHash3,
+  CMAC, LM, TCP/IP checksum.
+- UUID generate and analyse, TOTP/HOTP.
+
+**Product features, alongside the phases**
+
+- Keep comments in the AST so `check --write` and the web UI preserve them.
+- Web UI: commit text arguments on every keystroke; run per-line mode in Web
+  Workers.
+- `bytebaker share RECIPE` to print a web UI link (the share-link format
+  exists); shell completions (`clap_complete`), including `@saved` names.
+- Recipe tests: `# expect: INPUT => OUTPUT` header lines checked by
+  `bytebaker check --test`.
+- Keep the web app's size in check (see "Known gaps").
+
+**Not planned** (no fit with a typed text pipeline, or cost far beyond the
+use): image, audio and video ops, OCR, charts, rendering PDF or Markdown,
+disassemblers, YARA, historical cipher machines (Enigma, Bombe, Typex,
+Lorenz), novelty ops. Deferred until someone asks: full PGP encrypt and
+sign, packet parsing (Ethernet/IP/TCP/UDP/TLS) and TLS/SSH fingerprints
+(JA3/JA4/HASSH), XPath and CSS selectors, code beautifiers.
+
+### CyberChef comparison (2026-12)
+
+What CyberChef has that Byte Baker doesn't, beyond variants that our
+generic ops already cover. Grouped by the phase above that would add them;
+the "Not planned" list covers the rest.
+
+| CyberChef category | Missing here |
+|---|---|
+| Data format | To/From Float, Base (radix), BCD, Base92, Bech32, Modhex, Braille, COBS; Show Base64 offsets; Text-Integer conversion; Normalise Unicode; Escape Smart Characters; AMF; Hex Content; PEM⇄Hex; Parse ASN.1; Change IP format; Text Encoding Brute Force; Parse TLV; YAML⇄JSON; Avro; Caret/M-decode; Rison; MIME Decoding |
+| Encryption / Encoding | Blowfish, RC2, RC4 (+Drop), Salsa20, XSalsa20, Rabbit, SM4, RC6, Ascon, PRESENT, Twofish, GOST (cipher, sign, key wrap), TEA/XTEA/XXTEA, Fernet, LS47, CipherSaber2, AES Key Wrap; ROR13, ROT8000, ROT brute force; classical ciphers (Vigenère, Bacon, Bifid, Caesar Box, Affine, A1Z26, Rail Fence, Atbash, Cetacean, Substitute); PBKDF2, EVP, HKDF, Bcrypt, Scrypt; Citrix CTX1; PRNG and prime generators; Enigma, Bombe, Typex, Lorenz, Colossus, SIGABA; Flask session decode/sign/verify |
+| Public Key | X.509 CRL; Hex⇄OID; PEM⇄JWK; PGP key generation, encrypt, decrypt, sign, verify, key parse; RSA/ECDSA key generation; ECDSA signature conversion; SSH host key parse; public key from certificate / private key; SM2 |
+| Arithmetic / Logic | Cartesian product, power set; Extended GCD, modular exponentiation and inverse |
+| Networking | DNS over HTTPS is `dns_lookup`; missing: strip HTTP headers, dechunk; parse Ethernet/IPv4/TCP/UDP/TLS and strip headers; user agent; IP range; IPv6 address and transition addresses; URI; VarInt; JA3/JA3S/JA4/JA4Server, HASSH; MAC format; group IPs; NetBIOS names; defang/fang URLs and IPs |
+| Language | Unicode text format, remove diacritics, NATO alphabet, leet speak |
+| Utils | Diff; remove null bytes / ANSI codes; swap case, alternating caps, all casings; case-insensitive regex; line numbers; table; shuffle; expand alphabet range; take/drop nth bytes; pad lines; fuzzy match; offset checker; Hamming, Levenshtein; unit conversions; coordinates and map; UNIX permissions; ObjectID timestamp; colour codes; sleep; file tree; wrap |
+| Date / Time | all: parse/translate datetime, to/from Unix timestamp, Windows FILETIME, delta, extract dates, get time |
+| Extractors | strings, IPs, emails, MACs, URLs, domains, file paths, dates, hashes; XPath, JPath (we have `jq`), JSONata, CSS selector; EXIF, ID3, audio metadata; extract files; RAKE; template (we have `format`) |
+| Compression | zip/unzip, tar/untar, bzip2, LZString, LZMA, LZ4, LZNT1, XPRESS |
+| Hashing | analyse hash; MD2, MD6, SHA0, HAS-160, Snefru, Streebog, GOST hash; variable-length BLAKE2; Ascon hash/MAC; SSDEEP/CTPH and comparisons; CMAC; bcrypt/Argon2/scrypt (+compare); LM hash; MurmurHash3; Fletcher-8; TCP/IP checksum; XOR checksum; parity bit |
+| Code tidy | syntax highlighting; beautify/minify for JS, XML, SQL, CSS (JSON is `json_stringify`); JavaScript parser; PHP (de)serialise; Microsoft Script Decoder; strip HTML tags; snake/camel/kebab case; BSON; render Markdown |
+| Forensics, Multimedia | file type detection beyond `detect_encoding`'s signatures, embedded file scanning and extraction, YARA, EXIF removal, image and colour ops, ELF info, OCR, charts, PDF |
+| Other | index of coincidence, chi-square, P-list viewer, disassembly, random integers, De Bruijn sequence, UUID generate/analyse, TOTP/HOTP, QR codes, haversine, HTML to text, lorem ipsum, novelties |
+| Flow control | Subsection (planned as a `replace` block); Register, Label/Jump, Merge (covered by variables and block structure); Comment (DSL comments) |
 
 ## Implementation status (2026-12-19)
 
