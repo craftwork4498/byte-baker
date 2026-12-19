@@ -66,10 +66,12 @@ pub fn run_embedded(e: Embedded) -> ExitCode {
         .chain(e.default_args.iter().map(|s| (*s).into()))
         .chain(std::env::args_os().skip(1));
     let matches = cmd.clone().get_matches_from::<_, std::ffi::OsString>(argv);
-    let cli = match EmbeddedCli::from_arg_matches(&matches) {
+    let mut cli = match EmbeddedCli::from_arg_matches(&matches) {
         Ok(c) => c,
         Err(err) => err.exit(),
     };
+    // `# var name=value` header lines are defaults; -v wins.
+    cli.run.vars.splice(0..0, dsl::header_vars(e.source));
     if cli.run.expr.is_some() {
         clap::Error::raw(clap::error::ErrorKind::ArgumentConflict, "-e/--expr can't be used: the recipe is built in\n")
             .with_cmd(&cmd)

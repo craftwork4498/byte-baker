@@ -94,7 +94,7 @@ struct Item {
 
 fn parse_var(s: &str) -> Result<(String, String), String> {
     let (k, v) = s.split_once('=').ok_or("expected NAME=VALUE")?;
-    if k.is_empty() || !k.chars().all(|c| c.is_alphanumeric() || c == '_') {
+    if !dsl::valid_var_name(k) {
         return Err(format!("invalid variable name {k:?}"));
     }
     Ok((k.to_string(), v.to_string()))
@@ -691,14 +691,19 @@ fn run_parallel(threads: usize, setup: WorkerSetup, mut source: SyncSource, out:
 
 /// Run `a`. With `embedded`, the recipe is built in and every positional
 /// argument is an input.
-pub async fn cmd_run(a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
-    let mut args = a.args.into_iter();
+pub async fn cmd_run(mut a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCode> {
+    let mut args = std::mem::take(&mut a.args).into_iter();
     let recipe: Recipe = match (embedded, &a.expr) {
         (Some(_), Some(_)) => bail!("this program has a built-in recipe; -e is not available"),
         (Some(r), None) => r,
         (None, Some(src)) => dsl::parse(src).map_err(|d| anyhow::anyhow!("-e:{d}"))?,
         (None, None) => match args.next() {
-            Some(p) => crate::load_recipe(&p)?,
+            Some(p) => {
+                let (recipe, src) = crate::load_recipe_source(&p)?;
+                // `# var name=value` header lines are defaults; -v wins.
+                a.vars.splice(0..0, dsl::header_vars(&src));
+                recipe
+            }
             None => bail!("no recipe given (pass a recipe file or -e '<dsl>')"),
         },
     };

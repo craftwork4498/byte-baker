@@ -86,6 +86,32 @@ line as it arrives.
 - **`--no-net`** disables `dns_lookup` and `http_*`. Use it when running a
   recipe you didn't write.
 
+## Saved recipes
+
+Keep recipes you use often as `.bbk` files in `~/.config/byte-baker/recipes/`
+(or `$XDG_CONFIG_HOME/byte-baker/recipes`, or set `BYTEBAKER_RECIPES`) and
+run them by name:
+
+```sh
+bytebaker recipes                 # list them
+bytebaker run @decode input.txt   # run decode.bbk
+bytebaker recipes decode          # print it
+```
+
+Flags on a saved recipe's `#!/usr/bin/env -S bytebaker run ...` line (such as
+`--lines`) apply when you run it by name, and `# var name=value` header lines
+set default variables. Your own flags and `-v` override both.
+
+Recipes downloaded from the web UI's **Saved** tab work as they are. To
+bring over a whole library, use **Export all** in the web UI, then:
+
+```sh
+bytebaker recipes --import ~/Downloads/byte-baker-recipes.json
+```
+
+`--import` also takes `.bbk` files. It never overwrites a different recipe
+with the same name unless you add `--force`.
+
 ## Standalone programs
 
 `bytebaker build recipe.bbk` compiles a recipe into a program that takes the same

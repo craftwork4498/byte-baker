@@ -47,6 +47,45 @@ pub fn shebang_args(src: &str) -> Vec<String> {
     }
 }
 
+/// Variable defaults from `# var name=value` lines in a recipe's leading
+/// comment block, as written by the web UI's `.bbk` downloads. Lines with an
+/// invalid name are ignored.
+pub fn header_vars(src: &str) -> Vec<(String, String)> {
+    src.lines()
+        .take_while(|l| l.starts_with('#'))
+        .filter_map(|l| l.strip_prefix("# var ")?.split_once('='))
+        .filter(|(k, _)| valid_var_name(k))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+/// Whether `name` can be a recipe variable (`$name`, `-v name=...`).
+pub fn valid_var_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// A runnable `.bbk` script: a shebang (with `--lines` for per-line
+/// recipes), a `# var` line per variable, then the recipe text.
+pub fn script(recipe: &str, per_line: bool, vars: &[(String, String)]) -> String {
+    let lines = if per_line { " --lines" } else { "" };
+    let mut out = format!("#!/usr/bin/env -S bytebaker run{lines}\n");
+    for (k, v) in vars {
+        out.push_str(&format!("# var {k}={v}\n"));
+    }
+    out.push_str(recipe);
+    out
+}
+
+/// The file stem a saved recipe called `name` is stored under: characters
+/// other than letters, digits, `-` and `_` become `-` (`"My recipe"` ->
+/// `"My-recipe"`).
+pub fn script_stem(name: &str) -> String {
+    let stem: String =
+        name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    let stem = stem.trim_matches('-');
+    if stem.is_empty() { "recipe".into() } else { stem.into() }
+}
+
 fn is_bytebaker(word: &str) -> bool {
     matches!(word.rsplit('/').next(), Some("bytebaker" | "bb"))
 }
@@ -320,5 +359,18 @@ try { json_parse }
         assert!(shebang_args("upper\n").is_empty());
         assert!(shebang_args("#!/bin/sh\n").is_empty());
         assert!(shebang_args("#!/usr/bin/env -S notbb run -l\n").is_empty());
+    }
+
+    #[test]
+    fn scripts() {
+        let vars = vec![("host".to_string(), "a b".to_string()), ("n".to_string(), "=1".to_string())];
+        let s = script("upper\n", true, &vars);
+        assert_eq!(s, "#!/usr/bin/env -S bytebaker run --lines\n# var host=a b\n# var n==1\nupper\n");
+        assert_eq!(shebang_args(&s), ["--lines"]);
+        assert_eq!(header_vars(&s), vars);
+        assert!(header_vars("upper\n# var x=1\n").is_empty(), "only the leading comment block");
+        assert!(header_vars("# var bad-name=1\n").is_empty());
+        assert_eq!(script_stem("My recipe!"), "My-recipe");
+        assert_eq!(script_stem("..."), "recipe");
     }
 }

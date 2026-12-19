@@ -533,3 +533,65 @@ fn ranges_uniq_headers_and_totals_after_collect() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(stdout(&o), "5\n");
 }
+
+fn bytebaker_with_recipes(dir: &std::path::Path, args: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bytebaker"))
+        .args(args)
+        .env("BYTEBAKER_RECIPES", dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn recipes_dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("bb-cli-recipes-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn saved_recipe_by_name_applies_shebang_flags_and_vars() {
+    let d = recipes_dir("run");
+    std::fs::write(
+        d.join("greet.bbk"),
+        "#!/usr/bin/env -S bytebaker run --lines -m 2\n# var who=world\nformat(\"{} {$who}\")\n",
+    )
+    .unwrap();
+    let o = bytebaker_with_recipes(&d, &["run", "@greet"], b"a\nb\nc\n");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(stdout(&o), "a world\nb world\n");
+    // The user's own flags and variables win.
+    let o = bytebaker_with_recipes(&d, &["run", "-m", "3", "@greet", "-v", "who=you"], b"a\nb\nc\n");
+    assert_eq!(stdout(&o), "a you\nb you\nc you\n");
+    // Header vars also apply when the file is run by path.
+    let path = d.join("greet.bbk");
+    let o = bytebaker_with_recipes(&d, &["run", path.to_str().unwrap()], b"x");
+    assert_eq!(stdout(&o), "x world\n");
+    let o = bytebaker_with_recipes(&d, &["run", "@nope"], b"");
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no saved recipe \"nope\""));
+}
+
+#[test]
+fn recipes_list_show_and_import() {
+    let d = recipes_dir("list");
+    let o = bytebaker_with_recipes(&d, &["recipes"], b"");
+    assert!(stdout(&o).starts_with("No saved recipes"));
+    let bundle = d.join("export.json");
+    std::fs::write(&bundle, r#"{"byte-baker":"recipes","version":1,"recipes":[{"name":"Up it","recipe":"upper\n","per_line":true,"vars":[]}]}"#).unwrap();
+    let o = bytebaker_with_recipes(&d, &["recipes", "--import", bundle.to_str().unwrap()], b"");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "@Up-it: added\n");
+    assert_eq!(stdout(&bytebaker_with_recipes(&d, &["recipes"], b"")), "@Up-it  [--lines] upper\n");
+    assert_eq!(
+        stdout(&bytebaker_with_recipes(&d, &["recipes", "Up it"], b"")),
+        "#!/usr/bin/env -S bytebaker run --lines\nupper\n"
+    );
+    assert_eq!(stdout(&bytebaker_with_recipes(&d, &["run", "@Up it"], b"a\nb\n")), "A\nB\n");
+    assert_eq!(stdout(&bytebaker_with_recipes(&d, &["recipes", "--dir"], b"")), format!("{}\n", d.display()));
+}

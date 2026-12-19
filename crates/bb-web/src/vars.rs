@@ -27,7 +27,7 @@ pub struct Vars {
 
 /// Same rule as `bytebaker run -v`.
 pub fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+    bb_core::dsl::valid_var_name(name)
 }
 
 impl Vars {

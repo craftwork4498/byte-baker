@@ -610,13 +610,33 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
    CSR and key parsing, schemaless protobuf. Further ideas: RSA/ECDSA signing
    and encryption, PGP armour, CBOR/MessagePack.
 
-Streaming line-oriented recipes over huge inputs, once on this list, is done:
-`run --lines` (and `-0`) streams records, so memory stays bounded by the
-records in flight rather than the input size.
-2. Saved recipes from the CLI (the web UI has a library; see "Saved
-   recipes" above): recipes in `~/.config/byte-baker/recipes/`, run by name
-   (`bytebaker run @name`) and listed with `bytebaker recipes`, reading the web UI's
-   `.bbk` downloads as they are.
+Done and removed from this list: streaming line-oriented recipes over huge
+inputs (`run --lines` and `-0` stream records, so memory is bounded by the
+records in flight rather than the input size), and saved recipes in the CLI
+(see "Saved recipes in the CLI" below).
+
+## Saved recipes in the CLI
+
+Saved recipes are `.bbk` files in a recipes directory: `$BYTEBAKER_RECIPES`,
+else `$XDG_CONFIG_HOME/byte-baker/recipes`, else
+`~/.config/byte-baker/recipes`. The files are the web UI's downloads as they
+are, so there is no second format.
+
+- `bytebaker run @name` runs `name`, `name.bbk`, or the file the web UI would
+  name a recipe called `name` (`dsl::script_stem`: `"my recipe"` ->
+  `my-recipe.bbk`). The flags on the file's shebang line are applied as if
+  the file had been run directly. They are inserted before the user's
+  arguments and the command is parsed again with `args_override_self`, so a
+  flag the user gives wins.
+- `# var name=value` lines in the leading comment block are variable
+  defaults for any recipe file (by path or `@name`, and in `bytebaker build`
+  programs). `-v` wins.
+- `bytebaker recipes` lists the directory (name, shebang flags, a one-line
+  summary, or the parse error); `bytebaker recipes NAME` prints one;
+  `--dir` prints the directory. `--import FILE...` copies `.bbk` files byte
+  for byte, or unpacks a web UI library export (JSON) with `dsl::script`, the
+  same function the web UI downloads with. An identical file is left alone;
+  a different one is skipped (exit 1) unless `--force`.
 
 ## Implementation status (2026-12-18)
 

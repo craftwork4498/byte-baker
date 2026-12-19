@@ -59,7 +59,8 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   **Export all** downloads the library as one JSON file; **Import…** takes
   that file or `.bbk` scripts, so you can move a library between browsers.
   Imported recipes never overwrite yours: one with a taken name is added as
-  "name (2)".
+  "name (2)". The same downloads run from the command line: see
+  [Saved recipes](cli.md#saved-recipes).
 
 The recipe, variables and per-line setting are saved in the URL, so a link
 reproduces your setup, and in localStorage. A link with a recipe brings its

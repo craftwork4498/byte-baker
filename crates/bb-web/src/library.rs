@@ -75,20 +75,11 @@ impl Saved {
 
     /// The recipe as a runnable `.bbk` script.
     pub fn script(&self) -> String {
-        let lines = if self.per_line { " --lines" } else { "" };
-        let mut out = format!("#!/usr/bin/env -S bytebaker run{lines}\n");
-        for (k, v) in &self.vars {
-            out.push_str(&format!("# var {k}={v}\n"));
-        }
-        out.push_str(&self.recipe);
-        out
+        dsl::script(&self.recipe, self.per_line, &self.vars)
     }
 
     pub fn file_name(&self) -> String {
-        let stem: String =
-            self.name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
-        let stem = stem.trim_matches('-');
-        format!("{}.bbk", if stem.is_empty() { "recipe" } else { stem })
+        format!("{}.bbk", dsl::script_stem(&self.name))
     }
 }
 
@@ -232,13 +223,7 @@ impl Library {
         let recipe = dsl::parse(text).map_err(|e| format!("{file_name}: {e}"))?;
         let args = dsl::shebang_args(text);
         let per_line = args.iter().any(|a| a == "--lines" || a == "-l");
-        let vars = text
-            .lines()
-            .take_while(|l| l.starts_with('#'))
-            .filter_map(|l| l.strip_prefix("# var ")?.split_once('='))
-            .filter(|(k, _)| vars::valid_name(k))
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
+        let vars = dsl::header_vars(text);
         let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
         let name = clean_name(stem).unwrap_or_else(|_| "Imported recipe".into());
         let saved = Saved { name, recipe: dsl::print(&recipe), per_line, vars, favourite: false, updated: now };

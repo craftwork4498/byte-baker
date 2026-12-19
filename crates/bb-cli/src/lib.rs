@@ -18,6 +18,7 @@ mod build;
 mod docs;
 mod embed;
 mod run;
+mod saved;
 
 pub use embed::{Embedded, run_embedded};
 
@@ -33,14 +34,15 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "bytebaker", version, about = "Byte Baker: run data-processing recipes")]
-struct Cli {
+pub(crate) struct Cli {
     #[command(subcommand)]
-    cmd: Cmd,
+    pub(crate) cmd: Cmd,
 }
 
 #[derive(Subcommand)]
-enum Cmd {
+pub(crate) enum Cmd {
     /// Run a recipe over inputs (files, or stdin when none are given).
+    /// `@name` as the recipe runs a saved recipe (see `bytebaker recipes`).
     #[command(after_help = RUN_EXAMPLES)]
     Run(run::RunArgs),
     /// Parse and validate a recipe.
@@ -66,6 +68,9 @@ enum Cmd {
     /// Compile a recipe into a standalone program (needs a Rust toolchain).
     #[command(after_help = BUILD_HELP)]
     Build(build::BuildArgs),
+    /// List saved recipes (run them with `bytebaker run @name`), or import them.
+    #[command(after_help = saved::RECIPES_HELP)]
+    Recipes(saved::RecipesArgs),
 }
 
 const BUILD_HELP: &str = r#"The program takes the same flags as `bytebaker run` (every positional argument is an
@@ -91,15 +96,22 @@ Examples:
   xargs -P8 dig +short     bytebaker run -j8 --allow-exec -le 'exec("dig +short {}")' hosts.txt"#;
 
 pub(crate) fn load_recipe(path: &Path) -> Result<Recipe> {
+    load_recipe_source(path).map(|(r, _)| r)
+}
+
+/// A recipe file, parsed, with its source text.
+pub(crate) fn load_recipe_source(path: &Path) -> Result<(Recipe, String)> {
     let src = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    dsl::parse(&src).map_err(|d| anyhow::anyhow!("{}:{d}", path.display()))
+    let recipe = dsl::parse(&src).map_err(|d| anyhow::anyhow!("{}:{d}", path.display()))?;
+    Ok((recipe, src))
 }
 
 /// Entry point of the `bytebaker` binary.
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
     let res = match cli.cmd {
-        Cmd::Run(a) => block_on(run::cmd_run(a, None)),
+        Cmd::Run(a) => saved::expand_run(a).and_then(|a| block_on(run::cmd_run(a, None))),
+        Cmd::Recipes(a) => saved::cmd_recipes(a),
         Cmd::Check { recipe, fmt, write } => cmd_check(&recipe, fmt, write),
         Cmd::Ops { markdown: Some(dir), .. } => docs::write_markdown(&dir).map(|()| ExitCode::SUCCESS),
         Cmd::Ops { name, json, .. } => cmd_ops(name.as_deref(), json),
@@ -181,7 +193,7 @@ fn cmd_ops(name: Option<&str>, json: bool) -> Result<ExitCode> {
 }
 
 /// Write to stdout, treating a closed pipe (e.g. `| head`) as success.
-fn emit(s: &str) -> Result<ExitCode> {
+pub(crate) fn emit(s: &str) -> Result<ExitCode> {
     match std::io::stdout().write_all(s.as_bytes()) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
         _ => Ok(ExitCode::SUCCESS),
