@@ -606,14 +606,17 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 
 ## Roadmap after the MVP
 
-1. More ops. Done: CSV, JWT (HMAC, RSA, PSS, ECDSA), AES/DES/ChaCha20, X.509,
-   CSR and key parsing, schemaless protobuf. Further ideas: RSA/ECDSA signing
-   and encryption, PGP armour, CBOR/MessagePack.
+Everything on the original list is done:
 
-Done and removed from this list: streaming line-oriented recipes over huge
-inputs (`run --lines` and `-0` stream records, so memory is bounded by the
-records in flight rather than the input size), and saved recipes in the CLI
-(see "Saved recipes in the CLI" below).
+- More ops: CSV, JWT (HMAC, RSA, PSS, ECDSA), AES/DES/ChaCha20, X.509, CSR
+  and key parsing, schemaless protobuf, then RSA encryption and signatures,
+  ECDSA signatures, PGP armour, and CBOR/MessagePack.
+- Streaming line-oriented recipes over huge inputs: `run --lines` and `-0`
+  stream records, so memory is bounded by the records in flight rather than
+  the input size.
+- Saved recipes in the CLI (see below).
+
+Still open: the web app's size (see "Known gaps").
 
 ## Saved recipes in the CLI
 
@@ -638,7 +641,7 @@ are, so there is no second format.
   same function the web UI downloads with. An identical file is left alone;
   a different one is skipped (exit 1) unless `--force`.
 
-## Implementation status (2026-12-18)
+## Implementation status (2026-12-19)
 
 Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bytebaker run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and recipe variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
@@ -646,7 +649,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bytebaker` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing; checked against OpenSSL and published vectors), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), CLI saved recipes (`run @name`, `recipes`), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
 - `bytebaker check --write` keeps only the leading `#` header. Comments inside the
