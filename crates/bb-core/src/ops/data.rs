@@ -301,6 +301,14 @@ mod tests {
     }
 
     #[test]
+    fn json_floats_parse_exactly() {
+        // serde_json's default float parser is off by one ulp here.
+        let v = op("json_parse", "[3.4028234663852886e38, 0.1, 2.2250738585072014e-308]", &[]);
+        let want = [3.4028234663852886e38, 0.1, 2.2250738585072014e-308];
+        assert_eq!(v, Value::List(want.iter().map(|f| Value::Float(*f)).collect()));
+    }
+
+    #[test]
     fn misc() {
         assert_eq!(op("entropy", "aaaa", &[]), Value::Float(0.0));
         assert_eq!(op("entropy", "ab", &[]), Value::Float(1.0));
