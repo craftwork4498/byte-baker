@@ -116,7 +116,7 @@ JSON instead.
 ```rust
 struct OpDef {
     name: &'static str,          // "from_base64": snake_case, used in the DSL
-    category: Category,          // Encoding, Text, Hashing, Crypto, Compression, Data, List, Math, Logic, Network, System
+    category: Category,          // Encoding, Text, Hashing, Crypto, Bitwise, Compression, Data, List, Math, Logic, State, Network, System
     description: &'static str,
     args: &'static [ArgSpec],    // name, kind, default, choices, help
     input: Kind,
@@ -158,10 +158,10 @@ enum Runner {
 | Encoding    | `detect_encoding` (see below), `to_hex`, `from_hex`, `to_base64`, `from_base64` (standard/url, padding), `to_base32`, `from_base32`, `url_encode`, `url_decode`, `to_binary`, `from_binary`, `html_escape`, `html_unescape`, `decode_text`, `encode_text`; and in `ops/codecs.rs`: Base58 (bitcoin/ripple/flickr), Base62, Base85 (Ascii85/Z85/RFC 1924), Base45, octal, decimal, char codes (any base), hexdump (`hexdump -C` out; `hexdump -C`/`xxd` in), quoted-printable, string and Unicode escapes, Punycode (and IDN), Morse, `swap_endianness` |
 | Text        | `upper`, `lower`, `reverse`, `trim`, `remove_whitespace` (spaces, tabs, newlines, other), `replace` (regex), `regex_extract`, `split`, `fields` (awk-style), `substring` (cut -c), `join`, `lines`, `length`, `rot13`, `rot47`, `prepend`, `append`, `format` (template: `{}`, `{0}`, `{key}`, `{$var}`) |
 | Hashing     | `md5`, `sha1`, `sha256`, `sha512`, `crc32`; `hash(algorithm)` (MD4/5, SHA-1, SHA-2, SHA-3, Keccak, BLAKE2b/s, BLAKE3, RIPEMD-160, Whirlpool, SM3), `all_hashes`, `shake`, `hmac`, `checksum` (Adler-32, Fletcher, CRC-8/16/32/64 variants), `ntlm` |
-| Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_sign` (HS256/384/512), `jwt_verify` (HS*, RS*, PS*, ES256/384; key as PEM, DER, certificate, JWK or JWKS picked by `kid`), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64 |
+| Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_sign` (HS256/384/512), `jwt_verify` (HS*, RS*, PS*, ES256/384; key as PEM, DER, certificate, JWK or JWKS picked by `kid`), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64. Added after the MVP (`ops/pubkey.rs`, `ops/pgp.rs`): `rsa_encrypt`/`rsa_decrypt` (OAEP or PKCS#1 v1.5), `rsa_sign`/`rsa_verify` (PKCS#1 v1.5 or PSS), `ecdsa_sign`/`ecdsa_verify` (P-256/P-384, RFC 6979, DER or raw), `pgp_armour`/`pgp_dearmour` |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
-| Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate` |
-| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
+| Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate`, `raw_deflate`, `raw_inflate` |
+| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
 | List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by`, `union`, `intersection`, `difference`, `symmetric_difference` (on a list of lists, e.g. from `fork`) |
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean`, `median`, `stddev`, `variance`, `luhn` |
 | Logic       | `contains`, `matches` (regex), `starts_with`, `ends_with`, `equals`, `is_hex`, `is_base64`, `is_utf8`, `not` |
@@ -353,10 +353,12 @@ the name Byte Baker; scripts use `.bbk`. Shebang lines naming `bb` still
 work in `bytebaker build`, and the web UI's library still imports `.bb` files.
 
 ```
-bytebaker run <RECIPE> [INPUT...]       # RECIPE: path to .bbk file
+bytebaker run <RECIPE> [INPUT...]       # RECIPE: path to .bbk file, or @name for a saved recipe
 bytebaker run -e '<dsl>' [INPUT...]     # inline recipe
 bytebaker check <RECIPE>                # parse + validate, print canonical form with --fmt
 bytebaker ops [--json] [NAME]           # list / describe operations
+bytebaker build <RECIPE>                # compile into a standalone program
+bytebaker recipes [NAME] [--import F]   # list, print or import saved recipes
 ```
 
 `run` options:
@@ -597,7 +599,11 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 ## Testing
 
 - Unit tests for each op, using known vectors (RFC 4648 for base encodings,
-  NIST for hashes).
+  NIST for hashes, RFC 8949 appendix A for CBOR) and output from reference
+  tools (OpenSSL, gpg, Python's `msgpack`, `hexdump`, `xxd`), checked both
+  ways where the operation has an inverse. Test keys and reference outputs
+  live in `crates/bb-core/src/ops/testdata/`; a comment says how each was
+  made.
 - DSL round-trip property: for every example and test recipe,
   `print(parse(s))` is a fixed point.
 - Executor tests for control-flow semantics.

@@ -2,10 +2,13 @@
 
 ```text
 bytebaker run RECIPE [INPUT...]      # RECIPE is a .bbk file; INPUTs are files, `-` is stdin
+bytebaker run @NAME [INPUT...]       # a saved recipe (see "Saved recipes" below)
 bytebaker run -e 'DSL' [INPUT...]    # inline recipe
 bytebaker check RECIPE [--fmt|-w]    # validate, print or rewrite in canonical form
 bytebaker ops [NAME] [--json]        # list / describe operations
 bytebaker ops --markdown DIR         # write the operation reference used by these docs
+bytebaker recipes [NAME]             # list or print saved recipes; --import to add them
+bytebaker build RECIPE               # compile into a standalone program
 ```
 
 ## Records

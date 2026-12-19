@@ -19,6 +19,8 @@ The program:
 - shows the recipe's header comment (the `#` lines after the shebang) in
   `--help`.
 - prints the recipe it was built from with `--print-recipe`.
+- uses the recipe's `# var name=value` header lines as variable defaults
+  (`-v` overrides them).
 
 It doesn't run faster than `bytebaker run recipe.bbk`. Both use the same compiled
 plan, and the recipe is parsed in microseconds either way.

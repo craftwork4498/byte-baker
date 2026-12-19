@@ -21,8 +21,8 @@ with branches and loops, and see each step's result as you go. Then export the
 recipe as a `.bbk` script and run it with the `bytebaker` CLI over files and
 stdin, on every core. Both use the same engine, so what you saw in the browser
 is what you get on 10 GB of logs. There are
-[160 operations](https://craftwork4498.github.io/byte-baker/book/ops/index.html)
-for encodings, hashing, crypto, compression, JSON, CSV, text and networking.
+[170+ operations](https://craftwork4498.github.io/byte-baker/book/ops/index.html)
+for encodings, hashing, crypto, compression, JSON, CSV, CBOR, text and networking.
 
 <p align="center">
   <img src="docs/book/src/images/screenshot.png" alt="The web app: a recipe that keeps non-2xx requests from an access log and URL-decodes them, with each step's result shown under it" width="900">
@@ -54,6 +54,7 @@ bytebaker run -e 'fields | frequencies | map { format("{count} {value}") }' word
 find . -type f -print0 | bytebaker run -0 -f - -e 'sha256 | format("{} {$file}")'  # xargs -0 sha256sum
 bytebaker run -j8 --allow-exec -le 'exec("dig +short {}")' hosts.txt               # xargs -P8
 bytebaker run examples/dns.bbk --lines domains.txt --jsonl -j 32
+bytebaker run @decode data.txt  # a saved recipe (bytebaker recipes lists them)
 ./examples/decode.bbk --lines data.txt         # recipes are executable scripts
 bytebaker ops                # list operations;  bytebaker ops <name> to describe one
 bytebaker run --help         # all flags and more examples

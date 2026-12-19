@@ -41,8 +41,9 @@ bytebaker run -j 20 -l examples/dns.bbk domains.txt
 bytebaker build passcheck.bbk && ./passcheck wordlist.txt
 ```
 
-Other commands: `bytebaker check` validates and formats recipes, and `bytebaker ops` lists
-the operations.
+Other commands: `bytebaker check` validates and formats recipes, `bytebaker ops` lists
+the operations, and `bytebaker recipes` lists saved recipes (`.bbk` files in
+`~/.config/byte-baker/recipes`, run with `bytebaker run @name`).
 
 ## Documentation
 

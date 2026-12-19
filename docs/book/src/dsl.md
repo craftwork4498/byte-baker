@@ -80,6 +80,7 @@ if $verbose { format("{$line}: {}") }            # a variable as a condition
 | `$files` | the list of input files (with `--slurp`, and after `collect`) |
 | `$error` | the error message, inside `catch` |
 | `-v name=value` | the command line, like `awk -v` |
+| `# var name=value` | a line in the recipe file's leading comment block: a default that `-v` overrides (the web UI's `.bbk` downloads write these) |
 | `save("name")` | the recipe: stores the current value and passes it on |
 
 Read a variable as a step (`$name`), inside templates (`format("{$file}:{$line}")`,
