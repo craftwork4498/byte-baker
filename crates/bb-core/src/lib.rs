@@ -7,6 +7,7 @@
 //! - [`exec`]: running a recipe against a value
 //! - [`jq`]: the jq filter language used by the `jq` operation
 //! - [`detect`]: guessing how a value is encoded (suggested decoding steps)
+//! - [`library`]: the saved-recipe library and its JSON bundle format
 //!
 //! # Example
 //!
@@ -34,6 +35,7 @@ pub mod dsl;
 pub mod error;
 pub mod exec;
 pub mod jq;
+pub mod library;
 pub mod ops;
 pub mod registry;
 pub mod value;

@@ -10,9 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use bb_core::dsl;
+use bb_core::{dsl, library};
 use clap::{CommandFactory, FromArgMatches};
-use serde_json::Value as Json;
 
 use crate::run::RunArgs;
 
@@ -60,17 +59,6 @@ fn list_in(dir: &Path) -> Result<Vec<PathBuf>> {
 
 fn stem(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-/// A one-line summary of a recipe: its non-comment lines joined with `|`.
-fn summary(src: &str) -> String {
-    let s = src
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#') && *l != "}")
-        .collect::<Vec<_>>()
-        .join(" | ");
-    if s.chars().count() > 70 { format!("{}…", s.chars().take(69).collect::<String>()) } else { s }
 }
 
 /// For `bytebaker run @name ...`: point the recipe argument at the saved file
@@ -165,7 +153,7 @@ fn listing(dir: &Path) -> Result<String> {
                 Ok(_) => {
                     let flags = dsl::shebang_args(&src);
                     let flags = if flags.is_empty() { String::new() } else { format!("[{}] ", flags.join(" ")) };
-                    format!("{flags}{}", summary(&src))
+                    format!("{flags}{}", library::summary(&src, 70))
                 }
             },
         };
@@ -210,37 +198,15 @@ fn import(dir: &Path, files: &[PathBuf], force: bool) -> Result<ExitCode> {
 /// The recipes in a `.bbk` file or a web UI library export, as `(file stem,
 /// script)` pairs. A `.bbk` file is kept byte for byte.
 fn scripts_from(file: &Path, text: &str) -> Result<Vec<(String, String)>> {
-    if !text.trim_start().starts_with('{') {
+    if !library::is_bundle(text) {
         dsl::parse(text).map_err(|d| anyhow::anyhow!("{}:{d}", file.display()))?;
         return Ok(vec![(dsl::script_stem(&stem(file)), text.to_string())]);
     }
-    let bundle: Json = serde_json::from_str(text).with_context(|| format!("{}: not valid JSON", file.display()))?;
-    let Some(items) = bundle.get("recipes").and_then(Json::as_array) else {
-        bail!("{}: not a Byte Baker library export (no \"recipes\" list)", file.display());
-    };
-    let mut out = Vec::new();
-    for (i, item) in items.iter().enumerate() {
-        let name = item.get("name").and_then(Json::as_str).map(str::trim).unwrap_or_default();
-        let recipe = item.get("recipe").and_then(Json::as_str).unwrap_or_default();
-        if name.is_empty() {
-            eprintln!("{}: recipe {i} has no name; skipped", file.display());
-            continue;
-        }
-        if let Err(d) = dsl::parse(recipe) {
-            eprintln!("{}: {name:?} doesn't parse ({d}); skipped", file.display());
-            continue;
-        }
-        let per_line = item.get("per_line").and_then(Json::as_bool).unwrap_or(false);
-        let vars: Vec<(String, String)> = item
-            .get("vars")
-            .and_then(|v| serde_json::from_value::<Vec<(String, String)>>(v.clone()).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(k, _)| dsl::valid_var_name(k))
-            .collect();
-        out.push((dsl::script_stem(name), dsl::script(recipe, per_line, &vars)));
+    let (saved, skipped) = library::parse_bundle(text).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+    for note in skipped {
+        eprintln!("{}: {note}", file.display());
     }
-    Ok(out)
+    Ok(saved.iter().map(|s| (dsl::script_stem(&s.name), s.script())).collect())
 }
 
 fn write_script(target: &Path, script: &str, force: bool) -> Result<Imported> {

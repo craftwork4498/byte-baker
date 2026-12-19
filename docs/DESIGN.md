@@ -610,8 +610,11 @@ Export writes the whole library as one JSON file. Import takes that file or
 skipped and a different one gets a free name ("name (2)"). A `.bbk` file is
 named after its file stem, gets per-line mode from `--lines` in its shebang,
 and gets variables from `# var name=value` header lines, which is how `.bbk`
-downloads from the library record them. The library logic is plain Rust in
-`library.rs` with unit tests; the component is a thin layer over it.
+downloads from the library record them. The library logic (entries, the
+bundle JSON, `.bbk` conversion, summaries) is plain Rust in
+`bb_core::library` with unit tests, shared with the CLI's `bytebaker
+recipes --import`; `bb-web/src/library.rs` adds only localStorage and the
+component.
 
 State is reactive (Leptos signals). The recipe AST is a `RwSignal<Recipe>`, and
 edits go through path-addressed mutations (`NodePath = Vec<PathSeg>`), so nested
@@ -716,8 +719,10 @@ feature goes in when it fits that, and in the form that fits it best.
   RIPEMD, Whirlpool and SM3), with shared `digest` and `hmac` helpers.
   `hash`, `hmac`, the JWT ops and RSA/ECDSA use it; RSA and ECDSA gained
   SHA-224, SHA-512/224, SHA-512/256 and SHA-3 (checked against OpenSSL).
-- Move the saved-recipe library format (entries, bundle JSON, summaries)
-  from `bb-web` and `bb-cli` into `bb-core`; both currently parse it.
+- ~~Move the saved-recipe library format into `bb-core`~~ Done:
+  `bb_core::library` holds entries, the bundle JSON, `.bbk` conversion and
+  summaries; the web app and `bytebaker recipes` both use it, and a bundle
+  imported by the CLI is written in canonical DSL form.
 - Decide how bytes appear in JSON output. Today non-UTF-8 bytes become hex
   and UTF-8 bytes become text, so bytes `ff` and text `"ff"` look the same in
   `--json`/`--jsonl`.
