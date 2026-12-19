@@ -14,5 +14,7 @@ leptos = { version = "0.8", features = ["csr"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
+# Randomness for RSA encryption and PSS signatures (bb-core) from crypto.getRandomValues.
+getrandom = { version = "0.4", features = ["wasm_js"] }
 console_error_panic_hook = "0.1"
 web-sys = { version = "0.3", features = ["DataTransfer", "DragEvent", "File", "FileList", "Blob", "HtmlInputElement", "HtmlTextAreaElement", "HtmlSelectElement", "Storage", "Window", "Location", "Navigator", "Clipboard", "Url", "HtmlAnchorElement", "BlobPropertyBag", "History", "Performance", "MediaQueryList"] }

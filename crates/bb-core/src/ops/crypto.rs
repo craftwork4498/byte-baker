@@ -419,7 +419,7 @@ pub(crate) fn iso_utc(ts: i64) -> String {
 /// The DER blocks in PEM text (with any text around them, as in CA
 /// bundles) whose label `want` accepts, with their labels; or the input
 /// itself as DER, or as bare base64 of DER (label `None`).
-fn read_der(raw: &[u8], want: &dyn Fn(&str) -> bool, what: &str) -> Result<Vec<(Option<String>, Vec<u8>)>> {
+pub(super) fn read_der(raw: &[u8], want: &dyn Fn(&str) -> bool, what: &str) -> Result<Vec<(Option<String>, Vec<u8>)>> {
     use x509_parser::pem::Pem;
     let trimmed = raw.trim_ascii();
     if let Some(start) = trimmed.windows(10).position(|w| w == b"-----BEGIN") {
@@ -900,7 +900,7 @@ fn jwt_verify(v: Value, a: &Args) -> Result<Value> {
 }
 
 /// A public key for checking JWT signatures.
-enum PublicKey {
+pub(super) enum PublicKey {
     Rsa(rsa::PublicKey),
     P256(p256::ecdsa::VerifyingKey),
     P384(p384::ecdsa::VerifyingKey),
@@ -908,7 +908,7 @@ enum PublicKey {
 
 impl PublicKey {
     /// From PEM or DER (a public key or a certificate), or a JWK / JWK set.
-    fn load(src: &str, kid: Option<&str>) -> Result<PublicKey> {
+    pub(super) fn load(src: &str, kid: Option<&str>) -> Result<PublicKey> {
         let src = src.trim();
         if src.starts_with('{') {
             let j: serde_json::Value =

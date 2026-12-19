@@ -14,6 +14,7 @@ pub mod logic;
 pub mod math;
 pub mod net;
 pub mod pgp;
+pub mod pubkey;
 pub mod state;
 pub mod system;
 pub mod text;
@@ -28,6 +29,7 @@ pub static ALL: &[&[OpDef]] = &[
     text::OPS,
     hash::OPS,
     crypto::OPS,
+    pubkey::OPS,
     pgp::OPS,
     compress::OPS,
     data::OPS,
