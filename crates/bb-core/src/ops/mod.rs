@@ -8,6 +8,7 @@ pub mod compress;
 pub mod data;
 pub(crate) mod digests;
 pub mod encoding;
+pub mod extract;
 pub mod formats;
 pub mod hash;
 pub mod jwt;
@@ -33,6 +34,7 @@ pub static ALL: &[&[OpDef]] = &[
     codecs::OPS,
     bitwise::OPS,
     text::OPS,
+    extract::OPS,
     hash::OPS,
     symmetric::OPS,
     x509::OPS,

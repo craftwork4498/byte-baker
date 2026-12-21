@@ -156,7 +156,7 @@ enum Runner {
 | Category    | Ops |
 |-------------|-----|
 | Encoding    | `detect_encoding` (see below), `to_hex`, `from_hex`, `to_base64`, `from_base64` (standard/url, padding), `to_base32`, `from_base32`, `url_encode`, `url_decode`, `to_binary`, `from_binary`, `html_escape`, `html_unescape`, `decode_text`, `encode_text`; and in `ops/codecs.rs`: Base58 (bitcoin/ripple/flickr), Base62, Base85 (Ascii85/Z85/RFC 1924), Base45, octal, decimal, char codes (any base), hexdump (`hexdump -C` out; `hexdump -C`/`xxd` in), quoted-printable, string and Unicode escapes, Punycode (and IDN), Morse, `swap_endianness` |
-| Text        | `upper`, `lower`, `reverse`, `trim`, `remove_whitespace` (spaces, tabs, newlines, other), `replace` (regex), `regex_extract`, `split`, `fields` (awk-style), `substring` (cut -c), `join`, `lines`, `length`, `rot13`, `rot47`, `prepend`, `append`, `format` (template: `{}`, `{0}`, `{key}`, `{$var}`) |
+| Text        | `upper`, `lower`, `reverse`, `trim`, `remove_whitespace` (spaces, tabs, newlines, other), `replace` (regex), `regex_extract`, `split`, `fields` (awk-style), `substring` (cut -c), `join`, `lines`, `length`, `rot13`, `rot47`, `prepend`, `append`, `format` (template: `{}`, `{0}`, `{key}`, `{$var}`); in `ops/extract.rs`: `extract` (IPs, emails, URLs, domains, MACs, hashes, paths, dates), `extract_all` (a map of all of them), `strings` |
 | Hashing     | `md5`, `sha1`, `sha256`, `sha512`, `crc32`; `hash(algorithm)` (MD4/5, SHA-1, SHA-2, SHA-3, Keccak, BLAKE2b/s, BLAKE3, RIPEMD-160, Whirlpool, SM3), `all_hashes`, `shake`, `hmac`, `checksum` (Adler-32, Fletcher, CRC-8/16/32/64 variants), `ntlm` |
 | Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_sign` (HS256/384/512), `jwt_verify` (HS*, RS*, PS*, ES256/384; key as PEM, DER, certificate, JWK or JWKS picked by `kid`), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64. Added after the MVP (`ops/pubkey.rs`, `ops/pgp.rs`): `rsa_encrypt`/`rsa_decrypt` (OAEP or PKCS#1 v1.5), `rsa_sign`/`rsa_verify` (PKCS#1 v1.5 or PSS), `ecdsa_sign`/`ecdsa_verify` (P-256/P-384, RFC 6979, DER or raw), `pgp_armour`/`pgp_dearmour` |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
@@ -397,6 +397,8 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `grep -Hn ERROR *.log` | `bytebaker run -le 'where contains("ERROR") \| format("{$file}:{$line}:{}")' *.log` |
 | `grep -v '^#'` | `bytebaker run -le 'where not starts_with("#")'` |
 | `grep -oE '[0-9]+'` | `bytebaker run -le 'regex_extract(r"\d+")'` |
+| `grep -oE '<IP regex>' \| sort -u` | `bytebaker run -e 'extract("ip", unique=true)'` |
+| `strings -n 6 prog` | `bytebaker run -e 'strings(min=6)' prog` |
 | `sed -i 's/a/b/g' *.txt` | `bytebaker run -i -le 'replace("a", with="b")' *.txt` |
 | `head -n 3` | `bytebaker run -m 3 -le ''` |
 | `grep -m 5 ERROR` | `bytebaker run -m 5 -le 'where contains("ERROR")'` |
@@ -751,8 +753,11 @@ feature goes in when it fits that, and in the form that fits it best.
   load on slow connections isn't a priority. If it becomes one, the web app
   could load the zone data separately, without changing the ops. There is
   no `now` (recipes are deterministic) and no "local" zone.
-- Extractors returning lists: IPs (v4/v6), emails, URLs, domains, MACs,
-  hashes, file paths, dates, and `strings` (printable runs in binary data).
+- ~~Extractors~~ Done (`ops/extract.rs`): one `extract(type)` op rather than
+  one per type, `extract_all` for triage, and `strings` (same output as GNU
+  `strings`). Host names are checked against IANA's list of top-level
+  domains, which is compiled in (`ops/data_files/`) and needs updating now
+  and then.
 - Network values: `url_parse` (to a map), defang/fang, IP format changes,
   CIDR ranges and membership, IPv6 expansion, MAC formatting.
 - **Subsection** as a block on `replace`: run steps on each regex match and

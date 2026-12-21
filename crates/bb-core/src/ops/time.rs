@@ -32,7 +32,7 @@ pub static OPS: &[OpDef] = &[
             2001), or a strftime pattern such as `%d/%b/%Y:%H:%M:%S %z`.\n\n\
             `auto` reads numbers as Unix times, choosing the unit by size (below 10^11 seconds, then \
             milliseconds, microseconds, nanoseconds), then tries ISO 8601, RFC 2822, the Apache/nginx log \
-            format (`19/Jun/2024:12:00:00 +0000`), ctime (`Wed Jun 19 12:00:00 2024`) and `2024/06/19 12:00:00`. \
+            format (`19/Jun/2024:12:00:00 +0000`), ctime (`Wed Jun 19 12:00:00 2024`), git (`2024-06-19 12:00:00 +0100`) and `2024/06/19 12:00:00`. \
             It doesn't guess between day-first and month-first dates such as `01/02/2024`: give a pattern.\n\n\
             `tz` is the zone for times written without an offset, and the zone Unix times are shown in \
             (default UTC). Syslog times have no year: add one first, \
@@ -221,6 +221,7 @@ fn numeric_text(s: &str) -> Option<Value> {
 const AUTO_PATTERNS: &[&str] = &[
     "%d/%b/%Y:%H:%M:%S %z", // Apache and nginx access logs
     "%a %b %e %H:%M:%S %Y", // ctime, asctime
+    "%Y-%m-%d %H:%M:%S %z", // git
     "%Y/%m/%d %H:%M:%S",
     "%Y/%m/%d %H:%M",
     "%Y/%m/%d",
@@ -296,6 +297,11 @@ fn pattern(s: &str, p: &str, tz: &TimeZone) -> Result<Zoned> {
             .to_datetime(jiff::civil::Time::midnight()),
     };
     dt.to_zoned_datetime(tz.clone()).map_err(|e| Error::op(format!("{s:?}: {e}")))
+}
+
+/// Whether `date_parse` reads this text without a format.
+pub(super) fn readable(s: &str) -> bool {
+    from_text(s, "auto", &TimeZone::UTC).is_ok()
 }
 
 /// A date from any value the ops accept.
