@@ -35,6 +35,11 @@ How it works:
 
 - `--slurp` (in the shebang) collects every input file into one list, so
   counts cover all the files together.
+- `unzip` and `untar` give a list of entries, each a map with `name`,
+  `type`, `data`, `modified` and so on, so `unzip | map { get("name") }`
+  is `unzip -Z1`, and `gunzip | untar | filter (get("name") | ends_with(".log"))
+  | map { get("data") | sha256 }` hashes the logs in a `.tar.gz`. `zip` and
+  `tar` take the same lists back.
 - `try { gunzip }` decompresses rotated `.gz` logs. For plain files the
   error is caught and the file passes through unchanged.
 - `decode_text(lossy=true)` tolerates odd bytes, since attackers do send

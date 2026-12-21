@@ -21,7 +21,7 @@ with branches and loops, and see each step's result as you go. Then export the
 recipe as a `.bbk` script and run it with the `bytebaker` CLI over files and
 stdin, on every core. Both use the same engine, so what you saw in the browser
 is what you get on 10 GB of logs. There are
-[190+ operations](https://craftwork4498.github.io/byte-baker/book/ops/index.html)
+[200+ operations](https://craftwork4498.github.io/byte-baker/book/ops/index.html)
 for encodings, hashing, crypto, compression, JSON, CSV, CBOR, text and networking.
 
 <p align="center">

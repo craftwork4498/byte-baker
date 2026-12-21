@@ -1,5 +1,6 @@
 //! Built-in operations, grouped by category.
 
+pub mod archive;
 pub mod asn1;
 pub mod binfmt;
 pub mod bitwise;
@@ -47,6 +48,7 @@ pub static ALL: &[&[OpDef]] = &[
     pubkey::OPS,
     pgp::OPS,
     compress::OPS,
+    archive::OPS,
     data::OPS,
     formats::OPS,
     binfmt::OPS,
