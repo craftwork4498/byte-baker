@@ -25,7 +25,7 @@ those columns are left out (`target/bench/results/*.json` has them).
 
 | task | shell | run, 1 thread | build, 1 thread | build, all cores | vs shell |
 |------|-----:|-----:|-----:|-----:|-----:|
-| awk-columns | 0.22 s | 0.79 s | 1.15 s | 0.21 s | about the same |
+| awk-columns | 0.21 s | 0.61 s | 0.63 s | 0.13 s | 1.6× faster |
 | awk-filter | 0.26 s | 0.62 s | 0.61 s | 0.13 s | 2× faster |
 | awk-sum | 0.28 s | 0.54 s | 0.51 s | 0.15 s | 1.9× faster |
 | dedupe | 0.48 s | 0.74 s | 0.81 s | 0.31 s | 1.6× faster |
@@ -54,7 +54,7 @@ Peak memory (resident set):
 
 | task | shell | run, 1 thread | build, 1 thread | build, all cores |
 |------|-----:|-----:|-----:|-----:|
-| awk-columns | 5 MB | 13 MB | 12 MB | 70 MB |
+| awk-columns | 5 MB | 13 MB | 13 MB | 72 MB |
 | awk-filter | 5 MB | 13 MB | 13 MB | 49 MB |
 | awk-sum | 5 MB | 83 MB | 81 MB | 149 MB |
 | dedupe | 34 MB | 87 MB | 87 MB | 141 MB |
