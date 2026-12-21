@@ -17,6 +17,7 @@ pub mod list;
 pub mod logic;
 pub mod math;
 pub mod net;
+pub mod netaddr;
 pub mod pgp;
 pub mod pubkey;
 pub mod state;
@@ -52,6 +53,7 @@ pub static ALL: &[&[OpDef]] = &[
     logic::OPS,
     state::OPS,
     net::OPS,
+    netaddr::OPS,
     system::OPS,
 ];
 

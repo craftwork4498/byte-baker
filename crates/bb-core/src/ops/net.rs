@@ -70,7 +70,7 @@ fn net_err(e: reqwest::Error) -> Error {
     Error::Net(msg)
 }
 
-fn ptr_name(input: &str) -> String {
+pub(super) fn ptr_name(input: &str) -> String {
     match input.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(ip)) => {
             let o = ip.octets();

@@ -27,6 +27,7 @@ crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 regex = "1"
 percent-encoding = "2"
+url = "2" # already in the tree (reqwest)
 idna = "1"
 sha3 = "0.12"
 shake = "0.1"

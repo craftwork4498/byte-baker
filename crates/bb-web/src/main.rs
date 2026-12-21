@@ -10,6 +10,7 @@ mod vars;
 
 use std::time::Duration;
 
+use bb_core::registry::{OpDef, Runner};
 use bb_core::{Category, ExecError, Node, NodePath, Recipe, Value, dsl, registry, search_matches};
 
 use leptos::prelude::*;
@@ -374,9 +375,11 @@ struct Startup {
     allow_net: bool,
 }
 
-/// Network operations in the recipe (in the registry's Network category).
+/// Operations in the recipe that use the network: the async ones in the
+/// Network category (the others there only work on addresses).
 pub fn network_ops(r: &Recipe) -> Vec<String> {
-    r.op_names().into_iter().filter(|n| registry().get(n).is_some_and(|d| d.category == Category::Network)).collect()
+    let uses = |d: &OpDef| d.category == Category::Network && matches!(d.run, Runner::Async(_));
+    r.op_names().into_iter().filter(|n| registry().get(n).is_some_and(uses)).collect()
 }
 
 /// A reload of this tab gets its input and network setting back. Anything

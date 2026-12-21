@@ -395,6 +395,7 @@ dependencies = [
  "sm3",
  "thiserror 2.0.21",
  "tokio",
+ "url",
  "whirlpool",
  "x509-cert",
 ]

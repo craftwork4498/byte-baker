@@ -166,7 +166,7 @@ enum Runner {
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean`, `median`, `stddev`, `variance`, `luhn` |
 | Time        | `date_parse` (text or number → map: ISO 8601, RFC 2822, logs, Unix s/ms/µs/ns, FILETIME, WebKit, Cocoa, strftime), `date_format` (same formats out, converting zones), `date_add` (calendar-aware durations), `date_diff` (of a list of two dates) |
 | Logic       | `contains`, `matches` (regex), `starts_with`, `ends_with`, `equals`, `is_hex`, `is_base64`, `is_utf8`, `not` |
-| Network     | `dns_lookup` (A/AAAA/MX/TXT/NS/CNAME/…, resolver `doh` or `system`), `http_request` (method, url, headers, body → Map), `http_get` (→ body bytes) |
+| Network     | `dns_lookup` (A/AAAA/MX/TXT/NS/CNAME/…, resolver `doh` or `system`), `http_request` (method, url, headers, body → Map), `http_get` (→ body bytes). On addresses, without using the network (`ops/netaddr.rs`): `url_parse`, `defang`/`refang`, `ip_parse` (any notation → type, integer, expanded, PTR name…), `cidr_parse`, `cidr_expand`, `in_cidr`, `mac_format` |
 | System      | `exec` (run a program per record; CLI only, needs `--allow-exec`) |
 
 **`exec` safety.** Without `shell=true`, the command is split into words and
@@ -398,6 +398,7 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `grep -v '^#'` | `bytebaker run -le 'where not starts_with("#")'` |
 | `grep -oE '[0-9]+'` | `bytebaker run -le 'regex_extract(r"\d+")'` |
 | `grep -oE '<IP regex>' \| sort -u` | `bytebaker run -e 'extract("ip", unique=true)'` |
+| `grepcidr 10.0.0.0/8` (address first on the line) | `bytebaker run -le 'where (fields \| get("0") \| in_cidr("10.0.0.0/8"))'` |
 | `strings -n 6 prog` | `bytebaker run -e 'strings(min=6)' prog` |
 | `sed -i 's/a/b/g' *.txt` | `bytebaker run -i -le 'replace("a", with="b")' *.txt` |
 | `head -n 3` | `bytebaker run -m 3 -le ''` |
@@ -758,8 +759,11 @@ feature goes in when it fits that, and in the form that fits it best.
   `strings`). Host names are checked against IANA's list of top-level
   domains, which is compiled in (`ops/data_files/`) and needs updating now
   and then.
-- Network values: `url_parse` (to a map), defang/fang, IP format changes,
-  CIDR ranges and membership, IPv6 expansion, MAC formatting.
+- ~~Network values~~ Done (`ops/netaddr.rs`): `url_parse`, `defang` and
+  `refang`, `ip_parse` (one map with every form, instead of an op per
+  conversion), `cidr_parse`, `cidr_expand`, `in_cidr`, `mac_format`. They
+  are in the Network category but need no network access, so the web app
+  doesn't ask for permission to run them.
 - **Subsection** as a block on `replace`: run steps on each regex match and
   splice the results back, e.g. `replace(r"[A-Za-z0-9+/]{20,}=*") { from_base64 }`.
 - Text: case conversions (swap, title, snake, camel, kebab), wrap, pad,
