@@ -4,7 +4,8 @@
 bytebaker run RECIPE [INPUT...]      # RECIPE is a .bbk file; INPUTs are files, `-` is stdin
 bytebaker run @NAME [INPUT...]       # a saved recipe (see "Saved recipes" below)
 bytebaker run -e 'DSL' [INPUT...]    # inline recipe
-bytebaker check RECIPE [--fmt|-w]    # validate, print or rewrite in canonical form
+bytebaker check RECIPE... [--fmt|-w] # validate, print or rewrite in canonical form
+bytebaker check --test RECIPE...     # run the tests written in the recipes
 bytebaker ops [NAME] [--json]        # list / describe operations
 bytebaker ops --markdown DIR         # write the operation reference used by these docs
 bytebaker recipes [NAME]             # list or print saved recipes; --import to add them
@@ -119,6 +120,46 @@ bytebaker recipes --import ~/Downloads/byte-baker-recipes.json
 
 `--import` also takes `.bbk` files. It never overwrites a different recipe
 with the same name unless you add `--force`.
+
+## Testing recipes
+
+Write tests in the comments at the top of a recipe, one per line, as
+`# expect: INPUT => OUTPUT`:
+
+```bbk
+#!/usr/bin/env -S bytebaker run --lines
+# Decode base64 lines, skipping blank ones.
+# expect: aGk= => HI
+# expect: "aGk=\naGV5" => "HI\nHEY"
+# expect: "" =>
+where length
+from_base64
+upper
+```
+
+```console
+$ bytebaker check --test decode-lines.bbk
+decode-lines.bbk: 3 of 3 tests passed
+```
+
+- Each side is taken as it stands, without the spaces around it. For line
+  breaks, outer spaces or a ` => ` in the input, write a string in quotes as
+  you would in a recipe (`"a\nb"`, `r"\d"`). To expect output that itself
+  starts with a quote, put it in a string too: `"\"hi\""`.
+- Nothing after `=>` means the recipe prints nothing, because `where` or
+  `skip` dropped the record.
+- The input is run as `bytebaker run` would run it from stdin, with the flags
+  on the `#!` line and the variables from `# var` lines. A line break at the
+  end of the output doesn't matter.
+- An error in a record fails the test. To test for one, handle it in the
+  recipe with `try { ... } catch { ... }`.
+- Inputs and outputs are text. For binary data, start or end the recipe with
+  a step such as `from_hex` or `to_hex`.
+- Network operations and `exec` are off, even if the `#!` line allows them,
+  unless you add `--allow-net` or `--allow-exec`.
+
+The command fails if any test does, or if none of the recipes has a test, so
+you can use it in CI: `bytebaker check --test recipes/*.bbk`.
 
 ## Share links
 

@@ -3,6 +3,9 @@
 These recipes are in the repository's `examples/` directory. Each is an
 executable script (`chmod +x`, with `bytebaker` on your `PATH`).
 
+The `# expect:` lines are [tests](cli.md#testing-recipes), run with
+`bytebaker check --test`.
+
 ## Decode base64 blobs
 
 ```bbk

@@ -1,5 +1,8 @@
 #!/usr/bin/env -S bytebaker run
 # Decode base64 blobs: pretty-print JSON, show text as-is, hexdump binary.
+# expect: eyJhIjoxfQ== => "{\n  \"a\": 1\n}"
+# expect: aGVsbG8= => hello
+# expect: /wA= => ff 00
 trim
 from_base64
 if is_utf8 {

@@ -163,6 +163,8 @@ pub(super) struct Out {
     pub(super) failed_files: Vec<bool>,
     pub(super) failed: usize,
     pub(super) keep_going: bool,
+    /// Keep error messages here instead of printing them (`check --test`).
+    pub(super) errors: Option<Vec<String>>,
     /// Results gathered for the steps after `collect`, in input order.
     pub(super) collected: Vec<Value>,
     /// `-m`: records with output to allow, and how many there have been.
@@ -192,7 +194,10 @@ impl Out {
             self.failed += 1;
             self.failed_files[r.file_idx] = true;
             self.sink.flush()?;
-            eprintln!("bytebaker: {e}");
+            match &mut self.errors {
+                Some(errors) => errors.push(e),
+                None => eprintln!("bytebaker: {e}"),
+            }
             if !self.keep_going {
                 return Ok(Some(ExitCode::FAILURE));
             }

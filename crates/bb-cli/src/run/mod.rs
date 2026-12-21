@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use bb_core::{Ctx, Options, Plan, Recipe, State, Value, dsl};
 use futures::{Stream, StreamExt};
 
-use input::{Item, Source, display_name, read_file_list};
+use input::{Item, Source, Stdin, display_name, read_file_list};
 use output::{Out, Render, Rendered, Sink, write_in_place};
 use worker::{Worker, WorkerSetup, run_parallel};
 
@@ -128,8 +128,6 @@ pub async fn cmd_run(mut a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCod
             None => bail!("no recipe given (pass a recipe file or -e '<dsl>')"),
         },
     };
-    let record_mode = a.lines || a.null;
-    let sep: &[u8] = if a.null { b"\0" } else { b"\n" };
 
     let mut inputs: Vec<PathBuf> = args.collect();
     if let Some(list) = &a.files_from {
@@ -151,14 +149,85 @@ pub async fn cmd_run(mut a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCod
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
 
-    let source = Source::new(&inputs, record_mode.then_some(if a.null { 0 } else { b'\n' }));
-
     let sink = if a.in_place || a.out_dir.is_some() {
         Sink::Files(vec![Vec::new(); inputs.len()])
     } else {
         let flush_each = a.line_buffered || std::io::stdout().is_terminal();
         Sink::Stdout { out: std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock()), flush_each }
     };
+
+    let Finished { code, out, completed } = execute(&a, recipe, &inputs, Stdin::Real, sink, None).await?;
+    if !completed {
+        return Ok(code);
+    }
+    let Out { mut sink, failed_files, stopped, reached, .. } = out;
+    sink.flush()?;
+
+    if let Sink::Files(bufs) = sink {
+        for (i, ((path, data), failed)) in inputs.iter().zip(bufs).zip(&failed_files).enumerate() {
+            if stopped && i > reached {
+                break; // never read: leave it alone
+            }
+            if a.in_place {
+                if *failed {
+                    eprintln!("bytebaker: {}: not modified because some records failed", path.display());
+                } else {
+                    write_in_place(path, &data, a.backup.as_deref())?;
+                }
+            } else if let Some(dir) = &a.out_dir {
+                let name = match path.file_name() {
+                    Some(n) if path != Path::new("-") => n.to_string_lossy().into_owned(),
+                    _ => "stdin".to_string(),
+                };
+                let out = dir.join(format!("{name}{}", a.ext));
+                std::fs::write(&out, data).with_context(|| format!("writing {}", out.display()))?;
+            }
+        }
+    }
+    Ok(code)
+}
+
+/// What running a recipe on `data` as stdin gave (see [`run_captured`]).
+pub struct Captured {
+    pub output: Vec<u8>,
+    /// Errors from failing records.
+    pub errors: Vec<String>,
+}
+
+/// Run a recipe on `data` in place of stdin and keep its output, exactly as
+/// `bytebaker run` would write it. Flags in `a` that read or write other
+/// files are ignored.
+pub async fn run_captured(a: &RunArgs, recipe: Recipe, data: Vec<u8>) -> Result<Captured> {
+    let inputs = [PathBuf::from("-")];
+    let sink = Sink::Files(vec![Vec::new()]);
+    let done = execute(a, recipe, &inputs, Stdin::Data(data), sink, Some(Vec::new())).await?;
+    let output = match done.out.sink {
+        Sink::Files(mut bufs) => bufs.swap_remove(0),
+        Sink::Stdout { .. } => unreachable!("captured into a buffer"),
+    };
+    Ok(Captured { output, errors: done.out.errors.unwrap_or_default() })
+}
+
+struct Finished {
+    code: ExitCode,
+    out: Out,
+    /// False when an error or a closed stdout ended the run early.
+    completed: bool,
+}
+
+/// Run `recipe` over `inputs`, writing results to `sink`. Doesn't look at
+/// the recipe, input or output file arguments in `a`.
+async fn execute(
+    a: &RunArgs,
+    recipe: Recipe,
+    inputs: &[PathBuf],
+    stdin: Stdin,
+    sink: Sink,
+    errors: Option<Vec<String>>,
+) -> Result<Finished> {
+    let record_mode = a.lines || a.null;
+    let sep: &[u8] = if a.null { b"\0" } else { b"\n" };
+    let source = Source::new(inputs, record_mode.then_some(if a.null { 0 } else { b'\n' }), stdin);
 
     // With `collect`, records run the steps before it; the rest runs once at the end.
     let (recipe, tail) = match recipe.split_collect() {
@@ -187,6 +256,7 @@ pub async fn cmd_run(mut a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCod
         failed_files: vec![false; inputs.len()],
         failed: 0,
         keep_going: a.keep_going,
+        errors,
         collected: Vec::new(),
         max_count: a.max_count,
         produced: 0,
@@ -209,7 +279,7 @@ pub async fn cmd_run(mut a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCod
         let source = source.into_sync();
         let setup = WorkerSetup { recipe, opts: opts.clone(), vars: a.vars.clone(), files, render };
         if let Some(code) = run_parallel(threads, setup, source, &mut out)? {
-            return Ok(code);
+            return Ok(Finished { code, out, completed: false });
         }
     } else {
         // A slurped run is one record with no file of its own.
@@ -219,7 +289,6 @@ pub async fn cmd_run(mut a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCod
         let mut stream: Pin<Box<dyn Stream<Item = Result<Rendered>>>> = if a.slurp {
             let items: Vec<Item> = source.into_stream().collect::<Vec<_>>().await.into_iter().collect::<Result<_>>()?;
             let value = Value::List(items.into_iter().map(|i| i.value).collect());
-            let inputs = &inputs;
             Box::pin(futures::stream::once(async move { Ok(worker.run_gathered(value, inputs).await) }))
         } else if worker.plan.is_sync() {
             // No async ops: read with std I/O and complete each record immediately.
@@ -240,7 +309,7 @@ pub async fn cmd_run(mut a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCod
         };
         while let Some(res) = stream.next().await {
             if let Some(code) = out.handle(res?)? {
-                return Ok(code);
+                return Ok(Finished { code, out, completed: false });
             }
             if out.stopped {
                 break; // records in flight are dropped, and no more are read
@@ -251,33 +320,10 @@ pub async fn cmd_run(mut a: RunArgs, embedded: Option<Recipe>) -> Result<ExitCod
         let values = std::mem::take(&mut out.collected);
         let render = Render { collect: false, ..render };
         let worker = Worker::new(tail, Ctx::with_options(opts), &a.vars, &[String::new()], render, state);
-        if let Some(code) = out.handle(worker.run_gathered(Value::List(values), &inputs).await)? {
-            return Ok(code);
+        if let Some(code) = out.handle(worker.run_gathered(Value::List(values), inputs).await)? {
+            return Ok(Finished { code, out, completed: false });
         }
     }
-    let Out { mut sink, failed_files, failed, stopped, reached, .. } = out;
-    sink.flush()?;
-
-    if let Sink::Files(bufs) = sink {
-        for (i, ((path, data), failed)) in inputs.iter().zip(bufs).zip(&failed_files).enumerate() {
-            if stopped && i > reached {
-                break; // never read: leave it alone
-            }
-            if a.in_place {
-                if *failed {
-                    eprintln!("bytebaker: {}: not modified because some records failed", path.display());
-                } else {
-                    write_in_place(path, &data, a.backup.as_deref())?;
-                }
-            } else if let Some(dir) = &a.out_dir {
-                let name = match path.file_name() {
-                    Some(n) if path != Path::new("-") => n.to_string_lossy().into_owned(),
-                    _ => "stdin".to_string(),
-                };
-                let out = dir.join(format!("{name}{}", a.ext));
-                std::fs::write(&out, data).with_context(|| format!("writing {}", out.display()))?;
-            }
-        }
-    }
-    Ok(if failed > 0 { ExitCode::from(2) } else { ExitCode::SUCCESS })
+    let code = if out.failed > 0 { ExitCode::from(2) } else { ExitCode::SUCCESS };
+    Ok(Finished { code, out, completed: true })
 }

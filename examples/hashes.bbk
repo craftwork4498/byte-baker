@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bytebaker run
 # Fingerprint files: bytebaker run examples/hashes.bbk --jsonl *.bin
+# expect: hello => "5d41402abc4b2a76b9719d911017c592\naaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d\n2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\n5\n1.9219280948873623"
 fork {
   branch { md5 }
   branch { sha1 }

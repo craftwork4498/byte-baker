@@ -15,6 +15,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod build;
+mod check;
 mod docs;
 mod embed;
 mod run;
@@ -46,16 +47,9 @@ pub(crate) enum Cmd {
     /// `@name` as the recipe runs a saved recipe (see `bytebaker recipes`).
     #[command(after_help = RUN_EXAMPLES)]
     Run(run::RunArgs),
-    /// Parse and validate a recipe.
-    Check {
-        recipe: PathBuf,
-        /// Print the recipe in canonical form.
-        #[arg(long)]
-        fmt: bool,
-        /// Rewrite the file in canonical form.
-        #[arg(long, short)]
-        write: bool,
-    },
+    /// Parse and validate recipes, and run their tests.
+    #[command(after_help = check::CHECK_HELP)]
+    Check(check::CheckArgs),
     /// List operations, or describe one.
     Ops {
         name: Option<String>,
@@ -117,7 +111,7 @@ pub fn main() -> ExitCode {
         Cmd::Run(a) => saved::expand_run(a).and_then(|a| block_on(run::cmd_run(a, None))),
         Cmd::Recipes(a) => saved::cmd_recipes(a),
         Cmd::Share(a) => share::cmd_share(a),
-        Cmd::Check { recipe, fmt, write } => cmd_check(&recipe, fmt, write),
+        Cmd::Check(a) => check::cmd_check(a),
         Cmd::Ops { markdown: Some(dir), .. } => docs::write_markdown(&dir).map(|()| ExitCode::SUCCESS),
         Cmd::Ops { name, json, .. } => cmd_ops(name.as_deref(), json),
         Cmd::Build(a) => build::cmd_build(a),
@@ -134,22 +128,6 @@ pub fn main() -> ExitCode {
 /// Drive a future on a single-threaded tokio runtime.
 pub(crate) fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime").block_on(f)
-}
-
-fn cmd_check(path: &Path, fmt: bool, write: bool) -> Result<ExitCode> {
-    let recipe = load_recipe(path)?;
-    let printed = dsl::print(&recipe);
-    if write {
-        let src = std::fs::read_to_string(path)?;
-        // Keep a leading shebang / comment header.
-        let header: String = src.lines().take_while(|l| l.starts_with('#')).map(|l| format!("{l}\n")).collect();
-        std::fs::write(path, format!("{header}{printed}"))?;
-    } else if fmt {
-        print!("{printed}");
-    } else {
-        eprintln!("{}: ok ({} top-level steps)", path.display(), recipe.steps.len());
-    }
-    Ok(ExitCode::SUCCESS)
 }
 
 fn cmd_ops(name: Option<&str>, json: bool) -> Result<ExitCode> {

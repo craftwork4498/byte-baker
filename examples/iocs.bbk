@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bytebaker run
 # Indicators in a report or log, plain or defanged: bytebaker run examples/iocs.bbk report.txt
+# expect: beacon to hxxp://bad[.]example[.]com/x from 10[.]0[.]0[.]5 => "{\n  \"domain\": [\n    \"bad.example.com\"\n  ],\n  \"ipv4\": [\n    \"10.0.0.5\"\n  ],\n  \"url\": [\n    \"http://bad.example.com/x\"\n  ]\n}"
 try { gunzip }
 decode_text(lossy=true)
 refang

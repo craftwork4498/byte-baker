@@ -362,7 +362,7 @@ work in `bytebaker build`, and the web UI's library still imports `.bb` files.
 ```
 bytebaker run <RECIPE> [INPUT...]       # RECIPE: path to .bbk file, or @name for a saved recipe
 bytebaker run -e '<dsl>' [INPUT...]     # inline recipe
-bytebaker check <RECIPE>                # parse + validate, print canonical form with --fmt
+bytebaker check <RECIPE>...             # parse + validate, print canonical form with --fmt, run tests with --test
 bytebaker ops [--json] [NAME]           # list / describe operations
 bytebaker build <RECIPE>                # compile into a standalone program
 bytebaker recipes [NAME] [--import F]   # list, print or import saved recipes
@@ -461,6 +461,19 @@ the stop, like `sed -i q`). The web UI's per-line mode stops the same way.
 
 Because `#` starts a comment, a recipe with `#!/usr/bin/env -S bytebaker run` as its
 first line can be made executable and run directly: `./decode.bbk *.txt`.
+
+### Recipe tests (`bytebaker check --test`)
+
+`dsl::expectations` reads the `# expect: INPUT => OUTPUT` lines. An unquoted
+side is literal text, so simple tests need no escaping; a side that starts
+like a string literal must be one. One after the header is an error rather
+than being silently skipped (`check --write` only keeps the header). Each
+input goes through the same engine as `bytebaker run` (`run::run_captured`,
+with data in place of stdin and a buffer in place of stdout), so flags on the
+`#!` line, `collect`, `stop` and rendering all behave as they do in a real
+run. Flags that name other files are ignored, and the network and `exec` stay
+off unless the *command line* allows them: checking a recipe someone sent you
+must be safe. The examples' tests run in `cargo test`.
 
 ### Standalone programs (`bytebaker build`)
 
@@ -815,8 +828,9 @@ feature goes in when it fits that, and in the form that fits it best.
   (`bb_core::share` holds the format). `--url` or `BYTEBAKER_APP_URL` points
   it at a mirror.
 - Shell completions (`clap_complete`), including `@saved` names.
-- Recipe tests: `# expect: INPUT => OUTPUT` header lines checked by
-  `bytebaker check --test`.
+- ~~Recipe tests~~ Done: `# expect: INPUT => OUTPUT` header lines checked by
+  `bytebaker check --test`. Expecting an error or bytes that aren't text would
+  need more syntax; add it if someone asks.
 - Keep the web app's size in check (see "Known gaps").
 
 **Not planned** (no fit with a typed text pipeline, or cost far beyond the
@@ -858,7 +872,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bytebaker` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), CLI saved recipes (`run @name`, `recipes`) and share links (`share`), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
 - `extract("domain")` finds only ASCII host names (including punycode), and

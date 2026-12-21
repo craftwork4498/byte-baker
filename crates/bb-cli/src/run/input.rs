@@ -7,7 +7,7 @@ use std::pin::Pin;
 use anyhow::{Context, Result};
 use bb_core::Value;
 use futures::Stream;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, BufReader};
 
 /// One record read from an input.
 pub(super) struct Item {
@@ -19,6 +19,29 @@ pub(super) struct Item {
 
 pub(super) fn display_name(p: &Path) -> String {
     if p == Path::new("-") { "<stdin>".into() } else { p.display().to_string() }
+}
+
+/// What `-` reads.
+pub(super) enum Stdin {
+    Real,
+    /// Given data instead, for `bytebaker check --test`.
+    Data(Vec<u8>),
+}
+
+impl Stdin {
+    fn sync_reader(&mut self) -> Box<dyn std::io::Read + Send> {
+        match self {
+            Stdin::Real => Box::new(std::io::stdin()),
+            Stdin::Data(d) => Box::new(std::io::Cursor::new(std::mem::take(d))),
+        }
+    }
+
+    fn async_reader(&mut self) -> Pin<Box<dyn AsyncRead>> {
+        match self {
+            Stdin::Real => Box::pin(tokio::io::stdin()),
+            Stdin::Data(d) => Box::pin(std::io::Cursor::new(std::mem::take(d))),
+        }
+    }
 }
 
 /// An open input being split into records.
@@ -35,18 +58,19 @@ pub(super) struct Source {
     cur: Option<OpenInput>,
     delim: Option<u8>,
     index: usize,
+    stdin: Stdin,
 }
 
 impl Source {
     /// Read `inputs` (`-` is stdin) in order: split at `delim`, or each
     /// input whole when it's `None`.
-    pub(super) fn new(inputs: &[PathBuf], delim: Option<u8>) -> Source {
-        Source { queue: inputs.iter().cloned().enumerate().collect(), cur: None, delim, index: 0 }
+    pub(super) fn new(inputs: &[PathBuf], delim: Option<u8>, stdin: Stdin) -> Source {
+        Source { queue: inputs.iter().cloned().enumerate().collect(), cur: None, delim, index: 0, stdin }
     }
 
     /// The same inputs, read with std I/O instead (nothing read yet).
     pub(super) fn into_sync(self) -> SyncSource {
-        SyncSource { queue: self.queue, cur: None, delim: self.delim, index: 0 }
+        SyncSource { queue: self.queue, cur: None, delim: self.delim, index: 0, stdin: self.stdin }
     }
 
     async fn next(&mut self) -> Option<Result<Item>> {
@@ -77,7 +101,7 @@ impl Source {
             let name = display_name(&path);
             if self.delim.is_some() {
                 let reader: Pin<Box<dyn AsyncBufRead>> = if path == Path::new("-") {
-                    Box::pin(BufReader::new(tokio::io::stdin()))
+                    Box::pin(BufReader::new(self.stdin.async_reader()))
                 } else {
                     match tokio::fs::File::open(&path).await {
                         Ok(f) => Box::pin(BufReader::with_capacity(1 << 16, f)),
@@ -89,7 +113,7 @@ impl Source {
             }
             let data = if path == Path::new("-") {
                 let mut buf = Vec::new();
-                tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::stdin(), &mut buf).await.map(|_| buf)
+                tokio::io::AsyncReadExt::read_to_end(&mut self.stdin.async_reader(), &mut buf).await.map(|_| buf)
             } else {
                 tokio::fs::read(&path).await
             };
@@ -136,6 +160,7 @@ pub(super) struct SyncSource {
     cur: Option<SyncInput>,
     delim: Option<u8>,
     index: usize,
+    stdin: Stdin,
 }
 
 impl Iterator for SyncSource {
@@ -175,7 +200,7 @@ impl Iterator for SyncSource {
             let name = display_name(&path);
             if self.delim.is_some() {
                 let reader: Box<dyn std::io::Read + Send> = if path == Path::new("-") {
-                    Box::new(std::io::stdin())
+                    self.stdin.sync_reader()
                 } else {
                     match std::fs::File::open(&path) {
                         Ok(f) => Box::new(f),
@@ -187,7 +212,7 @@ impl Iterator for SyncSource {
             }
             let data = if path == Path::new("-") {
                 let mut buf = Vec::new();
-                std::io::Read::read_to_end(&mut std::io::stdin(), &mut buf).map(|_| buf)
+                std::io::Read::read_to_end(&mut self.stdin.sync_reader(), &mut buf).map(|_| buf)
             } else {
                 std::fs::read(&path)
             };

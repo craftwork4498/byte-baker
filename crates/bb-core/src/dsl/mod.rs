@@ -2,12 +2,14 @@
 //!
 //! See `docs/DESIGN.md` for the grammar.
 
+mod expect;
 mod lex;
 mod parse;
 mod print;
 
 use std::fmt;
 
+pub use expect::{Expectation, expectations};
 pub use parse::KEYWORDS;
 pub use print::literal;
 

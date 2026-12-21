@@ -55,13 +55,20 @@ fn example_recipe_file() {
 }
 
 #[test]
-fn all_examples_parse() {
+fn all_examples_parse_and_pass_their_tests() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+    let mut tested = 0;
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let o = bytebaker(&["check", path.to_str().unwrap()], b"");
         assert!(o.status.success(), "{}: {}", path.display(), String::from_utf8_lossy(&o.stderr));
+        if std::fs::read_to_string(&path).unwrap().contains("# expect:") {
+            let o = bytebaker(&["check", "--test", path.to_str().unwrap()], b"");
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            tested += 1;
+        }
     }
+    assert!(tested >= 5, "only {tested} examples have tests");
 }
 
 #[test]
@@ -631,4 +638,83 @@ fn share_prints_a_link() {
     assert!(!bytebaker(&["share", "-e", "upper", "-i", "-"], &vec![b'a'; (1 << 20) + 1]).status.success());
     assert!(!bytebaker(&["share", "-e", "nope"], b"").status.success());
     assert!(!bytebaker(&["share"], b"").status.success());
+}
+
+/// `check --test` on a recipe with this source: exit code and messages.
+fn check_test(name: &str, src: &str, flags: &[&str]) -> (Option<i32>, String) {
+    let f = tmpdir().join(name);
+    std::fs::write(&f, src).unwrap();
+    let args = [&["check", "--test", f.to_str().unwrap()], flags].concat();
+    let o = bytebaker(&args, b"");
+    assert_eq!(stdout(&o), "", "results go to stderr");
+    (o.status.code(), String::from_utf8(o.stderr).unwrap())
+}
+
+#[test]
+fn check_test_runs_expectations_as_run_would() {
+    // Per line, with variables from the header and the #! line, dropped records and collect.
+    let (code, err) = check_test(
+        "lines.bbk",
+        "#!/usr/bin/env -S bytebaker run --lines -v b=2\n# var a=1\n# expect: \"x\\n\\ny\" => \"x12\\ny12\"\n# expect: \"\" =>\nwhere length\nformat(\"{}{$a}{$b}\")\n",
+        &[],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.contains("2 of 2 tests passed"), "{err}");
+    let (code, err) =
+        check_test("sum.bbk", "#!/usr/bin/env -S bytebaker run -l\n# expect: \"1\\n2\" => 3\ncollect\nsum\n", &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, err) =
+        check_test("null.bbk", "#!/usr/bin/env -S bytebaker run -0\n# expect: \"a\\0b\" => \"A\\0B\"\nupper\n", &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, err) =
+        check_test("slurp.bbk", "#!/usr/bin/env -S bytebaker run -sl\n# expect: \"a\\nb\" => 2\ncount\n", &[]);
+    assert_eq!(code, Some(0), "{err}");
+}
+
+#[test]
+fn check_test_reports_failures() {
+    let (code, err) =
+        check_test("bad.bbk", "# expect: ab => AB\n# expect: ab => \"a\\nb\"\n# expect: ab =>\nupper\n", &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("bad.bbk:2: FAILED\n  input:    \"ab\"\n  expected: \"a\\nb\"\n  got:      \"AB\""), "{err}");
+    assert!(err.contains("bad.bbk:3: FAILED\n  input:    \"ab\"\n  expected: no output\n"), "{err}");
+    assert!(err.contains("1 of 3 tests passed"), "{err}");
+    let (code, err) = check_test("err.bbk", "# expect: zz => a\n# expect: ff => a\nfrom_hex\n", &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("  error:    <stdin>: from_hex"), "{err}");
+    assert!(err.contains("  got:      1 bytes that aren't text: ff"), "{err}");
+    // Nothing to test, or a line that would be missed, isn't a pass.
+    assert_eq!(check_test("none.bbk", "upper\n", &[]).0, Some(1));
+    let (code, err) = check_test("late.bbk", "# expect: a => A\nupper\n# expect: a => b\n", &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("late.bbk:3:1: `# expect:` lines belong"), "{err}");
+}
+
+#[test]
+fn check_test_is_sandboxed() {
+    // Neither exec nor the network, nor files named on the #! line.
+    let d = tmpdir();
+    let out = d.join("sandbox-out");
+    let src = format!(
+        "#!/usr/bin/env -S bytebaker run --allow-exec -o {}\n# expect: a => a\nexec(\"echo {{}}\")\n",
+        out.display()
+    );
+    let (code, err) = check_test("exec.bbk", &src, &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("allow-exec"), "{err}");
+    assert!(!out.exists());
+    let (code, err) = check_test("exec.bbk", &src, &["--allow-exec"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!out.exists());
+    let (code, err) = check_test("net.bbk", "# expect: example.com => x\ndns_lookup\n", &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("network operations are disabled"), "{err}");
+}
+
+#[test]
+fn check_write_keeps_expectations() {
+    let f = tmpdir().join("write.bbk");
+    std::fs::write(&f, "# expect: a => A\nupper|trim\n").unwrap();
+    assert!(bytebaker(&["check", "--write", f.to_str().unwrap()], b"").status.success());
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "# expect: a => A\nupper\ntrim\n");
 }

@@ -1,5 +1,7 @@
-#!/usr/bin/env -S bytebaker run
+#!/usr/bin/env -S bytebaker run --lines
 # grep -Hn for error/fatal lines, case-insensitive:
-#   ./examples/grep-errors.bbk --lines *.log
+#   ./examples/grep-errors.bbk *.log
+# expect: "ok\nERROR: disk full" => <stdin>:2: ERROR: disk full
+# expect: no terrors here =>
 where matches("(?i)\\b(error|fatal)\\b")
 format("{$file}:{$line}: {}")

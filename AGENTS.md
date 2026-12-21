@@ -38,7 +38,7 @@ checklist, not a spec.
 | `crates/bb-web` | the Leptos (CSR) web app, built with trunk; not published |
 | `docs/DESIGN.md` | architecture, decisions, roadmap, implementation status, known gaps |
 | `docs/book` | the user guide (mdbook); `src/ops/` is generated and git-ignored |
-| `examples/` | sample `.bbk` recipes, included in the book and tested |
+| `examples/` | sample `.bbk` recipes, included in the book; their `# expect:` lines are run by the tests |
 | `landing/` | the hand-written landing page |
 | `scripts/` | build helpers for the site (`site-url.sh`, `sitemap.sh`) |
 | `bench/` | benchmarks against grep/sed/awk/jq |

@@ -55,6 +55,7 @@ find . -type f -print0 | bytebaker run -0 -f - -e 'sha256 | format("{} {$file}")
 bytebaker run -j8 --allow-exec -le 'exec("dig +short {}")' hosts.txt               # xargs -P8
 bytebaker run examples/dns.bbk --lines domains.txt --jsonl -j 32
 bytebaker run @decode data.txt  # a saved recipe (bytebaker recipes lists them)
+bytebaker check --test examples/*.bbk  # run the `# expect: INPUT => OUTPUT` lines in recipes
 bytebaker share @decode         # print a link that opens it in the web app
 ./examples/decode.bbk --lines data.txt         # recipes are executable scripts
 bytebaker ops                # list operations;  bytebaker ops <name> to describe one
