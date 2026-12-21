@@ -3,6 +3,7 @@
 //! A run produces `Ok(Some(value))`, `Ok(None)` when the record was dropped
 //! by `skip`/`where` (like a non-matching line in grep), or an error.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -322,6 +323,8 @@ struct POp {
     literal: BTreeMap<String, Value>,
     vars: Vec<(String, String)>,
     path: NodePath,
+    /// The op's borrowing test, for conditions (see `ops::logic::predicate`).
+    pred: Option<crate::ops::logic::Pred>,
 }
 
 struct PCond {
@@ -361,6 +364,16 @@ impl Plan {
 
     pub async fn run(&self, input: Value, ctx: &Ctx, env: &Env) -> Outcome {
         run_list(&self.steps, input, ctx, env).await
+    }
+
+    /// Like [`Plan::run`] for a plan that [`is_sync`](Plan::is_sync), but
+    /// without futures, which makes short records faster.
+    ///
+    /// # Panics
+    ///
+    /// If the plan has an asynchronous op (network, `exec`).
+    pub fn run_sync(&self, input: Value, ctx: &Ctx, env: &Env) -> Outcome {
+        run_list_sync(&self.steps, input, ctx, env)
     }
 
     /// See [`run_traced`].
@@ -429,7 +442,8 @@ fn compile_call(call: &OpCall, path: NodePath, uses_vars: &mut bool) -> Result<P
         }
         literal.insert("@id".into(), id);
     }
-    Ok(POp { def, bound, literal, vars: call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), path })
+    let vars = call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    Ok(POp { def, bound, literal, vars, path, pred: crate::ops::logic::predicate(def.name) })
 }
 
 fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNode, ExecError> {
@@ -537,6 +551,13 @@ async fn run_list(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcom
                 }
             }
             PNode::Op(op) => run_op(op, cur, ctx, env).await?,
+            // Inline rather than in `run_control`, which boxes a future per record.
+            PNode::Where(cond) => {
+                if !eval_cond(cond, &cur, ctx, env).await? {
+                    return Ok(None);
+                }
+                cur
+            }
             other => match run_control(other, cur, ctx, env).await? {
                 Some(v) => v,
                 None => return Ok(None),
@@ -548,23 +569,97 @@ async fn run_list(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcom
 
 /// A condition that drops the record counts as false. Conditions see the
 /// value without changing it: when the first step is `get`, only the field it
-/// picks is cloned; otherwise the whole value is.
+/// picks is cloned. A condition that is then a single test (`contains`,
+/// `matches`…) reads the value in place; otherwise the value is cloned.
 async fn eval_cond(cond: &PCond, input: &Value, ctx: &Ctx, env: &Env) -> Result<bool, ExecError> {
+    let (steps, start) = match cond_start(cond, input, env)? {
+        Ok(done) => return Ok(done),
+        Err(rest) => rest,
+    };
+    let v = run_list_boxed(steps, start.into_owned(), ctx, env).await?;
+    Ok(v.is_some_and(|v| v.truthy()) != cond.negate)
+}
+
+/// [`eval_cond`] for synchronous plans.
+fn eval_cond_sync(cond: &PCond, input: &Value, ctx: &Ctx, env: &Env) -> Result<bool, ExecError> {
+    let (steps, start) = match cond_start(cond, input, env)? {
+        Ok(done) => return Ok(done),
+        Err(rest) => rest,
+    };
+    let v = run_list_sync(steps, start.into_owned(), ctx, env)?;
+    Ok(v.is_some_and(|v| v.truthy()) != cond.negate)
+}
+
+/// The work a condition can do without running steps: a leading `get` picks
+/// its field, and a single test answers in place. Gives the answer, or the
+/// steps still to run and the value to run them on.
+type CondRest<'a> = (&'a [PNode], Cow<'a, Value>);
+fn cond_start<'a>(cond: &'a PCond, input: &'a Value, env: &Env) -> Result<Result<bool, CondRest<'a>>, ExecError> {
+    let fail = |op: &POp, e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
     let (steps, start) = match cond.steps.first() {
         Some(PNode::Op(op)) if op.def.name == "get" && op.bound.is_some() => {
             let args = Args(op.bound.as_ref().map(|a| a.0.clone()).unwrap_or_default(), env.clone());
             match crate::ops::data::get_ref(input, &args) {
-                Some(r) => (
-                    &cond.steps[1..],
-                    r.map_err(|e| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e })?,
-                ),
-                None => (&cond.steps[..], input.clone()),
+                Some(r) => (&cond.steps[1..], Cow::Owned(r.map_err(|e| fail(op, e))?)),
+                None => (&cond.steps[..], Cow::Borrowed(input)),
             }
         }
-        _ => (&cond.steps[..], input.clone()),
+        _ => (&cond.steps[..], Cow::Borrowed(input)),
     };
-    let v = run_list_boxed(steps, start, ctx, env).await?;
-    Ok(v.is_some_and(|v| v.truthy()) != cond.negate)
+    if let [PNode::Op(op)] = steps
+        && let (Some(pred), Some(bound)) = (op.pred, &op.bound)
+        && let Some(r) = pred(&start, &Args(bound.0.clone(), env.clone()))
+    {
+        return Ok(Ok(r.map_err(|e| fail(op, e))? != cond.negate));
+    }
+    Ok(Err((steps, start)))
+}
+
+/// Run `nodes` of a synchronous plan without the async machinery (futures,
+/// boxing). Plain ops, `where`, `if` and `skip` run here; other blocks go
+/// through the async code, which finishes at once because nothing waits.
+fn run_list_sync(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcome {
+    use futures::FutureExt;
+    let now = |f: LocalBoxFuture<'_, Outcome>| f.now_or_never().expect("a synchronous plan doesn't wait");
+    let mut cur = input;
+    for node in nodes {
+        cur = match node {
+            PNode::Disabled => cur,
+            PNode::Skip => return Ok(None),
+            PNode::Op(op) => match (&op.bound, op.def.run) {
+                (Some(a), Runner::Sync(f)) => {
+                    let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
+                    let input = cur.coerce(op.def.input).map_err(fail)?;
+                    f(input, &Args(a.0.clone(), env.clone())).map_err(fail)?
+                }
+                _ => run_op(op, cur, ctx, env).now_or_never().expect("a synchronous plan doesn't wait")?,
+            },
+            PNode::Where(cond) => {
+                if !eval_cond_sync(cond, &cur, ctx, env)? {
+                    return Ok(None);
+                }
+                cur
+            }
+            PNode::If(branches, otherwise) => {
+                let mut body = otherwise;
+                for (cond, b) in branches {
+                    if eval_cond_sync(cond, &cur, ctx, env)? {
+                        body = b;
+                        break;
+                    }
+                }
+                match run_list_sync(body, cur, ctx, env)? {
+                    Some(v) => v,
+                    None => return Ok(None),
+                }
+            }
+            other => match now(run_control(other, cur, ctx, env))? {
+                Some(v) => v,
+                None => return Ok(None),
+            },
+        };
+    }
+    Ok(Some(cur))
 }
 
 fn run_list_boxed<'a>(nodes: &'a [PNode], input: Value, ctx: &'a Ctx, env: &'a Env) -> LocalBoxFuture<'a, Outcome> {
@@ -664,4 +759,48 @@ fn run_control<'a>(node: &'a PNode, input: Value, ctx: &'a Ctx, env: &'a Env) ->
             PNode::Op(_) | PNode::Disabled | PNode::Skip => unreachable!("handled in run_list"),
         }
     })
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use futures::FutureExt;
+
+    use super::*;
+    use crate::dsl;
+
+    /// `run_sync` gives exactly what `run` does, results and errors alike.
+    #[test]
+    fn run_sync_matches_run() {
+        let recipes = [
+            "upper | trim",
+            "where contains(\"b\") | upper",
+            "where not contains(\"b\", ignore_case=true)",
+            "where (length | compare(\">\", 3))",
+            "where (fields | get(\"1\") | equals(\"x\"))",
+            "where matches(\"^a\") | skip",
+            "if starts_with(\"a\") { upper } elif ends_with(\"c\") { reverse } else { skip }",
+            "if contains(\"zz\") { const(1) }",
+            "split(\" \") | map { upper } | filter contains(\"B\") | join(\",\")",
+            "fork { branch { length } branch { where contains(\"q\") } } | json_stringify",
+            "try { from_hex } catch { format(\"bad: {$error}\") }",
+            "from_hex",
+            "replace(\"b\") { upper }",
+            "save(\"x\") | length | format(\"{$x}={}\")",
+            "where equals(42)",
+            "if contains(\"a\") { stop }",
+        ];
+        let inputs = [Value::from("abc"), Value::from("a b x"), Value::from("zz"), Value::from(""), Value::Int(42)];
+        for src in recipes {
+            let plan = Plan::new(&dsl::parse(src).unwrap()).unwrap();
+            assert!(plan.is_sync(), "{src}");
+            for input in &inputs {
+                let ctx = Ctx::new(false);
+                let (e1, e2) = (Env::default(), Env::default());
+                let want = plan.run(input.clone(), &ctx, &e1).now_or_never().unwrap();
+                let got = plan.run_sync(input.clone(), &ctx, &e2);
+                assert_eq!(got, want, "{src} on {input:?}");
+                assert_eq!(e1.stopped(), e2.stopped(), "{src} on {input:?}");
+            }
+        }
+    }
 }

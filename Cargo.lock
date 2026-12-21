@@ -376,6 +376,7 @@ dependencies = [
  "jiff",
  "md-5",
  "md4",
+ "memchr",
  "ofb",
  "p256",
  "p384",

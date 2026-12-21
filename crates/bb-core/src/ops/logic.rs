@@ -129,6 +129,36 @@ pub static OPS: &[OpDef] = &[
     },
 ];
 
+/// A test that reads its input without taking it, so `where` and `if` needn't
+/// copy the record. `None` means the value needs the op's usual conversion.
+pub(crate) type Pred = fn(&Value, &Args) -> Option<Result<bool>>;
+
+/// The borrowing form of a test op, if it has one. It must give the same
+/// answer as the op.
+pub(crate) fn predicate(name: &str) -> Option<Pred> {
+    Some(match name {
+        "contains" => |v, a| test_bytes(v, a, |h, n| memchr::memmem::find(h, n).is_some()),
+        "starts_with" => |v, a| test_bytes(v, a, |h, n| h.starts_with(n)),
+        "ends_with" => |v, a| test_bytes(v, a, |h, n| h.ends_with(n)),
+        "equals" => |v, a| test_bytes(v, a, |h, n| h == n),
+        "matches" => |v, a| match v {
+            Value::Text(s) => Some(compile(a.str("pattern")).map(|re| re.is_match(s))),
+            _ => None,
+        },
+        _ => return None,
+    })
+}
+
+fn test_bytes(v: &Value, a: &Args, test: fn(&[u8], &[u8]) -> bool) -> Option<Result<bool>> {
+    let h: &[u8] = match v {
+        Value::Text(s) => s.as_bytes(),
+        Value::Bytes(b) => b,
+        _ => return None,
+    };
+    let n = a.str("text").as_bytes();
+    Some(Ok(if a.bool("ignore_case") { test(&h.to_ascii_lowercase(), &n.to_ascii_lowercase()) } else { test(h, n) }))
+}
+
 fn fold(h: Vec<u8>, a: &Args) -> (Vec<u8>, Vec<u8>) {
     let n = a.str("text").as_bytes().to_vec();
     if a.bool("ignore_case") { (h.to_ascii_lowercase(), n.to_ascii_lowercase()) } else { (h, n) }
@@ -143,7 +173,7 @@ fn contains(v: Value, a: &Args) -> Result<Value> {
         return Ok(found.into());
     }
     let (h, n) = fold(v.into_bytes(), a);
-    Ok((n.is_empty() || h.windows(n.len()).any(|w| w == n.as_slice())).into())
+    Ok(memchr::memmem::find(&h, &n).is_some().into())
 }
 
 fn compare(v: Value, a: &Args) -> Result<Value> {
@@ -191,5 +221,50 @@ mod tests {
         assert_eq!(op("is_hex", "dead beef", &[]), t);
         assert_eq!(op("is_utf8", Value::Bytes(vec![0xff]), &[]), f);
         assert_eq!(op("compare", "5", &[("op", ">=".into()), ("value", Value::Float(5.0))]), t);
+    }
+}
+
+#[cfg(test)]
+mod predicate_tests {
+    use super::*;
+    use crate::{Env, registry};
+
+    /// The borrowing tests give the same answers as the ops, or decline.
+    #[test]
+    fn predicates_agree_with_their_ops() {
+        let values = [
+            Value::from("hello world"),
+            Value::from("HELLO"),
+            Value::from(""),
+            Value::Bytes(vec![0xff, b'h', b'e']),
+            Value::Int(42),
+            Value::List(vec![Value::from("hello")]),
+            Value::from("naïve café"),
+        ];
+        let needles = ["", "hello", "HELLO", "he", "world", "42", "é", r"^h.*d$", r"\d+"];
+        for name in ["contains", "starts_with", "ends_with", "equals", "matches"] {
+            let def = registry().lookup(name).unwrap();
+            let pred = predicate(name).unwrap();
+            let arg = def.args[0].name;
+            for needle in needles {
+                for ci in [false, true] {
+                    let mut given = std::collections::BTreeMap::new();
+                    given.insert(arg.to_string(), Value::from(needle));
+                    if def.args.iter().any(|a| a.name == "ignore_case") {
+                        given.insert("ignore_case".into(), Value::Bool(ci));
+                    } else if ci {
+                        continue;
+                    }
+                    let mut args = def.bind(&given).unwrap();
+                    args.1 = Env::default();
+                    for v in &values {
+                        let Some(got) = pred(v, &args) else { continue };
+                        let Runner::Sync(f) = def.run else { unreachable!() };
+                        let want = v.clone().coerce(def.input).and_then(|v| f(v, &args)).map(|b| b.truthy());
+                        assert_eq!(got.ok(), want.ok(), "{name}({needle:?}, ignore_case={ci}) on {v:?}");
+                    }
+                }
+            }
+        }
     }
 }

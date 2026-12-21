@@ -78,9 +78,17 @@ impl Worker {
     }
 
     /// Run a record through a plan without async ops.
-    pub(super) fn run_sync(&self, item: Item) -> Rendered {
-        use futures::FutureExt;
-        self.run(item).now_or_never().expect("a sync plan completes without waiting")
+    pub(super) fn run_sync(&self, mut item: Item) -> Rendered {
+        let env = match &self.shared_env {
+            Some(e) => e.clone(),
+            None => self.record_env(&item),
+        };
+        let value = std::mem::replace(&mut item.value, Value::Null);
+        let input = (self.render.jsonl && item.line.is_some()).then(|| value.to_json());
+        let outcome = self.plan.run_sync(value, &self.ctx, &env);
+        let mut r = self.render.record(&item, &self.files[item.file_idx], input, outcome);
+        r.stop = env.stopped();
+        r
     }
 }
 
