@@ -56,7 +56,7 @@ built by `mise run site`, which also writes `/sitemap.xml` from the pages
 it finds; `SITE_URL` changes the address the site states, for forks and
 mirrors). The landing page is hand-written HTML with real
 text for search engines; its examples' "Open in the app" links are share
-links built in the browser with `CompressionStream("deflate-raw")`. Its recipes are highlighted by the book's
+links built in the browser with `CompressionStream("deflate-raw")`. Its recipes and shell commands are highlighted with the book's
 `highlight-bbk.js` on mdbook's highlight.js, which `mise run site` copies
 next to the page (mdbook hashes its asset names). Pages deploys only from release tags (or by hand, defaulting to the
 latest tag). That way the web UI never offers operations the crates.io `bytebaker`

@@ -69,16 +69,16 @@
 
       <section id="install" class="install">
         <h2>Install</h2>
-        <pre><code>cargo install byte-baker</code></pre>
+        <pre><code class="language-sh">cargo install byte-baker</code></pre>
         <p>Or download a binary for Linux, macOS or Windows from the
           <a href="https://github.com/craftwork4498/byte-baker/releases">releases page</a>. Then:</p>
-        <pre><code><span class="c"># decode, then upper-case</span>
+        <pre><code class="language-sh"># decode, then upper-case
 echo aGVsbG8= | bytebaker run -e 'from_base64 | upper'
 
-<span class="c"># grep -Hn, with typed steps</span>
+# grep -Hn, with typed steps
 bytebaker run -l -e 'where contains("ERROR") | format("{$file}:{$line}: {}")' *.log
 
-<span class="c"># run a recipe exported from the app</span>
+# run a recipe exported from the app
 bytebaker run -l triage.bbk access.log</code></pre>
         <p>The <a href="book/shell-idioms.html">shell idioms</a> page translates common grep, sed, awk,
           xargs and jq pipelines.</p>
@@ -103,7 +103,7 @@ url_decode</code></pre>
 192.0.2.71 - - [18/Dec/2026:10:01:12] "GET /..%2F..%2Fetc%2Fpasswd HTTP/1.1" 404 0
 192.0.2.33 - - [18/Dec/2026:10:01:15] "GET /favicon.ico HTTP/1.1" 200 4286
 </script>
-        <pre class="cli"><code>bytebaker run -l triage.bbk /var/log/nginx/access.log*</code></pre>
+        <pre class="cli"><code class="language-sh">bytebaker run -l triage.bbk /var/log/nginx/access.log*</code></pre>
         <a class="button" href="app/">Open in the app</a>
       </article>
       <article class="example">
@@ -112,7 +112,7 @@ url_decode</code></pre>
         <pre class="recipe"><code class="language-bbk">magic</code></pre>
         <script type="text/plain" class="input">MWY4YjA4MDAwMDAwMDAwMDAwMDM0YmNiNDk0Y2FmY2U0OWFjNGMyZDJhOGVjZjRmOGI0ZmNkNGJjZTRmYzljYzRiYWYwNTAwZjhmMTVmZWIxODAwMDAwMA==
 </script>
-        <pre class="cli"><code>bytebaker run -e &#x27;magic&#x27; blob.txt</code></pre>
+        <pre class="cli"><code class="language-sh">bytebaker run -e &#x27;magic&#x27; blob.txt</code></pre>
         <a class="button" href="app/">Open in the app</a>
       </article>
       <article class="example">
@@ -122,7 +122,7 @@ url_decode</code></pre>
 jwt_decode</code></pre>
         <script type="text/plain" class="input">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbm4iLCJhZG1pbiI6ZmFsc2UsImV4cCI6MTc5ODc2MTYwMH0.8m1nYcNn0Y9Tqk3iKkYb0B5o8zRZb3l7p6wGq1v2x0E
 </script>
-        <pre class="cli"><code>bytebaker run -le &#x27;jwt_decode | get(&quot;payload.sub&quot;)&#x27; tokens.txt</code></pre>
+        <pre class="cli"><code class="language-sh">bytebaker run -le &#x27;jwt_decode | get(&quot;payload.sub&quot;)&#x27; tokens.txt</code></pre>
         <a class="button" href="app/">Open in the app</a>
       </article>
       <article class="example">
@@ -148,7 +148,7 @@ iiOFgvKQRZmqAbTvvRPAZdxe/15wsmr3n6qfh0kthUrwpnkkBRuxJbc88IlJAH9K
 1pJ7egSsQxYxIyU5qjtZaIg7GvAtC64gbmtiJw==
 -----END CERTIFICATE-----
 </script>
-        <pre class="cli"><code>bytebaker run -e &#x27;x509_parse&#x27; --jsonl /etc/ssl/certs/*.pem</code></pre>
+        <pre class="cli"><code class="language-sh">bytebaker run -e &#x27;x509_parse&#x27; --jsonl /etc/ssl/certs/*.pem</code></pre>
         <a class="button" href="app/">Open in the app</a>
       </article>
       <article class="example">
@@ -160,7 +160,7 @@ map { format(&quot;{count} {value}&quot;) }</code></pre>
         <script type="text/plain" class="input">Beacon to 203.0.113.9:443 seen, then 198.51.100.4 and again 203.0.113.9.
 DNS for evil.example.com from 192.0.2.71
 </script>
-        <pre class="cli"><code>bytebaker run -e &#x27;regex_extract(r&quot;\b\d{1,3}(?:\.\d{1,3}){3}\b&quot;) | frequencies&#x27; *.txt</code></pre>
+        <pre class="cli"><code class="language-sh">bytebaker run -e &#x27;regex_extract(r&quot;\b\d{1,3}(?:\.\d{1,3}){3}\b&quot;) | frequencies&#x27; *.txt</code></pre>
         <a class="button" href="app/">Open in the app</a>
       </article>
       <article class="example">
@@ -173,7 +173,7 @@ Ann,red,42
 Bo,blue,37
 Cy,red,51
 </script>
-        <pre class="cli"><code>bytebaker run -e &#x27;csv_parse | map { json_stringify }&#x27; scores.csv</code></pre>
+        <pre class="cli"><code class="language-sh">bytebaker run -e &#x27;csv_parse | map { json_stringify }&#x27; scores.csv</code></pre>
         <a class="button" href="app/">Open in the app</a>
       </article>
         </div>
@@ -199,11 +199,16 @@ Cy,red,51
         <a href="book/">Docs</a></p>
     </footer>
 
-    <!-- Recipe highlighting shared with the book: mise run site copies mdbook's
-         highlight.js and docs/book/highlight-bbk.js next to this page. -->
+    <!-- Highlighting shared with the book: mise run site copies mdbook's
+         highlight.js and docs/book/highlight-bbk.js next to this page.
+         highlight-bbk.js does the recipes; the shell commands are done below. -->
     <script src="highlight.js"></script>
     <script src="highlight-bbk.js"></script>
     <script>
+      if (typeof hljs !== "undefined") {
+        for (const block of document.querySelectorAll("code.language-sh")) hljs.highlightBlock(block);
+      }
+
       // "Open in the app" links carry the recipe and its sample input in a
       // share link (#z=: raw deflate, base64url), as the app's Share button does.
       async function shareLink(recipe, input, lines) {
