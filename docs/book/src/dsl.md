@@ -64,6 +64,7 @@ taken from a [variable](#variables): `equals($tail)`.
 | `where c` | keep the record only if `c` holds; otherwise drop it (grep) |
 | `skip` | drop the record |
 | `map { … }` | run the steps on each item of a list. Items that are dropped are removed, so `map` also filters |
+| `replace(pattern) { … }` | run the steps on each match of `pattern` in text, and put the results back where the matches were |
 | `filter c` | keep list items where `c` holds |
 | `fork { branch { … } branch { … } }` | run each branch on a copy of the value; the result is a list. A dropped branch gives `null` |
 | `try { … } catch { … }` | on error, run `catch` on the original value with `$error` set. With no `catch`, the value passes through unchanged |
@@ -78,6 +79,20 @@ where not starts_with("#")
 where (fields | get("1") | compare(">", 28))     # parentheses for multi-step conditions
 if $verbose { format("{$line}: {}") }            # a variable as a condition
 ```
+
+### Working on part of the text
+
+`replace` with a block changes the matches and leaves the rest alone. It takes
+`replace`'s other arguments (`regex`, `all`) but not `with`:
+
+```bbk
+replace(r"[A-Za-z0-9+/]{20,}=*") { try { from_base64 | where is_utf8 } }   # decode base64 inside a log line
+replace(r"\b1\d{9}\b") { date_format("%F %T") }                            # make Unix times readable
+```
+
+Each match is text, and so must each result be. A match the steps drop
+(`where`, `skip`) is left as it was. An error stops the whole step, so use
+`try` when some matches may not decode.
 
 ## Variables
 

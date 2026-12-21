@@ -58,7 +58,9 @@ pub static OPS: &[OpDef] = &[
     OpDef {
         name: "replace",
         category: Category::Text,
-        description: "Replace matches of a pattern. Regex replacements can use $1, ${name}.",
+        description: "Replace matches of a pattern. Regex replacements can use $1, ${name}. With a block instead of \
+                      `with`, run steps on each match and put the results back: \
+                      `replace(r\"[A-Za-z0-9+/]{20,}=*\") { from_base64 }`. Substitute, sed, subsection.",
         args: &[
             ArgSpec::text_req("pattern", "Pattern to find"),
             ArgSpec::text("with", "", "Replacement"),
@@ -248,6 +250,17 @@ fn replace(v: Value, a: &Args) -> Result<Value> {
         s.replacen(pat, with, 1)
     }
     .into())
+}
+
+/// Where `replace` with these arguments finds matches (for its block form).
+pub(crate) fn matches(s: &str, a: &Args) -> Result<Vec<std::ops::Range<usize>>> {
+    let pat = a.str("pattern");
+    let n = if a.bool("all") { usize::MAX } else { 1 };
+    Ok(if a.bool("regex") {
+        compile(pat)?.find_iter(s).take(n).map(|m| m.range()).collect()
+    } else {
+        s.match_indices(pat).take(n).map(|(i, m)| i..i + m.len()).collect()
+    })
 }
 
 fn regex_extract(v: Value, a: &Args) -> Result<Value> {

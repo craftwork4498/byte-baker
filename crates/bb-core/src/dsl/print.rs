@@ -72,6 +72,11 @@ fn node(out: &mut String, n: &Node, depth: usize) {
             out.push_str("map ");
             block(out, body, depth);
         }
+        Node::Replace { call: c, body } => {
+            call(out, c);
+            out.push(' ');
+            block(out, body, depth);
+        }
         Node::Filter { cond: c } => {
             out.push_str("filter ");
             cond(out, c, depth);

@@ -601,6 +601,11 @@ fn Palette(st: St) -> impl IntoView {
         ("if", "Branch on a condition (if / elif / else)", Node::empty_if),
         ("fork", "Run branches on copies of the value; result is a list", Node::empty_fork),
         ("map", "Run steps on each item of a list", Node::empty_map),
+        (
+            "replace { }",
+            "Run steps on each match of a pattern and put the results back (subsection)",
+            Node::empty_replace,
+        ),
         ("filter", "Keep list items where the condition is true", Node::empty_filter),
         ("try", "Run steps; on error run the catch steps on the original value ($error is set)", Node::empty_try),
         ("where", "Drop the record unless the condition holds (like grep)", Node::empty_where),

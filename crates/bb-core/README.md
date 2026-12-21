@@ -9,7 +9,7 @@ CyberChef-style data workbench. It provides:
   JWT, compression, text, lists, math, JSON/CSV/CBOR/MessagePack/protobuf, jq
   filters, DNS and HTTP)
 - the recipe language: a parser and printer for `.bbk` files
-- an executor with branching (`if`, `fork`, `map`, `filter`, `try`, `where`)
+- an executor with branching (`if`, `fork`, `map`, `replace`, `filter`, `try`, `where`)
   and per-record variables
 
 It compiles to WebAssembly as well as native code. The same engine runs the

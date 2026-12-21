@@ -10,7 +10,7 @@ use std::rc::Rc;
 use futures::future::{LocalBoxFuture, try_join_all};
 use futures::stream::{self, StreamExt, TryStreamExt};
 
-use crate::ast::{Cond, Node, NodePath, PathSeg, Recipe, Slot};
+use crate::ast::{Cond, Node, NodePath, OpCall, PathSeg, Recipe, Slot};
 use crate::error::{Error, ExecError};
 use crate::registry::{Args, OpDef, Runner, registry};
 use crate::value::Value;
@@ -292,6 +292,7 @@ fn any_op(nodes: &[Node], f: &dyn Fn(&str) -> bool) -> bool {
         }
         Node::Fork { branches } => branches.iter().any(|b| any_op(b, f)),
         Node::Map { body } => any_op(body, f),
+        Node::Replace { call, body } => f(&call.op) || any_op(body, f),
         Node::Filter { cond } | Node::Where { cond } => any_op(&cond.steps, f),
         Node::Try { body, catch } => any_op(body, f) || any_op(catch, f),
         Node::Skip => false,
@@ -307,6 +308,8 @@ enum PNode {
     Fork(Vec<Vec<PNode>>),
     /// Body, location, and whether the body is all synchronous (cached).
     Map(Vec<PNode>, NodePath, bool),
+    /// The `replace` call, the steps for each match, and whether they're all synchronous.
+    Replace(POp, Vec<PNode>, bool),
     Filter(PCond, NodePath),
     Try(Vec<PNode>, Vec<PNode>),
 }
@@ -394,7 +397,7 @@ fn all_sync(nodes: &[PNode]) -> bool {
             branches.iter().all(|(c, b)| all_sync(&c.steps) && all_sync(b)) && all_sync(otherwise)
         }
         PNode::Fork(branches) => branches.iter().all(|b| all_sync(b)),
-        PNode::Map(_, _, sync) => *sync,
+        PNode::Map(_, _, sync) | PNode::Replace(_, _, sync) => *sync,
         PNode::Try(body, catch) => all_sync(body) && all_sync(catch),
     })
 }
@@ -407,36 +410,40 @@ fn compile_cond(c: &Cond, path: NodePath, uses_vars: &mut bool) -> Result<PCond,
     Ok(PCond { negate: c.negate, steps: compile_list(&c.steps, &path, uses_vars)? })
 }
 
+fn compile_call(call: &OpCall, path: NodePath, uses_vars: &mut bool) -> Result<POp, ExecError> {
+    let fail = |e: Error| ExecError { path: path.clone(), op: call.op.clone(), error: e };
+    let def = registry().lookup(&call.op).map_err(fail)?;
+    let text_uses_var = call.args.values().any(|v| matches!(v, Value::Text(t) if t.contains("{$")));
+    // jq filters can read record variables as `$name`.
+    let jq_uses_var = def.name == "jq" && call.args.values().any(|v| matches!(v, Value::Text(t) if t.contains('$')));
+    // `stop` needs a per-record environment too, to report the stop.
+    if !call.vars.is_empty() || text_uses_var || jq_uses_var || matches!(def.name, "save" | "load" | "stop") {
+        *uses_vars = true;
+    }
+    let mut literal = call.args.clone();
+    let mut bound = if call.vars.is_empty() { Some(def.bind(&call.args).map_err(fail)?) } else { None };
+    if INSTANCE_OPS.contains(&def.name) {
+        let id = Value::Text(path.to_string());
+        if let Some(a) = &mut bound {
+            Rc::make_mut(&mut a.0).insert("@id".into(), id.clone());
+        }
+        literal.insert("@id".into(), id);
+    }
+    Ok(POp { def, bound, literal, vars: call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), path })
+}
+
 fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNode, ExecError> {
-    let fail = |e: Error| ExecError { path: path.clone(), op: node.label().to_string(), error: e };
     Ok(match node {
         Node::Op(call) if call.disabled => PNode::Disabled,
-        Node::Op(call) => {
-            let def = registry().lookup(&call.op).map_err(fail)?;
-            let text_uses_var = call.args.values().any(|v| matches!(v, Value::Text(t) if t.contains("{$")));
-            // jq filters can read record variables as `$name`.
-            let jq_uses_var =
-                def.name == "jq" && call.args.values().any(|v| matches!(v, Value::Text(t) if t.contains('$')));
-            // `stop` needs a per-record environment too, to report the stop.
-            if !call.vars.is_empty() || text_uses_var || jq_uses_var || matches!(def.name, "save" | "load" | "stop") {
-                *uses_vars = true;
+        Node::Op(call) => PNode::Op(compile_call(call, path, uses_vars)?),
+        Node::Replace { call, body } => {
+            if call.op != "replace" || call.args.contains_key("with") || call.vars.contains_key("with") {
+                let error = Error::Arg("a block goes with `replace`, without a `with` argument".into());
+                return Err(ExecError { path, op: call.op.clone(), error });
             }
-            let mut literal = call.args.clone();
-            let mut bound = if call.vars.is_empty() { Some(def.bind(&call.args).map_err(fail)?) } else { None };
-            if INSTANCE_OPS.contains(&def.name) {
-                let id = Value::Text(path.to_string());
-                if let Some(a) = &mut bound {
-                    Rc::make_mut(&mut a.0).insert("@id".into(), id.clone());
-                }
-                literal.insert("@id".into(), id);
-            }
-            PNode::Op(POp {
-                def,
-                bound,
-                literal,
-                vars: call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-                path,
-            })
+            let body = compile_list(body, &path.slot(Slot::Main), uses_vars)?;
+            let sync = all_sync(&body);
+            PNode::Replace(compile_call(call, path, uses_vars)?, body, sync)
         }
         Node::Skip => PNode::Skip,
         Node::Where { cond } => PNode::Where(compile_cond(cond, path.slot(Slot::Cond(0)), uses_vars)?),
@@ -476,10 +483,10 @@ fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNo
     })
 }
 
-/// Run an op: sync ops are called directly; async ops are awaited.
-async fn run_op(op: &POp, input: Value, ctx: &Ctx, env: &Env) -> Result<Value, ExecError> {
+/// The arguments for one run, with any variables filled in.
+fn bind_args(op: &POp, env: &Env) -> Result<Args, ExecError> {
     let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
-    let args = match &op.bound {
+    Ok(match &op.bound {
         Some(a) => Args(a.0.clone(), env.clone()),
         None => {
             let mut given = op.literal.clone();
@@ -497,7 +504,13 @@ async fn run_op(op: &POp, input: Value, ctx: &Ctx, env: &Env) -> Result<Value, E
             a.1 = env.clone();
             a
         }
-    };
+    })
+}
+
+/// Run an op: sync ops are called directly; async ops are awaited.
+async fn run_op(op: &POp, input: Value, ctx: &Ctx, env: &Env) -> Result<Value, ExecError> {
+    let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
+    let args = bind_args(op, env)?;
     let input = input.coerce(op.def.input).map_err(fail)?;
     match op.def.run {
         Runner::Sync(f) => f(input, &args).map_err(fail),
@@ -605,6 +618,31 @@ fn run_control<'a>(node: &'a PNode, input: Value, ctx: &'a Ctx, env: &'a Env) ->
                 });
                 let vals: Vec<Option<Value>> = stream::iter(futs).buffered(ctx.map_jobs()).try_collect().await?;
                 Ok(Some(Value::List(vals.into_iter().flatten().collect())))
+            }
+            PNode::Replace(op, body, sync) => {
+                let fail = |e| fail(&op.path, op.def.name, e);
+                let args = bind_args(op, env)?;
+                let text = input.into_text().map_err(fail)?;
+                let matches = crate::ops::text::matches(&text, &args).map_err(fail)?;
+                let futs = matches.iter().map(|m| {
+                    let (env, m) = (env.fork(), &text[m.clone()]);
+                    async move { run_list(body, m.into(), ctx, &env).await }
+                });
+                let jobs = if *sync { 1 } else { ctx.map_jobs() };
+                let results: Vec<Option<Value>> = stream::iter(futs).buffered(jobs).try_collect().await?;
+                let mut out = String::with_capacity(text.len());
+                let mut at = 0;
+                for (m, result) in matches.iter().zip(results) {
+                    out.push_str(&text[at..m.start]);
+                    match result {
+                        Some(v) => out.push_str(&v.into_text().map_err(fail)?),
+                        // Dropped by `where` or `skip`: leave the match as it was.
+                        None => out.push_str(&text[m.clone()]),
+                    }
+                    at = m.end;
+                }
+                out.push_str(&text[at..]);
+                Ok(Some(Value::Text(out)))
             }
             PNode::Filter(cond, path) => {
                 let items = input.into_list().map_err(|e| fail(path, "filter", e))?;

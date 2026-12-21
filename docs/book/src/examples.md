@@ -17,6 +17,20 @@ Explained step by step in [Coming from grep, sed, awk and xargs](shell-idioms.md
 {{#include ../../../examples/ssh-usernames.bbk}}
 ```
 
+## Indicators in a report
+
+```bbk
+{{#include ../../../examples/iocs.bbk}}
+```
+
+## Pseudonymise addresses in a log
+
+`replace` with a block [runs steps on each match](dsl.md#working-on-part-of-the-text).
+
+```bbk
+{{#include ../../../examples/pseudonymise.bbk}}
+```
+
 ## Grep for errors with file and line
 
 ```bbk

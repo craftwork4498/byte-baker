@@ -241,6 +241,46 @@ try { json_parse }
     }
 
     #[test]
+    fn replace_with_a_block() {
+        let eval = |src: &str, input: &str| run_env(src, input, &[]).unwrap().into_text().unwrap();
+        assert_eq!(eval(r#"replace(r"\d+") { math("*", 2) }"#, "a1 b20 é3"), "a2 b40 é6");
+        assert_eq!(eval(r#"replace(r"\d+", all=false) { const("x") }"#, "1 2"), "x 2");
+        assert_eq!(eval(r#"replace("a.b", regex=false) { upper }"#, "a.b axb a.b"), "A.B axb A.B");
+        assert_eq!(eval("replace(\"x\") {}", "axb"), "axb");
+        assert_eq!(eval("replace(\"\") { const(\"-\") }", "éa"), "-é-a-");
+        // A dropped match is left alone; a failing one fails the step unless caught.
+        assert_eq!(eval(r#"replace(r"\w+") { where contains("b") | upper }"#, "abc xyz b"), "ABC xyz B");
+        assert_eq!(eval(r#"replace(r"\w+") { try { from_hex } }"#, "6869 zz"), "hi zz");
+        // Nested, and in the middle of a pipeline.
+        assert_eq!(eval(r#"replace(r"<.*?>") { replace("a") { upper } } | reverse"#, "a<a>"), ">A<a");
+        // Variables: arguments can use them, writes stay inside.
+        let vars = [("p", Value::from("b"))];
+        let out =
+            run_env(r#"replace($p) { save("q") | upper } | save("t") | try { load("q") } catch { $t }"#, "abc", &vars);
+        assert_eq!(out, Some(Value::from("aBc")));
+
+        let r = parse(r#"replace(r"\d+") { from_hex }"#).unwrap();
+        let e = futures::executor::block_on(run(&r, "a1".into(), &Ctx::new(false))).unwrap_err();
+        assert_eq!(e.path.to_string(), "0.body.0");
+        // Bytes that aren't text can't go back in.
+        let r = parse(r#"replace("ff") { from_hex }"#).unwrap();
+        let e = futures::executor::block_on(run(&r, "ff".into(), &Ctx::new(false))).unwrap_err();
+        assert_eq!((e.path.to_string().as_str(), e.op.as_str()), ("0", "replace"));
+
+        assert_eq!(
+            roundtrip("replace(\"a\", regex=false) { upper | trim }"),
+            "replace(\"a\", regex=false) {\n  upper\n  trim\n}\n"
+        );
+        roundtrip("if (replace(\"a\") { upper } | contains(\"A\")) { trim }");
+        assert!(parse("replace(\"a\", with=\"b\") { upper }").unwrap_err().message.contains("not both"));
+        assert!(parse("trim { upper }").is_err());
+        assert!(parse(r#"replace("a") { upper"#).is_err());
+        let r = parse(r#"replace("a") { format("{$x}") }"#).unwrap();
+        assert_eq!(r.free_variables().into_iter().collect::<Vec<_>>(), ["x"]);
+        assert_eq!(r.op_names().into_iter().collect::<Vec<_>>(), ["format", "replace"]);
+    }
+
+    #[test]
     fn traced_runs_report_each_top_level_step() {
         let trace_recipe = |r: &crate::Recipe, input: &str| {
             let mut steps = Vec::new();

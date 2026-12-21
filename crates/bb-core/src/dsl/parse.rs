@@ -196,7 +196,16 @@ impl Parser<'_> {
                 "elif" | "else" | "catch" | "branch" => {
                     Err(Self::err_at(pos, format!("`{kw}` without a matching block")))
                 }
-                _ => Ok(Node::Op(self.call()?)),
+                _ => {
+                    let call = self.call()?;
+                    if call.op != "replace" || *self.peek() != Tok::LBrace {
+                        return Ok(Node::Op(call));
+                    }
+                    if call.args.contains_key("with") || call.vars.contains_key("with") {
+                        return Err(Self::err_at(pos, "`replace` takes either `with` or a block, not both"));
+                    }
+                    Ok(Node::Replace { call, body: self.block()? })
+                }
             },
             t => Err(self.err(format!("expected an operation, found {}", t.describe()))),
         }

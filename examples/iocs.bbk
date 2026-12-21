@@ -1,0 +1,7 @@
+#!/usr/bin/env -S bytebaker run
+# Indicators in a report or log, plain or defanged: bytebaker run examples/iocs.bbk report.txt
+try { gunzip }
+decode_text(lossy=true)
+refang
+extract_all
+json_stringify(pretty=true)

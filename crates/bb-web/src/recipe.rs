@@ -83,7 +83,7 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
 
     let body = match node {
         Node::Op(c) => match def {
-            Some(def) => op_args(st, def, &c.args, path.clone()),
+            Some(def) => op_args(st, def, &c.args, path.clone(), ""),
             None => view! { <div class="err-text">"unknown operation"</div> }.into_any(),
         },
         Node::If { branches, otherwise } => if_body(st, branches, otherwise, path.clone()),
@@ -95,6 +95,17 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
             </div>
         }
         .into_any(),
+        Node::Replace { call, body } => {
+            let args = registry().get(&call.op).map(|def| op_args(st, def, &call.args, path.clone(), "with"));
+            view! {
+                {args}
+                <div class="slot">
+                    <div class="slot-label">"for each match"</div>
+                    {node_list(st, body, path.slot(Slot::Main), "steps applied to each match")}
+                </div>
+            }
+            .into_any()
+        }
         Node::Filter { cond } => view! {
             <div class="slot">
                 {cond_label(st, "keep items where", cond, path.clone(), 0)}
@@ -296,7 +307,7 @@ fn fork_body(st: St, branches: &[Vec<Node>], path: NodePath) -> AnyView {
 
 fn set_arg(st: St, path: &NodePath, def: &'static OpDef, name: &'static str, v: Option<Value>) {
     st.edit(|r| {
-        if let Some(Node::Op(c)) = r.node_mut(path) {
+        if let Some(c) = r.node_mut(path).and_then(Node::call_mut) {
             match v {
                 Some(v) if !def.is_default(name, &v) => {
                     c.args.insert(name.to_string(), v);
@@ -309,13 +320,21 @@ fn set_arg(st: St, path: &NodePath, def: &'static OpDef, name: &'static str, v: 
     });
 }
 
-fn op_args(st: St, def: &'static OpDef, args: &std::collections::BTreeMap<String, Value>, path: NodePath) -> AnyView {
+/// Editors for an op's arguments, except the one called `hide`.
+fn op_args(
+    st: St,
+    def: &'static OpDef,
+    args: &std::collections::BTreeMap<String, Value>,
+    path: NodePath,
+    hide: &str,
+) -> AnyView {
     if def.args.is_empty() {
         return ().into_any();
     }
     let rows: Vec<AnyView> = def
         .args
         .iter()
+        .filter(|spec| spec.name != hide)
         .map(|spec| {
             let cur = args.get(spec.name).cloned().or_else(|| spec.default.to_value()).unwrap_or(Value::Null);
             let required = spec.default == Dflt::Required && !args.contains_key(spec.name);

@@ -38,6 +38,12 @@ pub enum Node {
         body: Vec<Node>,
         catch: Vec<Node>,
     },
+    /// `replace(pattern) { .. }`: run body on each match and put the results
+    /// back in the text. `call` is a `replace` call without `with`.
+    Replace {
+        call: OpCall,
+        body: Vec<Node>,
+    },
     /// Drop the current record unless the condition holds (like grep).
     Where {
         cond: Cond,
@@ -102,8 +108,26 @@ impl Node {
     pub fn empty_try() -> Node {
         Node::Try { body: vec![], catch: vec![] }
     }
+    pub fn empty_replace() -> Node {
+        Node::Replace { call: OpCall { op: "replace".into(), ..Default::default() }, body: vec![] }
+    }
     pub fn empty_where() -> Node {
         Node::Where { cond: Cond::default() }
+    }
+
+    /// The operation call of an op, or of `replace` with a block.
+    pub fn call(&self) -> Option<&OpCall> {
+        match self {
+            Node::Op(call) | Node::Replace { call, .. } => Some(call),
+            _ => None,
+        }
+    }
+
+    pub fn call_mut(&mut self) -> Option<&mut OpCall> {
+        match self {
+            Node::Op(call) | Node::Replace { call, .. } => Some(call),
+            _ => None,
+        }
     }
 
     /// Display name of the node ("from_base64", "if", "fork" ...).
@@ -115,6 +139,7 @@ impl Node {
             Node::Map { .. } => "map",
             Node::Filter { .. } => "filter",
             Node::Try { .. } => "try",
+            Node::Replace { .. } => "replace",
             Node::Where { .. } => "where",
             Node::Skip => "skip",
         }
@@ -126,7 +151,7 @@ impl Node {
             (Node::If { branches, .. }, Slot::Branch(i)) => branches.get(i).map(|b| &b.body),
             (Node::If { otherwise, .. }, Slot::Alt) => Some(otherwise),
             (Node::Fork { branches }, Slot::Branch(i)) => branches.get(i),
-            (Node::Map { body }, Slot::Main) => Some(body),
+            (Node::Map { body } | Node::Replace { body, .. }, Slot::Main) => Some(body),
             (Node::Filter { cond } | Node::Where { cond }, Slot::Cond(0)) => Some(&cond.steps),
             (Node::Try { body, .. }, Slot::Main) => Some(body),
             (Node::Try { catch, .. }, Slot::Alt) => Some(catch),
@@ -140,7 +165,7 @@ impl Node {
             (Node::If { branches, .. }, Slot::Branch(i)) => branches.get_mut(i).map(|b| &mut b.body),
             (Node::If { otherwise, .. }, Slot::Alt) => Some(otherwise),
             (Node::Fork { branches }, Slot::Branch(i)) => branches.get_mut(i),
-            (Node::Map { body }, Slot::Main) => Some(body),
+            (Node::Map { body } | Node::Replace { body, .. }, Slot::Main) => Some(body),
             (Node::Filter { cond } | Node::Where { cond }, Slot::Cond(0)) => Some(&mut cond.steps),
             (Node::Try { body, .. }, Slot::Main) => Some(body),
             (Node::Try { catch, .. }, Slot::Alt) => Some(catch),
@@ -155,7 +180,7 @@ impl Node {
 /// |--------|-------|
 /// | if     | `Cond(i)` condition of branch i, `Branch(i)` body of branch i, `Alt` else |
 /// | fork   | `Branch(i)` |
-/// | map    | `Main` |
+/// | map, replace | `Main` |
 /// | filter, where | `Cond(0)` |
 /// | try    | `Main` body, `Alt` catch |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -330,7 +355,7 @@ impl Node {
                 branches.iter().flat_map(|b| [&b.cond.steps, &b.body]).chain([otherwise]).collect()
             }
             Node::Fork { branches } => branches.iter().collect(),
-            Node::Map { body } => vec![body],
+            Node::Map { body } | Node::Replace { body, .. } => vec![body],
             Node::Filter { cond } | Node::Where { cond } => vec![&cond.steps],
             Node::Try { body, catch } => vec![body, catch],
         }
@@ -357,7 +382,7 @@ impl Recipe {
         }
         fn walk(nodes: &[Node], read: &mut BTreeSet<String>, saved: &mut BTreeSet<String>) {
             for n in nodes {
-                if let Node::Op(call) = n {
+                if let Some(call) = n.call() {
                     read.extend(call.vars.values().cloned());
                     for v in call.args.values() {
                         if let Value::Text(s) = v {
@@ -387,7 +412,7 @@ impl Recipe {
     pub fn op_names(&self) -> BTreeSet<String> {
         fn walk(nodes: &[Node], out: &mut BTreeSet<String>) {
             for n in nodes {
-                if let Node::Op(call) = n
+                if let Some(call) = n.call()
                     && !call.disabled
                 {
                     out.insert(call.op.clone());

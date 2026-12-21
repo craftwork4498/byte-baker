@@ -282,7 +282,7 @@ json_stringify
 ```
 recipe   := sep* (stmt (sep+ stmt)*)? sep*
 sep      := NEWLINE | '|' | ';'
-stmt     := call | if | fork | map | filter | try | where | 'skip' | VAR | '-' call   # '-' = disabled step
+stmt     := call | if | fork | map | replace | filter | try | where | 'skip' | VAR | '-' call   # '-' = disabled step
 VAR      := '$' IDENT                                            # shorthand for load("IDENT")
 where    := 'where' cond
 call     := IDENT ( '(' (arg (',' arg)*)? ','? ')' )?
@@ -293,6 +293,7 @@ cond     := ('not' | '!')? (call | VAR | '(' recipe ')')
 block    := '{' recipe '}'
 fork     := 'fork' '{' sep* ('branch' block sep*)* '}'
 map      := 'map' block
+replace  := call block                                          # call is `replace`, without `with`
 filter   := 'filter' cond
 try      := 'try' block ('catch' block)?
 comment  := '#' … end of line
@@ -323,6 +324,9 @@ async fn run_with(recipe: &Recipe, input: Value, ctx: &Ctx, env: &Env) -> Outcom
   one after another, so only one item's intermediate values are alive at a
   time. A body with network or `exec` steps runs up to `Options::map_jobs`
   items at once (the CLI's `-j`), keeping their order.
+- **`replace` with a block** runs its steps on each match, scheduled like
+  `map`, then rebuilds the text. A dropped match stays as it was (rather than
+  vanishing), so a `where` inside picks which matches to change.
 - **`collect`.** In the CLI, a top-level `collect` step splits the recipe
   (`Recipe::split_collect`): records run the steps before it, on every core
   when they're sync, and the steps after it run once on the list of their
@@ -764,8 +768,9 @@ feature goes in when it fits that, and in the form that fits it best.
   conversion), `cidr_parse`, `cidr_expand`, `in_cidr`, `mac_format`. They
   are in the Network category but need no network access, so the web app
   doesn't ask for permission to run them.
-- **Subsection** as a block on `replace`: run steps on each regex match and
-  splice the results back, e.g. `replace(r"[A-Za-z0-9+/]{20,}=*") { from_base64 }`.
+- ~~**Subsection** as a block on `replace`~~ Done (`Node::Replace`): run
+  steps on each match and splice the results back, e.g.
+  `replace(r"[A-Za-z0-9+/]{20,}=*") { from_base64 }`.
 - Text: case conversions (swap, title, snake, camel, kebab), wrap, pad,
   line numbers, strip ANSI codes / HTML tags / NUL bytes, Unicode
   normalisation and diacritic removal, Levenshtein and Hamming distance,

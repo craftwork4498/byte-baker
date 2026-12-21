@@ -4,7 +4,7 @@ The UI is a static Leptos app compiled to WebAssembly. It needs no server:
 host the `dist/` folder anywhere, or run `mise run web` locally.
 
 - **Operations palette** (left): search, then drag an operation into the
-  recipe or double-click to append it. Control flow (`if`, `where`, `map`, …)
+  recipe or double-click to append it. Control flow (`if`, `where`, `map`, `replace { }`, …)
   is listed first. Each word you type must appear in an operation's name,
   description or category, so `from base64` finds `from_base64` and
   `bitwise` lists that whole category.
