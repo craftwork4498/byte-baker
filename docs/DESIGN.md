@@ -367,6 +367,7 @@ bytebaker ops [--json] [NAME]           # list / describe operations
 bytebaker build <RECIPE>                # compile into a standalone program
 bytebaker recipes [NAME] [--import F]   # list, print or import saved recipes
 bytebaker share <RECIPE>                # print a web app link (--input, -v, --url)
+bytebaker completions <SHELL>           # print shell completions (clap_complete)
 ```
 
 `run` options:
@@ -847,7 +848,8 @@ feature goes in when it fits that, and in the form that fits it best.
   (`bb_core::share` holds the format). `--url` or `BYTEBAKER_APP_URL` points
   it at a mirror, and `SITE_URL` at build time sets the default. An example
   input (`# input: TEXT` in the header) goes in the link.
-- Shell completions (`clap_complete`), including `@saved` names.
+- ~~Shell completions~~ Done: `bytebaker completions SHELL` (`clap_complete`).
+  Still to do: complete `@saved` recipe names.
 - ~~Recipe tests~~ Done: `# expect: INPUT => OUTPUT` header lines checked by
   `bytebaker check --test`. Expecting an error or bytes that aren't text would
   need more syntax; add it if someone asks.

@@ -11,7 +11,21 @@ bytebaker ops --markdown DIR         # write the operation reference used by the
 bytebaker recipes [NAME]             # list or print saved recipes; --import to add them
 bytebaker share RECIPE               # print a link that opens the recipe in the web app
 bytebaker build RECIPE               # compile into a standalone program
+bytebaker completions SHELL          # print shell completions (bash, zsh, fish, elvish, powershell)
 ```
+
+## Shell completions
+
+`bytebaker completions SHELL` prints a completion script for bash, zsh,
+fish, elvish or PowerShell. For example:
+
+```sh
+bytebaker completions bash > ~/.local/share/bash-completion/completions/bytebaker
+bytebaker completions zsh > "${fpath[1]}/_bytebaker"
+bytebaker completions fish > ~/.config/fish/completions/bytebaker.fish
+```
+
+They complete commands and flags, not `@saved` recipe names yet.
 
 ## Records
 
