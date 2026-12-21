@@ -8,6 +8,7 @@
 //! - [`jq`]: the jq filter language used by the `jq` operation
 //! - [`detect`]: guessing how a value is encoded (suggested decoding steps)
 //! - [`library`]: the saved-recipe library and its JSON bundle format
+//! - [`share`]: links that open a recipe in the web app
 //!
 //! # Example
 //!
@@ -38,6 +39,7 @@ pub mod jq;
 pub mod library;
 pub mod ops;
 pub mod registry;
+pub mod share;
 pub mod value;
 
 pub use ast::{BUILTIN_VARS, Cond, Node, NodePath, PathSeg, Recipe};

@@ -43,7 +43,8 @@ bytebaker build passcheck.bbk && ./passcheck wordlist.txt
 
 Other commands: `bytebaker check` validates and formats recipes, `bytebaker ops` lists
 the operations, and `bytebaker recipes` lists saved recipes (`.bbk` files in
-`~/.config/byte-baker/recipes`, run with `bytebaker run @name`).
+`~/.config/byte-baker/recipes`, run with `bytebaker run @name`). `bytebaker share`
+prints a link that opens a recipe in the web app.
 
 ## Documentation
 

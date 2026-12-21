@@ -11,6 +11,7 @@ mod vars;
 use std::time::Duration;
 
 use bb_core::registry::{OpDef, Runner};
+use bb_core::share::Input;
 use bb_core::{Category, ExecError, Node, NodePath, Recipe, Value, dsl, registry, search_matches};
 
 use leptos::prelude::*;
@@ -49,86 +50,13 @@ pub enum Drag {
     Move(NodePath),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Input {
-    Text(String),
-    File { name: String, bytes: Vec<u8> },
+/// An input's saved form for localStorage; `None` when it's too big to keep.
+fn input_to_saved(input: &Input) -> Option<String> {
+    (input.size() <= MAX_SAVED_INPUT).then(|| input.to_json().to_string())
 }
 
-impl Input {
-    fn to_value(&self) -> Value {
-        match self {
-            Input::Text(s) => Value::Text(s.clone()),
-            Input::File { bytes, .. } => Value::Bytes(bytes.clone()),
-        }
-    }
-
-    /// JSON form, for localStorage and share links: `{"text": ...}` or
-    /// `{"file": name, "latin1": ...}` (one char per byte, so any bytes
-    /// survive as JSON).
-    pub fn to_json(&self) -> serde_json::Value {
-        match self {
-            Input::Text(s) => serde_json::json!({ "text": s }),
-            Input::File { name, bytes } => {
-                serde_json::json!({ "file": name, "latin1": bytes.iter().map(|&b| b as char).collect::<String>() })
-            }
-        }
-    }
-
-    pub fn from_json(j: &serde_json::Value) -> Option<Input> {
-        if let Some(t) = j.get("text").and_then(|t| t.as_str()) {
-            return Some(Input::Text(t.to_string()));
-        }
-        let name = j.get("file")?.as_str()?.to_string();
-        let bytes = j.get("latin1")?.as_str()?.chars().map(|c| u8::try_from(c).ok()).collect::<Option<_>>()?;
-        Some(Input::File { name, bytes })
-    }
-
-    pub fn size(&self) -> usize {
-        self.bytes().len()
-    }
-
-    fn bytes(&self) -> &[u8] {
-        match self {
-            Input::Text(s) => s.as_bytes(),
-            Input::File { bytes, .. } => bytes,
-        }
-    }
-
-    /// Saved form for localStorage; `None` when the input is too big to keep.
-    fn to_saved(&self) -> Option<String> {
-        (self.size() <= MAX_SAVED_INPUT).then(|| self.to_json().to_string())
-    }
-
-    fn from_saved(s: &str) -> Option<Input> {
-        Input::from_json(&serde_json::from_str(s).ok()?)
-    }
-
-    pub fn name(&self) -> String {
-        match self {
-            Input::Text(_) => "input".into(),
-            Input::File { name, .. } => name.clone(),
-        }
-    }
-
-    /// Lines as `bytebaker run --lines` would read them.
-    fn records(&self) -> Vec<Value> {
-        let bytes = self.bytes();
-        let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-        if bytes.is_empty() {
-            return vec![];
-        }
-        bytes
-            .split(|&b| b == b'\n')
-            .map(|l| {
-                let l = l.strip_suffix(b"\r").unwrap_or(l);
-                match std::str::from_utf8(l) {
-                    Ok(s) => Value::Text(s.to_string()),
-                    Err(_) => Value::Bytes(l.to_vec()),
-                }
-            })
-            .collect()
-    }
+fn input_from_saved(s: &str) -> Option<Input> {
+    Input::from_json(&serde_json::from_str(s).ok()?)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -397,11 +325,11 @@ fn startup() -> Startup {
     let printed = dsl::print(&recipe);
     let own =
         !hash.shared && util::session_get(TAB_RECIPE_KEY).is_some_and(|mine| hash.recipe.is_none() || mine == printed);
-    let tab_input = own.then(|| util::session_get(TAB_INPUT_KEY).and_then(|s| Input::from_saved(&s))).flatten();
+    let tab_input = own.then(|| util::session_get(TAB_INPUT_KEY).and_then(|s| input_from_saved(&s))).flatten();
     let restored = tab_input.is_some();
     let input = tab_input.or(hash.input).unwrap_or_else(|| Input::Text(SAMPLE_INPUT.into()));
     let restore = (!restored)
-        .then(|| util::local_get(INPUT_KEY).and_then(|s| Input::from_saved(&s)))
+        .then(|| util::local_get(INPUT_KEY).and_then(|s| input_from_saved(&s)))
         .flatten()
         .filter(|last| *last != input);
     let allow_net =
@@ -448,7 +376,7 @@ fn App() -> impl IntoView {
 
     // Persist the input for this tab, when it's small enough. A bigger one
     // clears the saved copy, so a reload doesn't bring back an older input.
-    Effect::new(move |_| match st.input.with(Input::to_saved) {
+    Effect::new(move |_| match st.input.with(input_to_saved) {
         Some(saved) => util::session_set(TAB_INPUT_KEY, &saved),
         None => util::session_remove(TAB_INPUT_KEY),
     });
@@ -457,7 +385,7 @@ fn App() -> impl IntoView {
         move || st.input.track(),
         move |_, _, _| {
             st.restore.set(None);
-            match st.input.with_untracked(Input::to_saved) {
+            match st.input.with_untracked(input_to_saved) {
                 Some(saved) => util::local_set(INPUT_KEY, &saved),
                 None => util::local_remove(INPUT_KEY),
             }
@@ -675,15 +603,15 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Input, MAX_SAVED_INPUT};
+    use super::{Input, MAX_SAVED_INPUT, input_from_saved, input_to_saved};
 
     #[test]
     fn saved_input_round_trips() {
         let text = Input::Text("héllo\n\"quoted\"".into());
-        assert_eq!(Input::from_saved(&text.to_saved().unwrap()), Some(text));
+        assert_eq!(input_from_saved(&input_to_saved(&text).unwrap()), Some(text));
         let file = Input::File { name: "x.bin".into(), bytes: (0..=255).collect() };
-        assert_eq!(Input::from_saved(&file.to_saved().unwrap()), Some(file));
-        assert_eq!(Input::Text("a".repeat(MAX_SAVED_INPUT + 1)).to_saved(), None);
-        assert_eq!(Input::from_saved("{\"file\": \"x\", \"latin1\": \"\u{100}\"}"), None);
+        assert_eq!(input_from_saved(&input_to_saved(&file).unwrap()), Some(file));
+        assert_eq!(input_to_saved(&Input::Text("a".repeat(MAX_SAVED_INPUT + 1))), None);
+        assert_eq!(input_from_saved("{\"file\": \"x\", \"latin1\": \"\u{100}\"}"), None);
     }
 }

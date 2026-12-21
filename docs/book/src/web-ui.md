@@ -79,7 +79,8 @@ someone else's server. Once allowed, the tab remembers it; a new tab asks again,
 compressed into it. Tick "include input" to put the input in the link as well
 (up to 1 MiB). Everything is in the link itself, after the `#`, which browsers
 don't send to the server, so nothing is uploaded. Very long links (with a big
-input) may be cut off by some chat apps and mail clients.
+input) may be cut off by some chat apps and mail clients. To make a link from
+a `.bbk` file, use [`bytebaker share`](cli.md#share-links).
 
 Differences from the CLI: the browser applies CORS to `http_*` operations,
 `exec` and the system DNS resolver aren't available, and per-line mode runs

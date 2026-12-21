@@ -92,7 +92,17 @@ pub struct RunArgs {
     pub doh: String,
 }
 
-fn parse_var(s: &str) -> Result<(String, String), String> {
+impl RunArgs {
+    /// `bytebaker run`'s arguments as given by `flags` alone, such as those on
+    /// a recipe's `#!` line.
+    pub fn from_flags(flags: &[String]) -> Result<RunArgs, clap::Error> {
+        use clap::{Args as _, FromArgMatches as _};
+        let cmd = RunArgs::augment_args(clap::Command::new("bytebaker run")).no_binary_name(true);
+        RunArgs::from_arg_matches(&cmd.try_get_matches_from(flags)?)
+    }
+}
+
+pub fn parse_var(s: &str) -> Result<(String, String), String> {
     let (k, v) = s.split_once('=').ok_or("expected NAME=VALUE")?;
     if !dsl::valid_var_name(k) {
         return Err(format!("invalid variable name {k:?}"));

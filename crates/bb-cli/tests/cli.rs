@@ -595,3 +595,40 @@ fn recipes_list_show_and_import() {
     assert_eq!(stdout(&bytebaker_with_recipes(&d, &["run", "@Up it"], b"a\nb\n")), "A\nB\n");
     assert_eq!(stdout(&bytebaker_with_recipes(&d, &["recipes", "--dir"], b"")), format!("{}\n", d.display()));
 }
+
+/// What a printed share link restores.
+fn shared(o: &Output) -> bb_core::share::Shared {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let link = stdout(o);
+    bb_core::share::decode(link.trim_end().split_once("#z=").unwrap().1).unwrap()
+}
+
+#[test]
+fn share_prints_a_link() {
+    use bb_core::share::{Input, Shared};
+    let d = tmpdir();
+    let r = d.join("share.bbk");
+    std::fs::write(&r, "#!/usr/bin/env -S bytebaker run --lines -v b=2\n# var a=1\n# var b=1\nupper|trim\n").unwrap();
+    let r = r.to_str().unwrap();
+    let vars = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+
+    let o = bytebaker(&["share", r], b"");
+    assert!(stdout(&o).starts_with("https://craftwork4498.github.io/byte-baker/app/#z="), "{}", stdout(&o));
+    let want =
+        Shared { recipe: "upper\ntrim\n".into(), per_line: true, vars: vars(&[("a", "1"), ("b", "2")]), input: None };
+    assert_eq!(shared(&o), want);
+
+    let o = bytebaker(&["share", r, "-v", "a=x", "-i", "-", "--url", "http://localhost:8080/#old"], b"h\xc3\xa9\n");
+    assert!(stdout(&o).starts_with("http://localhost:8080/#z="), "{}", stdout(&o));
+    let got = shared(&o);
+    assert_eq!(got.vars, vars(&[("a", "x"), ("b", "2")]));
+    assert_eq!(got.input, Some(Input::Text("h\u{e9}\n".into())));
+
+    let got = shared(&bytebaker(&["share", "-e", "upper", "-i", "-"], b"\xff\x00"));
+    assert_eq!(got.input, Some(Input::File { name: "stdin".into(), bytes: vec![0xff, 0] }));
+    assert!(!got.per_line);
+
+    assert!(!bytebaker(&["share", "-e", "upper", "-i", "-"], &vec![b'a'; (1 << 20) + 1]).status.success());
+    assert!(!bytebaker(&["share", "-e", "nope"], b"").status.success());
+    assert!(!bytebaker(&["share"], b"").status.success());
+}

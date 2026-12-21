@@ -81,6 +81,10 @@ tags, the sitemap and the book's 404 page. Set `SITE_URL` to change them all:
 SITE_URL=https://tools.example.com/byte-baker/ mise run site
 ```
 
+Links printed by `bytebaker share` go to the public app unless you set
+`BYTEBAKER_APP_URL` (e.g. `https://tools.example.com/byte-baker/app/`) where
+it runs.
+
 Then serve `_site/` from that address with any static web server. The sources
 aren't changed, so there is nothing to merge when you update. `http://`, ports
 and an address with no path all work.

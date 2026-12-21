@@ -261,7 +261,6 @@ version = "0.2.4"
 dependencies = [
  "byte-baker-core",
  "console_error_panic_hook",
- "flate2",
  "getrandom 0.4.4",
  "js-sys",
  "leptos",

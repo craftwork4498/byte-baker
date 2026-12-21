@@ -42,6 +42,14 @@ fn resolve_in(dir: &Path, name: &str) -> Result<PathBuf> {
         .with_context(|| format!("no saved recipe {name:?} in {} (see `bytebaker recipes`)", dir.display()))
 }
 
+/// A recipe argument as a path: `@name` is looked up among the saved recipes.
+pub fn resolve(path: &Path) -> Result<PathBuf> {
+    match path.to_str().and_then(|p| p.strip_prefix('@')) {
+        Some(name) => resolve_in(&recipes_dir()?, name),
+        None => Ok(path.to_path_buf()),
+    }
+}
+
 /// Saved recipes in `dir`, sorted by name (case-insensitively).
 fn list_in(dir: &Path) -> Result<Vec<PathBuf>> {
     let entries = match std::fs::read_dir(dir) {

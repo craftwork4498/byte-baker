@@ -33,7 +33,7 @@ checklist, not a spec.
 | path | what |
 |------|------|
 | `crates/bb-core` | `Value`, operation registry and ops (`src/ops/`), recipe AST, DSL, executor, jq |
-| `crates/bb-cli` | the `bytebaker` command (`run`, `check`, `ops`, `build`, `recipes`) |
+| `crates/bb-cli` | the `bytebaker` command (`run`, `check`, `ops`, `build`, `recipes`, `share`) |
 | `crates/bb-macros` | `main!`/`recipe!` proc macros used by `bytebaker build` |
 | `crates/bb-web` | the Leptos (CSR) web app, built with trunk; not published |
 | `docs/DESIGN.md` | architecture, decisions, roadmap, implementation status, known gaps |

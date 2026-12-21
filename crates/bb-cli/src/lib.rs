@@ -19,6 +19,7 @@ mod docs;
 mod embed;
 mod run;
 mod saved;
+mod share;
 
 pub use embed::{Embedded, run_embedded};
 
@@ -71,6 +72,9 @@ pub(crate) enum Cmd {
     /// List saved recipes (run them with `bytebaker run @name`), or import them.
     #[command(after_help = saved::RECIPES_HELP)]
     Recipes(saved::RecipesArgs),
+    /// Print a link that opens a recipe in the web app.
+    #[command(after_help = share::SHARE_HELP)]
+    Share(share::ShareArgs),
 }
 
 const BUILD_HELP: &str = r#"The program takes the same flags as `bytebaker run` (every positional argument is an
@@ -112,6 +116,7 @@ pub fn main() -> ExitCode {
     let res = match cli.cmd {
         Cmd::Run(a) => saved::expand_run(a).and_then(|a| block_on(run::cmd_run(a, None))),
         Cmd::Recipes(a) => saved::cmd_recipes(a),
+        Cmd::Share(a) => share::cmd_share(a),
         Cmd::Check { recipe, fmt, write } => cmd_check(&recipe, fmt, write),
         Cmd::Ops { markdown: Some(dir), .. } => docs::write_markdown(&dir).map(|()| ExitCode::SUCCESS),
         Cmd::Ops { name, json, .. } => cmd_ops(name.as_deref(), json),

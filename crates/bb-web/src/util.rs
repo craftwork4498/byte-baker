@@ -84,7 +84,7 @@ pub fn session_remove(key: &str) {
 }
 
 /// Parsed URL fragment: `#lines=1&var=<name=value>&...&recipe=<dsl>`, as the
-/// address bar keeps it, or a share link's `#z=<data>` (see [`crate::share`]).
+/// address bar keeps it, or a share link's `#z=<data>` (see [`bb_core::share`]).
 #[derive(Default)]
 pub struct HashState {
     /// A share link (`#z=`), rather than the address bar's own form.
@@ -93,7 +93,7 @@ pub struct HashState {
     pub per_line: bool,
     pub vars: Vec<(String, String)>,
     /// Only share links carry the input.
-    pub input: Option<crate::Input>,
+    pub input: Option<bb_core::share::Input>,
 }
 
 pub fn url_hash() -> HashState {
@@ -102,7 +102,7 @@ pub fn url_hash() -> HashState {
     for part in h.trim_start_matches('#').split('&') {
         match part.split_once('=') {
             Some(("z", v)) => {
-                if let Some(s) = crate::share::decode(v) {
+                if let Some(s) = bb_core::share::decode(v) {
                     return HashState {
                         shared: true,
                         recipe: Some(s.recipe),

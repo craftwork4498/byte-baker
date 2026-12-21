@@ -8,6 +8,7 @@ bytebaker check RECIPE [--fmt|-w]    # validate, print or rewrite in canonical f
 bytebaker ops [NAME] [--json]        # list / describe operations
 bytebaker ops --markdown DIR         # write the operation reference used by these docs
 bytebaker recipes [NAME]             # list or print saved recipes; --import to add them
+bytebaker share RECIPE               # print a link that opens the recipe in the web app
 bytebaker build RECIPE               # compile into a standalone program
 ```
 
@@ -118,6 +119,26 @@ bytebaker recipes --import ~/Downloads/byte-baker-recipes.json
 
 `--import` also takes `.bbk` files. It never overwrites a different recipe
 with the same name unless you add `--force`.
+
+## Share links
+
+`bytebaker share` prints a link that opens a recipe in the web app, the same
+link as the app's **Share** button:
+
+```sh
+bytebaker share decode.bbk                    # a file, or @name for a saved recipe
+bytebaker share decode.bbk --input sample.txt # with an input to run it on (up to 1 MiB)
+bytebaker share -le 'where contains("ERROR")' # an inline recipe, one line at a time
+```
+
+The link carries the recipe, per-line mode (from `--lines` or the recipe's
+`#!` line) and variables (`# var` lines, then your `-v`). Comments aren't
+kept. Nothing is uploaded: the data comes after the `#`, which browsers don't
+send to the server. But anyone who has the link can read everything in it,
+including keys written in the recipe.
+
+Links point at the public web app. For a fork or an internal mirror, pass
+`--url https://tools.example.com/app/` or set `BYTEBAKER_APP_URL`.
 
 ## Standalone programs
 
