@@ -56,7 +56,9 @@ built by `mise run site`, which also writes `/sitemap.xml` from the pages
 it finds; `SITE_URL` changes the address the site states, for forks and
 mirrors). The landing page is hand-written HTML with real
 text for search engines; its examples' "Open in the app" links are share
-links built in the browser with `CompressionStream("deflate-raw")`. Pages deploys only from release tags (or by hand, defaulting to the
+links built in the browser with `CompressionStream("deflate-raw")`. Its recipes are highlighted by the book's
+`highlight-bbk.js` on mdbook's highlight.js, which `mise run site` copies
+next to the page (mdbook hashes its asset names). Pages deploys only from release tags (or by hand, defaulting to the
 latest tag). That way the web UI never offers operations the crates.io `bytebaker`
 lacks, and exported recipes always run. CI (`ci.yml`) only builds the site.
 Actions are pinned to commit SHAs (Dependabot updates them), and release/Pages

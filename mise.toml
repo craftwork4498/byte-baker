@@ -43,6 +43,10 @@ run = [
   "cp -r landing/. _site/",
   "cp -r crates/bb-web/dist _site/app",
   "cp -r docs/book/book _site/book",
+  # The landing page highlights its recipes as the book does. mdbook hashes
+  # its asset names, so copy highlight.js out under a fixed one.
+  "set -- _site/book/highlight-????????.js && [ $# -eq 1 ] && [ -f \"$1\" ] && cp \"$1\" _site/highlight.js",
+  "cp docs/book/highlight-bbk.js _site/",
   "touch _site/.nojekyll",
   "bash scripts/site-url.sh _site",
   "bash scripts/sitemap.sh _site",

@@ -91,7 +91,7 @@ bytebaker run -l triage.bbk access.log</code></pre>
       <article class="example" data-lines="1">
         <h3>Triage an access log</h3>
         <p>Keep the requests that didn't succeed and URL-decode them, so injection attempts stand out.</p>
-        <pre class="recipe"><code>where not (fields | get(&quot;7&quot;) | starts_with(&quot;2&quot;))
+        <pre class="recipe"><code class="language-bbk">where not (fields | get(&quot;7&quot;) | starts_with(&quot;2&quot;))
 fields
 format(&quot;{7} {0} {5}&quot;)
 url_decode</code></pre>
@@ -109,7 +109,7 @@ url_decode</code></pre>
       <article class="example">
         <h3>Peel off layers of encoding</h3>
         <p>Magic tries chains of decoders and ranks what comes out. Here: base64, then hex, then gzip.</p>
-        <pre class="recipe"><code>magic</code></pre>
+        <pre class="recipe"><code class="language-bbk">magic</code></pre>
         <script type="text/plain" class="input">MWY4YjA4MDAwMDAwMDAwMDAwMDM0YmNiNDk0Y2FmY2U0OWFjNGMyZDJhOGVjZjRmOGI0ZmNkNGJjZTRmYzljYzRiYWYwNTAwZjhmMTVmZWIxODAwMDAwMA==
 </script>
         <pre class="cli"><code>bytebaker run -e &#x27;magic&#x27; blob.txt</code></pre>
@@ -118,7 +118,7 @@ url_decode</code></pre>
       <article class="example">
         <h3>Read a JWT</h3>
         <p>Split a token into its header and payload. <code>jwt_verify</code> checks HMAC, RSA and ECDSA signatures.</p>
-        <pre class="recipe"><code>trim
+        <pre class="recipe"><code class="language-bbk">trim
 jwt_decode</code></pre>
         <script type="text/plain" class="input">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbm4iLCJhZG1pbiI6ZmFsc2UsImV4cCI6MTc5ODc2MTYwMH0.8m1nYcNn0Y9Tqk3iKkYb0B5o8zRZb3l7p6wGq1v2x0E
 </script>
@@ -128,7 +128,7 @@ jwt_decode</code></pre>
       <article class="example">
         <h3>Inspect a certificate</h3>
         <p>Subject, issuer, validity, SANs, key usage and fingerprints from a PEM, DER or a whole CA bundle.</p>
-        <pre class="recipe"><code>x509_parse</code></pre>
+        <pre class="recipe"><code class="language-bbk">x509_parse</code></pre>
         <script type="text/plain" class="input">-----BEGIN CERTIFICATE-----
 MIIC6DCCAdCgAwIBAgIUGv2llWfDT2ggi0ZDLbkqe2QjUtUwDQYJKoZIhvcNAQEL
 BQAwPjELMAkGA1UEBhMCR0IxGDAWBgNVBAoMD0J5dGUgQmFrZXIgVGVzdDEVMBMG
@@ -154,7 +154,7 @@ iiOFgvKQRZmqAbTvvRPAZdxe/15wsmr3n6qfh0kthUrwpnkkBRuxJbc88IlJAH9K
       <article class="example">
         <h3>Count the IPs in a report</h3>
         <p>Pull every IPv4 address out of free text and count each one, like <code>grep -o | sort | uniq -c</code>.</p>
-        <pre class="recipe"><code>regex_extract(r&quot;\b\d{1,3}(?:\.\d{1,3}){3}\b&quot;)
+        <pre class="recipe"><code class="language-bbk">regex_extract(r&quot;\b\d{1,3}(?:\.\d{1,3}){3}\b&quot;)
 frequencies
 map { format(&quot;{count} {value}&quot;) }</code></pre>
         <script type="text/plain" class="input">Beacon to 203.0.113.9:443 seen, then 198.51.100.4 and again 203.0.113.9.
@@ -166,7 +166,7 @@ DNS for evil.example.com from 192.0.2.71
       <article class="example">
         <h3>Turn CSV into JSON Lines</h3>
         <p>Parse CSV with a header row and print one JSON object per row.</p>
-        <pre class="recipe"><code>csv_parse
+        <pre class="recipe"><code class="language-bbk">csv_parse
 map { json_stringify }</code></pre>
         <script type="text/plain" class="input">name,team,score
 Ann,red,42
@@ -199,6 +199,10 @@ Cy,red,51
         <a href="book/">Docs</a></p>
     </footer>
 
+    <!-- Recipe highlighting shared with the book: mise run site copies mdbook's
+         highlight.js and docs/book/highlight-bbk.js next to this page. -->
+    <script src="highlight.js"></script>
+    <script src="highlight-bbk.js"></script>
     <script>
       // "Open in the app" links carry the recipe and its sample input in a
       // share link (#z=: raw deflate, base64url), as the app's Share button does.

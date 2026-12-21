@@ -24,6 +24,13 @@ pre {
   padding: 12px 16px; overflow-x: auto; line-height: 1.5; margin: 12px 0;
 }
 pre .c { color: var(--muted); }
+/* Recipe highlighting, in the book's Tomorrow Night colours (see highlight-bbk.js). */
+.hljs-comment { color: #969896; }
+.hljs-variable, .hljs-attr { color: #cc6666; }
+.hljs-number, .hljs-built_in, .hljs-literal { color: #de935f; }
+.hljs-string { color: #b5bd68; }
+.hljs-keyword { color: #b294bb; }
+.hljs-deletion { color: #c82829; }
 
 .button {
   white-space: nowrap;
