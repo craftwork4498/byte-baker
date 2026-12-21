@@ -39,6 +39,9 @@ env:
   CARGO_TERM_COLOR: always
   # Smaller downloads; local release builds keep their symbols.
   CARGO_PROFILE_RELEASE_STRIP: symbols
+  # Where `bytebaker share` links go. Unset here (the project's own site);
+  # forks can set a repository variable.
+  SITE_URL: ${{ vars.SITE_URL }}
 
 jobs:
   build:

@@ -56,6 +56,11 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   favourites are listed first. Each recipe can be renamed, copied,
   downloaded as a `.bbk` script or deleted. The tab says whether the current
   recipe is saved, and loading asks before replacing an unsaved one.
+  Tick **save the input as its example** to keep the input with the recipe;
+  it's then in `.bbk` downloads (as an [`# input:` line](cli.md#share-links))
+  and exports too, so don't tick it for private data. Loading a recipe brings
+  its example along only if the input is empty, the sample or another
+  recipe's example; **Use example** always does.
   **Export all** downloads the library as one JSON file; **Import…** takes
   that file or `.bbk` scripts, so you can move a library between browsers.
   Imported recipes never overwrite yours: one with a taken name is added as

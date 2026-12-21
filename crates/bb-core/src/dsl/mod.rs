@@ -2,14 +2,14 @@
 //!
 //! See `docs/DESIGN.md` for the grammar.
 
-mod expect;
+mod header;
 mod lex;
 mod parse;
 mod print;
 
 use std::fmt;
 
-pub use expect::{Expectation, expectations};
+pub use header::{Expectation, expectations, header_input};
 pub use parse::KEYWORDS;
 pub use print::literal;
 
@@ -67,12 +67,16 @@ pub fn valid_var_name(name: &str) -> bool {
 }
 
 /// A runnable `.bbk` script: a shebang (with `--lines` for per-line
-/// recipes), a `# var` line per variable, then the recipe text.
-pub fn script(recipe: &str, per_line: bool, vars: &[(String, String)]) -> String {
+/// recipes), a `# var` line per variable, an `# input:` line for an example
+/// input, then the recipe text.
+pub fn script(recipe: &str, per_line: bool, vars: &[(String, String)], input: Option<&str>) -> String {
     let lines = if per_line { " --lines" } else { "" };
     let mut out = format!("#!/usr/bin/env -S bytebaker run{lines}\n");
     for (k, v) in vars {
         out.push_str(&format!("# var {k}={v}\n"));
+    }
+    if let Some(i) = input {
+        out.push_str(&format!("# input: {}\n", header::header_text(i)));
     }
     out.push_str(recipe);
     out
@@ -406,7 +410,7 @@ try { json_parse }
     #[test]
     fn scripts() {
         let vars = vec![("host".to_string(), "a b".to_string()), ("n".to_string(), "=1".to_string())];
-        let s = script("upper\n", true, &vars);
+        let s = script("upper\n", true, &vars, None);
         assert_eq!(s, "#!/usr/bin/env -S bytebaker run --lines\n# var host=a b\n# var n==1\nupper\n");
         assert_eq!(shebang_args(&s), ["--lines"]);
         assert_eq!(header_vars(&s), vars);

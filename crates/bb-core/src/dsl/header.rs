@@ -1,4 +1,5 @@
-//! Recipe tests: `# expect: INPUT => OUTPUT` lines in the leading comment block.
+//! Example inputs (`# input: TEXT`) and recipe tests (`# expect: INPUT =>
+//! OUTPUT`) in the leading comment block.
 
 use super::lex::{Tok, lex};
 use super::{Diagnostic, literal};
@@ -35,6 +36,35 @@ pub fn expectations(src: &str) -> Result<Vec<Expectation>, Diagnostic> {
         out.push(Expectation { line: i + 1, input, output });
     }
     Ok(out)
+}
+
+/// The example input in a recipe's leading comment block: an `# input: TEXT`
+/// line, with TEXT written as in [`expectations`].
+pub fn header_input(src: &str) -> Result<Option<String>, Diagnostic> {
+    let mut found = None;
+    for (i, l) in src.lines().take_while(|l| l.starts_with('#')).enumerate() {
+        let Some(rest) = l.strip_prefix("# input:") else { continue };
+        let err = |message: &str| Diagnostic { line: i + 1, col: 1, message: message.into() };
+        if found.is_some() {
+            return Err(err("a recipe can have only one `# input:` line; use \\n in a quoted string for more lines"));
+        }
+        let text = rest.trim();
+        found = Some(if starts_quoted(text) {
+            string_literal(text).ok_or_else(|| {
+                err("the example input starts like a string literal but isn't one; put all of it in quotes")
+            })?
+        } else {
+            text.to_string()
+        });
+    }
+    Ok(found)
+}
+
+/// Text as [`header_input`] and [`expectations`] read it back: as it stands
+/// if that's unambiguous, or a string literal. Always one line.
+pub(super) fn header_text(s: &str) -> String {
+    let plain = !s.is_empty() && s.trim() == s && !s.chars().any(char::is_control) && !starts_quoted(s);
+    if plain { s.to_string() } else { literal(&Value::Text(s.into())) }
 }
 
 fn split(rest: &str) -> Result<(String, Option<String>), String> {
@@ -106,6 +136,32 @@ mod tests {
         ok("# expect: a =>", "a", None);
         ok(r#"# expect: a => """#, "a", Some(""));
         ok("# expect: => A", "", Some("A"));
+    }
+
+    #[test]
+    fn example_inputs_round_trip() {
+        for s in [
+            "a",
+            "a b",
+            "",
+            " a",
+            "a\n",
+            "a\nb\r\n",
+            "\"q\"",
+            "r\"x\"\n\\",
+            "{\"a\": \"b\"}",
+            "# x",
+            "\u{85}é\0",
+            "a => b",
+        ] {
+            let script = super::super::script("upper\n", true, &[("k".into(), "v".into())], Some(s));
+            assert_eq!(script.lines().count(), 4, "{script}");
+            assert_eq!(header_input(&script), Ok(Some(s.to_string())), "{script}");
+            assert_eq!(super::super::header_vars(&script).len(), 1);
+        }
+        assert_eq!(header_input("# about\nupper\n# input: late\n"), Ok(None));
+        assert_eq!(header_input("# input: a\n# input: b\nupper\n").unwrap_err().line, 2);
+        assert!(header_input("# input: \"a\" b\nupper\n").is_err());
     }
 
     #[test]

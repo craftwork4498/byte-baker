@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bytebaker run
 # Indicators in a report or log, plain or defanged: bytebaker run examples/iocs.bbk report.txt
+# input: "Beacon to hxxps://login[.]example[.]com/gate.php from 10[.]0[.]0[.]5\nMail from billing@example.net, SHA-1 da39a3ee5e6b4b0d3255bfef95601890afd80709"
 # expect: beacon to hxxp://bad[.]example[.]com/x from 10[.]0[.]0[.]5 => "{\n  \"domain\": [\n    \"bad.example.com\"\n  ],\n  \"ipv4\": [\n    \"10.0.0.5\"\n  ],\n  \"url\": [\n    \"http://bad.example.com/x\"\n  ]\n}"
 try { gunzip }
 decode_text(lossy=true)

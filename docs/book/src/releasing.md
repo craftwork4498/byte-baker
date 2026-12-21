@@ -81,9 +81,17 @@ tags, the sitemap and the book's 404 page. Set `SITE_URL` to change them all:
 SITE_URL=https://tools.example.com/byte-baker/ mise run site
 ```
 
-Links printed by `bytebaker share` go to the public app unless you set
-`BYTEBAKER_APP_URL` (e.g. `https://tools.example.com/byte-baker/app/`) where
-it runs.
+`SITE_URL` also sets where links from `bytebaker share` go, if it's set when
+`bytebaker` is built:
+
+```sh
+SITE_URL=https://tools.example.com/byte-baker/ cargo install --path crates/bb-cli
+```
+
+The app is expected at `app/` under it. `--url` and `BYTEBAKER_APP_URL` (the
+app's full address) still override it at run time. For the binaries a fork
+releases, add a repository variable called `SITE_URL` (Settings → Secrets and
+variables → Actions → Variables).
 
 Then serve `_site/` from that address with any static web server. The sources
 aren't changed, so there is nothing to merge when you update. `http://`, ports

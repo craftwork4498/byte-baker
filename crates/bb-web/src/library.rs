@@ -4,10 +4,14 @@
 
 use bb_core::dsl;
 use bb_core::library::{Library, Saved};
+use bb_core::share::Input;
 use leptos::prelude::*;
 
 use crate::{St, Tab, util, vars};
 
+/// Bigger inputs aren't kept as examples: the library shares localStorage's
+/// few MB with everything else.
+const MAX_EXAMPLE: usize = 64 << 10;
 const LIBRARY_KEY: &str = "byte-baker.library";
 
 fn load() -> Library {
@@ -51,6 +55,11 @@ pub fn LibraryPane(st: St) -> impl IntoView {
         lib.with_untracked(|l| l.find_content(&r, p, &v).map(|s| s.name.clone())).unwrap_or_default()
     });
     let message = RwSignal::new(None::<(bool, String)>);
+    // Never on by default: the input may be private, and `.bbk` downloads
+    // and exports include it.
+    let with_input = RwSignal::new(false);
+    let can_keep_input =
+        Memo::new(move |_| st.input.with(|i| matches!(i, Input::Text(t) if !t.is_empty() && t.len() <= MAX_EXAMPLE)));
 
     // Re-read storage before each change, so two open tabs don't undo each other.
     let change = move |f: &mut dyn FnMut(&mut Library) -> Result<String, String>| {
@@ -74,12 +83,17 @@ pub fn LibraryPane(st: St) -> impl IntoView {
 
     let save = move || {
         let n = name.get_untracked();
+        let example = match st.input.get_untracked() {
+            Input::Text(t) if with_input.get_untracked() && can_keep_input.get_untracked() => Some(t),
+            _ => None,
+        };
         change(&mut |l: &mut Library| {
             let replaced = l.save(
                 &n,
                 &st.recipe.get_untracked(),
                 st.per_line.get_untracked(),
                 st.vars.with_untracked(vars::Vars::pairs),
+                example.clone(),
                 now(),
             )?;
             let n = n.trim();
@@ -99,6 +113,20 @@ pub fn LibraryPane(st: St) -> impl IntoView {
         st.recipe.set(recipe);
         st.per_line.set(s.per_line);
         st.vars.set(vars::Vars::from_pairs(s.vars.clone()));
+        // Bring the example input too, unless that would replace the user's own.
+        if let Some(example) = &s.input {
+            let replaceable = st.input.with_untracked(|i| match i {
+                Input::Text(t) => {
+                    t.is_empty()
+                        || t == crate::SAMPLE_INPUT
+                        || lib.with_untracked(|l| l.items.iter().any(|s| s.input.as_ref() == Some(t)))
+                }
+                Input::File { .. } => false,
+            });
+            if replaceable {
+                st.input.set(Input::Text(example.clone()));
+            }
+        }
         name.set(s.name.clone());
         message.set(None);
         st.tab.set(Tab::Recipe);
@@ -134,6 +162,7 @@ pub fn LibraryPane(st: St) -> impl IntoView {
         let (n1, n2, n3, n4) = (n.clone(), n.clone(), n.clone(), n.clone());
         let s_load = s.clone();
         let s_dl = s.clone();
+        let example = s.input.clone();
         let load_title = match format_date(s.updated) {
             d if d.is_empty() => "Load this recipe".to_string(),
             d => format!("Load this recipe (saved {d})"),
@@ -155,6 +184,10 @@ pub fn LibraryPane(st: St) -> impl IntoView {
                     <div class="saved-sum">{s.summary()}</div>
                 </div>
                 <div class="saved-actions">
+                    {example.map(|e| view! {
+                        <button class="subtle" title="Replace the input with this recipe's example"
+                            on:click=move |_| st.input.set(Input::Text(e.clone()))>"Use example"</button>
+                    })}
                     <button class="subtle" title="Rename" on:click=move |_| {
                         if let Some(new) = prompt("Rename recipe", &n2) {
                             let old = n2.clone();
@@ -186,6 +219,11 @@ pub fn LibraryPane(st: St) -> impl IntoView {
                     {move || if lib.with(|l| l.get(name.with(|n| n.trim().to_string()).as_str()).is_some()) { "Update" } else { "Save" }}
                 </button>
             </div>
+            <label class="hint" title=move || if can_keep_input.get() { "Keep the input with the recipe, in .bbk downloads and exports too" } else { "Only text inputs up to 64 KiB can be kept" }>
+                <input type="checkbox" prop:checked=move || with_input.get() prop:disabled=move || !can_keep_input.get()
+                    on:change=move |ev| with_input.set(event_target_checked(&ev)) />
+                " save the input as its example"
+            </label>
             <p class="hint">
                 {move || match current_match.get() {
                     Some(n) => format!("The current recipe is saved as \u{201c}{n}\u{201d}."),

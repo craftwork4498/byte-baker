@@ -172,14 +172,29 @@ bytebaker share decode.bbk --input sample.txt # with an input to run it on (up t
 bytebaker share -le 'where contains("ERROR")' # an inline recipe, one line at a time
 ```
 
+To give a recipe an example input, write it at the top as `# input: TEXT`.
+`share` puts it in the link, so whoever opens it sees the recipe at work:
+
+```bbk
+# input: "aGk=\naGV5"
+# expect: aGk= => HI
+```
+
+TEXT is written as in `# expect:` lines: as it stands, or as a string in
+quotes for line breaks and outer spaces. `bytebaker run` ignores the line.
+`--input` uses another input, and `--no-input` leaves it out. Inputs of
+`# expect:` tests aren't shared unless you add `--example`, which uses the
+first one when there is no `# input:` line.
+
 The link carries the recipe, per-line mode (from `--lines` or the recipe's
 `#!` line) and variables (`# var` lines, then your `-v`). Comments aren't
 kept. Nothing is uploaded: the data comes after the `#`, which browsers don't
 send to the server. But anyone who has the link can read everything in it,
-including keys written in the recipe.
+including the input and any keys written in the recipe.
 
 Links point at the public web app. For a fork or an internal mirror, pass
-`--url https://tools.example.com/app/` or set `BYTEBAKER_APP_URL`.
+`--url https://tools.example.com/app/` or set `BYTEBAKER_APP_URL`. You can also
+[build `bytebaker`](releasing.md#forks-and-mirrors) with another default.
 
 ## Standalone programs
 

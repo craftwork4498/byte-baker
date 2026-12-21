@@ -20,6 +20,8 @@ pub struct Saved {
     pub recipe: String,
     pub per_line: bool,
     pub vars: Vec<(String, String)>,
+    /// An example input to try it on.
+    pub input: Option<String>,
     pub favourite: bool,
     /// Milliseconds since the Unix epoch.
     pub updated: f64,
@@ -27,14 +29,18 @@ pub struct Saved {
 
 impl Saved {
     pub fn to_json(&self) -> Json {
-        json!({
+        let mut j = json!({
             "name": self.name,
             "recipe": self.recipe,
             "per_line": self.per_line,
             "vars": self.vars,
             "favourite": self.favourite,
             "updated": self.updated,
-        })
+        });
+        if let Some(i) = &self.input {
+            j["input"] = i.as_str().into();
+        }
+        j
     }
 
     /// One bundle entry. Fails, saying why, without a usable name or a
@@ -56,6 +62,7 @@ impl Saved {
             recipe,
             per_line: v.get("per_line").and_then(Json::as_bool).unwrap_or(false),
             vars,
+            input: v.get("input").and_then(Json::as_str).map(Into::into),
             favourite: v.get("favourite").and_then(Json::as_bool).unwrap_or(false),
             updated: v.get("updated").and_then(Json::as_f64).unwrap_or(0.0),
         })
@@ -63,7 +70,8 @@ impl Saved {
 
     /// A `.bbk` script as a saved recipe, named after the file. The
     /// shebang's `--lines` (or `-l`) sets per-line mode and `# var` header
-    /// lines give the variables. Errors start with the file name.
+    /// lines give the variables. An `# input:` line that can't be read is
+    /// ignored, as it may be an ordinary comment. Errors start with the file name.
     pub fn from_script(file_name: &str, text: &str, now: f64) -> Result<Saved, String> {
         let recipe = dsl::parse(text).map_err(|e| format!("{file_name}: {e}"))?;
         let per_line = dsl::shebang_args(text).iter().any(|a| a == "--lines" || a == "-l");
@@ -73,12 +81,14 @@ impl Saved {
             recipe: dsl::print(&recipe),
             per_line,
             vars: dsl::header_vars(text),
+            input: dsl::header_input(text).unwrap_or_default(),
             favourite: false,
             updated: now,
         })
     }
 
-    /// The same recipe, settings and variables (name, favourite and time aside).
+    /// The same recipe, settings and variables (name, example input,
+    /// favourite and time aside).
     pub fn same_content(&self, recipe: &str, per_line: bool, vars: &[(String, String)]) -> bool {
         self.recipe == recipe && self.per_line == per_line && self.vars == vars
     }
@@ -89,9 +99,9 @@ impl Saved {
     }
 
     /// The recipe as a runnable `.bbk` script: a shebang (with `--lines`
-    /// in per-line mode), `# var` lines, then the recipe.
+    /// in per-line mode), `# var` lines and any `# input:` line, then the recipe.
     pub fn script(&self) -> String {
-        dsl::script(&self.recipe, self.per_line, &self.vars)
+        dsl::script(&self.recipe, self.per_line, &self.vars, self.input.as_deref())
     }
 
     /// The file name for [`Saved::script`]: the name made filename-safe,
@@ -188,22 +198,24 @@ impl Library {
     }
 
     /// Save under `name`, replacing a recipe of that name (keeping its
-    /// favourite mark). Returns whether one was replaced.
+    /// favourite mark, and its example input unless there's a new one). Returns whether one was replaced.
     pub fn save(
         &mut self,
         name: &str,
         recipe: &Recipe,
         per_line: bool,
         vars: Vec<(String, String)>,
+        input: Option<String>,
         now: f64,
     ) -> Result<bool, String> {
         let name = clean_name(name)?;
         let recipe = dsl::print(recipe);
         if let Some(s) = self.get_mut(&name) {
-            *s = Saved { name, recipe, per_line, vars, favourite: s.favourite, updated: now };
+            let input = input.or_else(|| s.input.take());
+            *s = Saved { name, recipe, per_line, vars, input, favourite: s.favourite, updated: now };
             return Ok(true);
         }
-        self.items.push(Saved { name, recipe, per_line, vars, favourite: false, updated: now });
+        self.items.push(Saved { name, recipe, per_line, vars, input, favourite: false, updated: now });
         Ok(false)
     }
 
@@ -261,7 +273,7 @@ impl Library {
     /// whether it was added.
     pub fn add(&mut self, mut saved: Saved) -> bool {
         if let Some(have) = self.get(&saved.name) {
-            if have.same_content(&saved.recipe, saved.per_line, &saved.vars) {
+            if have.same_content(&saved.recipe, saved.per_line, &saved.vars) && have.input == saved.input {
                 return false;
             }
             saved.name = self.unique_name(&saved.name);
@@ -293,7 +305,7 @@ mod tests {
     fn lib_with(names: &[&str]) -> Library {
         let mut l = Library::default();
         for n in names {
-            l.save(n, &recipe("trim"), false, vec![], 1.0).unwrap();
+            l.save(n, &recipe("trim"), false, vec![], None, 1.0).unwrap();
         }
         l
     }
@@ -301,17 +313,20 @@ mod tests {
     #[test]
     fn save_and_update_by_name() {
         let mut l = Library::default();
-        assert_eq!(l.save("  dec  ", &recipe("from_base64"), true, vec![("k".into(), "v".into())], 1.0), Ok(false));
+        assert_eq!(
+            l.save("  dec  ", &recipe("from_base64"), true, vec![("k".into(), "v".into())], None, 1.0),
+            Ok(false)
+        );
         let s = l.get("dec").unwrap();
         assert_eq!(s.recipe, "from_base64\n");
         assert!(s.per_line);
         l.toggle_favourite("dec");
-        assert_eq!(l.save("dec", &recipe("from_hex"), false, vec![], 2.0), Ok(true));
+        assert_eq!(l.save("dec", &recipe("from_hex"), false, vec![], None, 2.0), Ok(true));
         let s = l.get("dec").unwrap();
         assert_eq!((s.recipe.as_str(), s.per_line, s.favourite, s.updated), ("from_hex\n", false, true, 2.0));
         assert_eq!(l.items.len(), 1);
-        assert!(l.save("   ", &recipe("trim"), false, vec![], 3.0).is_err());
-        assert!(l.save(&"x".repeat(101), &recipe("trim"), false, vec![], 3.0).is_err());
+        assert!(l.save("   ", &recipe("trim"), false, vec![], None, 3.0).is_err());
+        assert!(l.save(&"x".repeat(101), &recipe("trim"), false, vec![], None, 3.0).is_err());
     }
 
     #[test]
@@ -341,7 +356,7 @@ mod tests {
     #[test]
     fn json_round_trips_and_skips_bad_entries() {
         let mut l = lib_with(&["one"]);
-        l.save("two", &recipe("if is_utf8 { upper } else { to_hex }"), true, vec![("n".into(), "1".into())], 7.0)
+        l.save("two", &recipe("if is_utf8 { upper } else { to_hex }"), true, vec![("n".into(), "1".into())], None, 7.0)
             .unwrap();
         l.toggle_favourite("two");
         assert_eq!(Library::from_json(&l.to_json()), Some(l.clone()));
@@ -358,7 +373,7 @@ mod tests {
     #[test]
     fn import_merges_bundles() {
         let mut theirs = lib_with(&["shared", "new"]);
-        theirs.save("clash", &recipe("upper"), false, vec![], 1.0).unwrap();
+        theirs.save("clash", &recipe("upper"), false, vec![], None, 1.0).unwrap();
         let mut mine = lib_with(&["shared", "clash"]);
         assert_eq!(mine.import("x.json", &theirs.to_json(), 9.0), Ok(2));
         let names: Vec<&str> = mine.sorted().iter().map(|s| s.name.as_str()).collect();
@@ -372,7 +387,7 @@ mod tests {
     #[test]
     fn scripts_export_and_import() {
         let mut l = Library::default();
-        l.save("Find errors!", &recipe("upper"), true, vec![("host".into(), "a b".into())], 1.0).unwrap();
+        l.save("Find errors!", &recipe("upper"), true, vec![("host".into(), "a b".into())], None, 1.0).unwrap();
         let s = l.get("Find errors!").unwrap().clone();
         assert_eq!(s.file_name(), "Find-errors.bbk");
         let script = s.script();
@@ -388,10 +403,29 @@ mod tests {
     }
 
     #[test]
+    fn example_inputs_are_kept() {
+        let mut l = Library::default();
+        l.save("a", &recipe("upper"), true, vec![], Some("x\ny".into()), 1.0).unwrap();
+        // Updating without a new example keeps the old one.
+        l.save("a", &recipe("lower"), true, vec![], None, 2.0).unwrap();
+        let s = l.get("a").unwrap().clone();
+        assert_eq!(s.input.as_deref(), Some("x\ny"));
+        assert!(s.script().contains("\n# input: \"x\\ny\"\nlower"), "{}", s.script());
+        assert_eq!(Library::from_json(&l.to_json()), Some(l.clone()));
+        // The same script again adds nothing; another example is a different recipe.
+        assert_eq!(l.import("a.bbk", &s.script(), 3.0), Ok(0));
+        assert_eq!(l.import("a.bbk", &s.script().replace("x\\ny", "z"), 3.0), Ok(1));
+        assert_eq!(l.get("a (2)").unwrap().input.as_deref(), Some("z"));
+        // A comment that only looks like an example doesn't stop an import.
+        assert_eq!(l.import("c.bbk", "# input: \"names\" or ids\nupper\n", 3.0), Ok(1));
+        assert_eq!(l.get("c").unwrap().input, None);
+    }
+
+    #[test]
     fn summary_and_matching() {
         let mut l = Library::default();
         let src = "# comment\ntrim\nif is_utf8 {\n  upper\n} else {\n  to_hex\n}\n";
-        l.save("s", &recipe(src), false, vec![], 1.0).unwrap();
+        l.save("s", &recipe(src), false, vec![], None, 1.0).unwrap();
         let s = l.get("s").unwrap();
         assert!(s.summary().starts_with("trim | if is_utf8 { | upper"), "{}", s.summary());
         let printed = dsl::print(&recipe(src));

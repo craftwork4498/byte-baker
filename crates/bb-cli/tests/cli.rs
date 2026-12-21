@@ -4,6 +4,7 @@ use std::process::{Command, Output, Stdio};
 fn bytebaker(args: &[&str], stdin: &[u8]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_bytebaker"))
         .args(args)
+        .env_remove("BYTEBAKER_APP_URL")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -620,7 +621,8 @@ fn share_prints_a_link() {
     let vars = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
 
     let o = bytebaker(&["share", r], b"");
-    assert!(stdout(&o).starts_with("https://craftwork4498.github.io/byte-baker/app/#z="), "{}", stdout(&o));
+    // The site depends on SITE_URL when this was built.
+    assert!(stdout(&o).contains("/app/#z="), "{}", stdout(&o));
     let want =
         Shared { recipe: "upper\ntrim\n".into(), per_line: true, vars: vars(&[("a", "1"), ("b", "2")]), input: None };
     assert_eq!(shared(&o), want);
@@ -638,6 +640,34 @@ fn share_prints_a_link() {
     assert!(!bytebaker(&["share", "-e", "upper", "-i", "-"], &vec![b'a'; (1 << 20) + 1]).status.success());
     assert!(!bytebaker(&["share", "-e", "nope"], b"").status.success());
     assert!(!bytebaker(&["share"], b"").status.success());
+}
+
+#[test]
+fn share_includes_the_example_input() {
+    use bb_core::share::Input;
+    let d = tmpdir();
+    let write = |name: &str, src: &str| {
+        let f = d.join(name);
+        std::fs::write(&f, src).unwrap();
+        f.to_str().unwrap().to_string()
+    };
+    let text = |s: &str| Some(Input::Text(s.into()));
+    let both = write("both.bbk", "# input: \"a\\nb\"\n# expect: x => X\nupper\n");
+    assert_eq!(shared(&bytebaker(&["share", &both], b"")).input, text("a\nb"));
+    assert_eq!(shared(&bytebaker(&["share", &both, "--example"], b"")).input, text("a\nb"));
+    assert_eq!(shared(&bytebaker(&["share", &both, "--no-input"], b"")).input, None);
+    assert_eq!(shared(&bytebaker(&["share", &both, "-i", "-"], b"mine")).input, text("mine"));
+    // Test inputs only go in when asked for.
+    let tests = write("tests.bbk", "# expect: x => X\nupper\n");
+    assert_eq!(shared(&bytebaker(&["share", &tests], b"")).input, None);
+    assert_eq!(shared(&bytebaker(&["share", &tests, "--example"], b"")).input, text("x"));
+    let none = write("none.bbk", "upper\n");
+    assert!(!bytebaker(&["share", &none, "--example"], b"").status.success());
+    let bad = write("bad.bbk", "# about\n# input: \"a\" b\nupper\n");
+    let o = bytebaker(&["share", &bad], b"");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && err.contains("bad.bbk: 2:1: the example input"), "{err}");
+    assert!(bytebaker(&["share", &bad, "--no-input"], b"").status.success());
 }
 
 /// `check --test` on a recipe with this source: exit code and messages.

@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bytebaker run
 # Decode base64 blobs: pretty-print JSON, show text as-is, hexdump binary.
+# input: eyJ1c2VyIjoiYWRhIiwiaWQiOjd9
 # expect: eyJhIjoxfQ== => "{\n  \"a\": 1\n}"
 # expect: aGVsbG8= => hello
 # expect: /wA= => ff 00

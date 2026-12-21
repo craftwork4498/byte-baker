@@ -10,8 +10,17 @@ use bb_core::{Recipe, dsl};
 
 use crate::run::{RunArgs, parse_var};
 
-/// The public web app, next to the project's home page.
-const APP_URL: &str = concat!(env!("CARGO_PKG_HOMEPAGE"), "app/");
+/// The web app's address when neither --url nor `BYTEBAKER_APP_URL` gives
+/// one: `app/` under `SITE_URL` if that was set when bytebaker was built (as
+/// it is for the site), else under the project's home page.
+fn default_app_url() -> String {
+    app_url(option_env!("SITE_URL"))
+}
+
+fn app_url(site: Option<&str>) -> String {
+    let site = site.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(env!("CARGO_PKG_HOMEPAGE"));
+    format!("{}/app/", site.trim_end_matches('/'))
+}
 
 #[derive(clap::Args)]
 pub struct ShareArgs {
@@ -28,23 +37,33 @@ pub struct ShareArgs {
     #[arg(short, long)]
     lines: bool,
     /// Put this file's contents (`-` for stdin, up to 1 MiB) in the link as the input.
+    /// The default is the recipe's `# input:` line, if it has one.
     #[arg(short, long, value_name = "FILE")]
     input: Option<PathBuf>,
+    /// Without an `# input:` line, use the input of the recipe's first `# expect:` test.
+    #[arg(long, conflicts_with = "input")]
+    example: bool,
+    /// Leave out the recipe's `# input:` line.
+    #[arg(long, conflicts_with_all = ["input", "example"])]
+    no_input: bool,
     /// The web app's address, for a fork or mirror.
-    #[arg(long, value_name = "URL", env = "BYTEBAKER_APP_URL", default_value = APP_URL)]
+    #[arg(long, value_name = "URL", env = "BYTEBAKER_APP_URL", default_value_t = default_app_url())]
     url: String,
 }
 
-pub const SHARE_HELP: &str = r#"The link holds the recipe, its variables and settings, and nothing is uploaded: the
+pub const SHARE_HELP: &str = r##"The link holds the recipe, its variables and settings, and nothing is uploaded: the
 data is after the `#`, which browsers don't send to the server. Anyone with the link
-can read all of it, including keys written in the recipe and any --input. Comments
-aren't kept.
+can read all of it, including the input and any keys written in the recipe. Comments
+aren't kept, but an example input at the top of the recipe goes in the link:
+
+  # input: some text
+  # input: "line 1\nline 2"
 
 Examples:
   bytebaker share examples/decode.bbk
   bytebaker share @decode --input sample.txt
   bytebaker share -le 'where contains("ERROR")'
-  BYTEBAKER_APP_URL=https://tools.example.com/app/ bytebaker share @decode"#;
+  BYTEBAKER_APP_URL=https://tools.example.com/app/ bytebaker share @decode"##;
 
 pub fn cmd_share(a: ShareArgs) -> Result<ExitCode> {
     let (recipe, src): (Recipe, String) = match (&a.expr, &a.recipe) {
@@ -56,17 +75,42 @@ pub fn cmd_share(a: ShareArgs) -> Result<ExitCode> {
     if flags.slurp || flags.null {
         eprintln!("bytebaker: note: the web app has no --slurp or --null, so this recipe may behave differently there");
     }
+    let input = match &a.input {
+        Some(p) => Some(read_input(p)?),
+        None if a.no_input => None,
+        None => example_input(&src, a.example).with_context(|| match &a.recipe {
+            Some(p) => p.display().to_string(),
+            None => "-e".into(),
+        })?,
+    };
     let shared = Shared {
         recipe: dsl::print(&recipe),
         per_line: a.lines || flags.lines || flags.null,
         vars: merge_vars([dsl::header_vars(&src), flags.vars, a.vars]),
-        input: a.input.as_deref().map(read_input).transpose()?,
+        input,
     };
-    let url = link(&a.url, &shared);
+    // An empty BYTEBAKER_APP_URL counts as unset.
+    let base = if a.url.is_empty() { default_app_url() } else { a.url };
+    let url = link(&base, &shared);
     if url.len() > LONG_LINK {
         eprintln!("bytebaker: note: the link has {} characters; some apps may cut it off", url.len());
     }
     crate::emit(&format!("{url}\n"))
+}
+
+/// The recipe's `# input:` line, or with `from_tests` its first test's input.
+fn example_input(src: &str, from_tests: bool) -> Result<Option<Input>> {
+    let mut text = dsl::header_input(src)?;
+    if text.is_none() && from_tests {
+        text = dsl::expectations(src)?.into_iter().next().map(|t| t.input);
+        if text.is_none() {
+            bail!("no example input: add an `# input:` or `# expect:` line at the top of the recipe");
+        }
+    }
+    if text.as_ref().is_some_and(|t| t.len() > MAX_SHARED_INPUT) {
+        bail!("the example input is over 1 MiB, which can't go in a link (--no-input leaves it out)");
+    }
+    Ok(text.map(Input::Text))
 }
 
 /// Later values win; each name keeps its first position.
@@ -102,4 +146,18 @@ fn read_input(path: &Path) -> Result<Input> {
             Input::File { name, bytes: e.into_bytes() }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_url_sets_the_default() {
+        assert_eq!(app_url(Some("https://tools.example.com/bb")), "https://tools.example.com/bb/app/");
+        assert_eq!(app_url(Some("http://localhost:8080/")), "http://localhost:8080/app/");
+        for unset in [None, Some(""), Some(" ")] {
+            assert_eq!(app_url(unset), "https://craftwork4498.github.io/byte-baker/app/");
+        }
+    }
 }

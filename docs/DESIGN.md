@@ -462,6 +462,16 @@ the stop, like `sed -i q`). The web UI's per-line mode stops the same way.
 Because `#` starts a comment, a recipe with `#!/usr/bin/env -S bytebaker run` as its
 first line can be made executable and run directly: `./decode.bbk *.txt`.
 
+### Example inputs
+
+`# input: TEXT` in the header (`dsl::header_input`) is an input to show the
+recipe with. `bytebaker share` puts it in the link; `run` ignores it. The web
+library keeps one per recipe, only when the user ticks a box: inputs may be
+private, and downloads and exports carry it. Loading a recipe never replaces
+an input the user typed. Test inputs are shared only with `--example`, for
+the same reason. An unreadable `# input:` is an error in `share` but ignored
+on import, where it may be an ordinary comment.
+
 ### Recipe tests (`bytebaker check --test`)
 
 `dsl::expectations` reads the `# expect: INPUT => OUTPUT` lines. An unquoted
@@ -637,7 +647,8 @@ Export writes the whole library as one JSON file. Import takes that file or
 `.bbk` scripts (several at once). An identical entry with the same name is
 skipped and a different one gets a free name ("name (2)"). A `.bbk` file is
 named after its file stem, gets per-line mode from `--lines` in its shebang,
-and gets variables from `# var name=value` header lines, which is how `.bbk`
+and gets variables from `# var name=value` header lines (and an example input
+from an `# input:` line), which is how `.bbk`
 downloads from the library record them. The library logic (entries, the
 bundle JSON, `.bbk` conversion, summaries) is plain Rust in
 `bb_core::library` with unit tests, shared with the CLI's `bytebaker
@@ -826,7 +837,8 @@ feature goes in when it fits that, and in the form that fits it best.
   Workers.
 - ~~`bytebaker share RECIPE`~~ Done: prints the link the Share button would
   (`bb_core::share` holds the format). `--url` or `BYTEBAKER_APP_URL` points
-  it at a mirror.
+  it at a mirror, and `SITE_URL` at build time sets the default. An example
+  input (`# input: TEXT` in the header) goes in the link.
 - Shell completions (`clap_complete`), including `@saved` names.
 - ~~Recipe tests~~ Done: `# expect: INPUT => OUTPUT` header lines checked by
   `bytebaker check --test`. Expecting an error or bytes that aren't text would
