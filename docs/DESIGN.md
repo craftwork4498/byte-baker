@@ -856,15 +856,20 @@ feature goes in when it fits that, and in the form that fits it best.
   `bytebaker check --test`. Expecting an error or bytes that aren't text would
   need more syntax; add it if someone asks.
 - Keep the web app's size in check (see "Known gaps").
-- Lower the per-line cost on one thread. Splitting a file into records costs
-  about 0.3 s per million lines before any op runs (an empty recipe with
-  `-l` on the 95 MB benchmark log), while `grep` finishes the whole grep task
-  in 93 ms. So on one thread bytebaker trails grep, sed and tr on simple
-  jobs (see the Benchmarks page). Ideas, to measure one at a time against
-  the empty-recipe baseline: reuse record buffers instead of allocating a
-  `Value` per line; skip UTF-8 checks for ops that work on bytes; for a
-  leading `where contains(..)`/`matches(..)`, search the whole buffer for the
-  pattern as grep does and only then find the line around a match; render
+- Lower the per-line cost on one thread further. Splitting a file into
+  records costs about 90–130 ms per million lines before any op runs (an
+  empty recipe with `-l` on the 95 MB benchmark log); `grep` finishes the
+  whole grep task in about 80 ms. Done so far: sync plans run on a
+  synchronous interpreter; `where` with a simple predicate (`contains`,
+  `starts_with`, `ends_with`, `equals`, `matches`) tests the value in place,
+  and `contains` uses `memchr`; `fields | get("N")` picks one field without
+  building the list; `format` renders without copying; one record
+  environment is reused per worker. Together these took the grep task from
+  about 430 ms to 170 ms on one thread. Ideas left, to measure one at a time
+  against the empty-recipe baseline: reuse record buffers instead of
+  allocating a `Value` per line; skip UTF-8 checks for ops that work on
+  bytes; for a leading `where contains(..)`/`matches(..)`, search the whole
+  buffer as grep does and only then find the line around a match; render
   output straight into the write buffer.
 
 **Not planned** (no fit with a typed text pipeline, or cost far beyond the
