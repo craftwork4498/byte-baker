@@ -40,7 +40,7 @@ checklist, not a spec.
 | `docs/book` | the user guide (mdbook); `src/ops/` is generated and git-ignored |
 | `examples/` | sample `.bbk` recipes, included in the book and tested |
 | `landing/` | the hand-written landing page |
-| `scripts/` | build helpers (`sitemap.sh`) |
+| `scripts/` | build helpers for the site (`site-url.sh`, `sitemap.sh`) |
 | `bench/` | benchmarks against grep/sed/awk/jq |
 
 ## Commands

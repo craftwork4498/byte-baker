@@ -71,6 +71,31 @@ only read `robots.txt` at the root of a host, which a project site on
 `github.io` doesn't control, so give search engines the sitemap's address
 through their own tools, such as Google Search Console.
 
+### Forks and mirrors
+
+The site works at any address, because links within it are relative. A few
+places do state its address: the landing page's canonical and Open Graph
+tags, the sitemap and the book's 404 page. Set `SITE_URL` to change them all:
+
+```sh
+SITE_URL=https://tools.example.com/byte-baker/ mise run site
+```
+
+Then serve `_site/` from that address with any static web server. The sources
+aren't changed, so there is nothing to merge when you update. `http://`, ports
+and an address with no path all work.
+
+- **A public fork** should set it. Otherwise its pages tell search engines
+  that this project's site is the original. The Pages workflow does it for
+  you, using the address in the repository's Pages settings (including a
+  custom domain).
+- **An internal mirror** can leave it unset: the canonical tag then names the
+  public site, which is right for a copy.
+
+Links to the source code, releases and crates.io still point to this project.
+A fork that publishes its own can change them in `landing/index.html` and
+`docs/book/book.toml`.
+
 The release and Pages jobs don't use build caches, because they produce what
 users download. Every action is pinned to a commit SHA, and Dependabot proposes
 updates a week after each action release.

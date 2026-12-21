@@ -5,7 +5,7 @@ set -euo pipefail
 
 site=${1:?usage: sitemap.sh SITE_DIR}
 base=$(sed -n 's/.*rel="canonical" href="\([^"]*\)".*/\1/p' "$site/index.html")
-[[ $base == https://*/ ]] || { echo "sitemap: no canonical URL in $site/index.html" >&2; exit 1; }
+[[ $base =~ ^https?://.*/$ ]] || { echo "sitemap: no canonical URL in $site/index.html" >&2; exit 1; }
 
 {
   echo '<?xml version="1.0" encoding="UTF-8"?>'

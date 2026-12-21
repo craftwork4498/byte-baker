@@ -45,6 +45,9 @@ jobs:
     name: Build site
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: read # to look up the site's address
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +67,13 @@ jobs:
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           cache: false
+      # So a fork's site names its own address, or its custom domain.
+      - name: Find the site's address
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)
+          echo "SITE_URL=$url" >> "$GITHUB_ENV"
       - run: mise run site
         env:
           # Absolute base URL for the book's 404 page.

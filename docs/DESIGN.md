@@ -53,7 +53,8 @@ creates a GitHub release with binaries for Linux (static musl), macOS and
 Windows (`binaries.yml`), and deploys GitHub Pages (`pages.yml`: the landing
 page from `landing/` at `/`, the web UI at `/app/`, the book at `/book/`,
 built by `mise run site`, which also writes `/sitemap.xml` from the pages
-it finds). The landing page is hand-written HTML with real
+it finds; `SITE_URL` changes the address the site states, for forks and
+mirrors). The landing page is hand-written HTML with real
 text for search engines; its examples' "Open in the app" links are share
 links built in the browser with `CompressionStream("deflate-raw")`. Pages deploys only from release tags (or by hand, defaulting to the
 latest tag). That way the web UI never offers operations the crates.io `bytebaker`
