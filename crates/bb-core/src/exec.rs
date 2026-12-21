@@ -325,6 +325,9 @@ struct POp {
     path: NodePath,
     /// The op's borrowing test, for conditions (see `ops::logic::predicate`).
     pred: Option<crate::ops::logic::Pred>,
+    /// For `fields` followed by `get("N")`: N, so the field can be picked
+    /// without making the others.
+    pick: Option<usize>,
 }
 
 struct PCond {
@@ -416,7 +419,31 @@ fn all_sync(nodes: &[PNode]) -> bool {
 }
 
 fn compile_list(nodes: &[Node], path: &NodePath, uses_vars: &mut bool) -> Result<Vec<PNode>, ExecError> {
-    nodes.iter().enumerate().map(|(i, n)| compile_node(n, path.idx(i), uses_vars)).collect()
+    let mut list: Vec<PNode> =
+        nodes.iter().enumerate().map(|(i, n)| compile_node(n, path.idx(i), uses_vars)).collect::<Result<_, _>>()?;
+    // `fields | get("N")`: mark the pair, so the field can be picked alone.
+    for i in 1..list.len() {
+        let n = match &list[i] {
+            PNode::Op(get) if get.def.name == "get" => get.bound.as_ref().and_then(|a| {
+                a.str("path").parse::<usize>().ok().filter(|_| a.str("path").bytes().all(|b| b.is_ascii_digit()))
+            }),
+            _ => None,
+        };
+        if let (Some(n), PNode::Op(fields)) = (n, &mut list[i - 1])
+            && fields.def.name == "fields"
+            && fields.bound.is_some()
+        {
+            fields.pick = Some(n);
+        }
+    }
+    Ok(list)
+}
+
+/// `fields | get("N")` on `v`, when the field is there. Otherwise (`None`)
+/// the two steps run as usual, and give their usual errors and defaults.
+fn picked_field(op: &POp, v: &Value, env: &Env) -> Option<Value> {
+    let (n, bound, Value::Text(s)) = (op.pick?, op.bound.as_ref()?, v) else { return None };
+    crate::ops::text::nth_field(s, &Args(bound.0.clone(), env.clone()), n).map(Value::Text)
 }
 
 fn compile_cond(c: &Cond, path: NodePath, uses_vars: &mut bool) -> Result<PCond, ExecError> {
@@ -443,7 +470,7 @@ fn compile_call(call: &OpCall, path: NodePath, uses_vars: &mut bool) -> Result<P
         literal.insert("@id".into(), id);
     }
     let vars = call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    Ok(POp { def, bound, literal, vars, path, pred: crate::ops::logic::predicate(def.name) })
+    Ok(POp { def, bound, literal, vars, path, pred: crate::ops::logic::predicate(def.name), pick: None })
 }
 
 fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNode, ExecError> {
@@ -604,6 +631,10 @@ fn cond_start<'a>(cond: &'a PCond, input: &'a Value, env: &Env) -> Result<Result
                 None => (&cond.steps[..], Cow::Borrowed(input)),
             }
         }
+        Some(PNode::Op(op)) if op.pick.is_some() => match picked_field(op, input, env) {
+            Some(field) => (&cond.steps[2..], Cow::Owned(field)),
+            None => (&cond.steps[..], Cow::Borrowed(input)),
+        },
         _ => (&cond.steps[..], Cow::Borrowed(input)),
     };
     if let [PNode::Op(op)] = steps
@@ -622,10 +653,18 @@ fn run_list_sync(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcome
     use futures::FutureExt;
     let now = |f: LocalBoxFuture<'_, Outcome>| f.now_or_never().expect("a synchronous plan doesn't wait");
     let mut cur = input;
-    for node in nodes {
+    let mut nodes = nodes.iter();
+    while let Some(node) = nodes.next() {
         cur = match node {
             PNode::Disabled => cur,
             PNode::Skip => return Ok(None),
+            PNode::Op(op)
+                if op.pick.is_some()
+                    && let Some(field) = picked_field(op, &cur, env) =>
+            {
+                nodes.next(); // the `get`
+                field
+            }
             PNode::Op(op) => match (&op.bound, op.def.run) {
                 (Some(a), Runner::Sync(f)) => {
                     let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
@@ -788,6 +827,14 @@ mod sync_tests {
             "save(\"x\") | length | format(\"{$x}={}\")",
             "where equals(42)",
             "if contains(\"a\") { stop }",
+            "fields | get(\"1\")",
+            "fields | get(\"5\")",
+            "fields | get(\"5\", default=\"none\") | upper",
+            "fields | get(\"-1\")",
+            "fields(delimiter=\"b\") | get(\"0\")",
+            "where (fields | get(\"2\") | equals(\"x\"))",
+            "where (fields | get(\"9\") | equals(\"x\"))",
+            "if (fields | get(\"0\") | contains(\"a\")) { const(\"yes\") }",
         ];
         let inputs = [Value::from("abc"), Value::from("a b x"), Value::from("zz"), Value::from(""), Value::Int(42)];
         for src in recipes {

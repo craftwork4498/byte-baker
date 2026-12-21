@@ -365,11 +365,35 @@ pub(crate) fn template(tpl: &str, v: &Value, env: &crate::exec::Env) -> Result<S
     Ok(out)
 }
 
+/// Field `n` of `s`, split as `fields` would, without making the others;
+/// `None` if there's no such field (or the delimiter is a bad regex).
+pub(crate) fn nth_field(s: &str, a: &Args, n: usize) -> Option<String> {
+    let d = a.str("delimiter");
+    let field = if d.is_empty() {
+        if s.is_ascii() && !s.contains('\x0b') {
+            s.split_ascii_whitespace().nth(n)
+        } else {
+            s.split_whitespace().nth(n)
+        }
+    } else if a.bool("regex") {
+        compile(d).ok()?.split(s).nth(n)
+    } else {
+        s.split(d).nth(n)
+    };
+    field.map(str::to_string)
+}
+
 fn fields(v: Value, a: &Args) -> Result<Value> {
     let s = v.into_text()?;
     let d = a.str("delimiter");
     let parts: Vec<Value> = if d.is_empty() {
-        s.split_whitespace().map(Value::from).collect()
+        // The same split, by bytes. Unicode whitespace in ASCII is the ASCII
+        // set plus vertical tab, which split_ascii_whitespace leaves alone.
+        if s.is_ascii() && !s.contains('\x0b') {
+            s.split_ascii_whitespace().map(Value::from).collect()
+        } else {
+            s.split_whitespace().map(Value::from).collect()
+        }
     } else if a.bool("regex") {
         compile(d)?.split(&s).map(Value::from).collect()
     } else {
@@ -400,6 +424,41 @@ fn remove_whitespace(v: Value, a: &Args) -> Result<Value> {
         c => other && c.is_whitespace(),
     };
     Ok(Value::Text(s.chars().filter(|&c| !drop(c)).collect()))
+}
+
+#[cfg(test)]
+mod fields_tests {
+    use super::super::test_util::op;
+    use crate::Value;
+
+    #[test]
+    fn nth_field_matches_fields() {
+        use crate::{Env, registry};
+        let def = registry().lookup("fields").unwrap();
+        for (d, re) in [("", false), (",", false), (r"\s*;\s*", true), ("::", false)] {
+            let mut given = std::collections::BTreeMap::new();
+            given.insert("delimiter".to_string(), Value::from(d));
+            given.insert("regex".to_string(), Value::Bool(re));
+            let mut args = def.bind(&given).unwrap();
+            args.1 = Env::default();
+            for s in ["a b  c", " x,y,,z ", "p ; q;r", "1::2::", "", "é\u{a0}f g"] {
+                let Value::List(all) = op("fields", s, &[("delimiter", d.into()), ("regex", re.into())]) else {
+                    panic!()
+                };
+                for n in 0..6 {
+                    assert_eq!(super::nth_field(s, &args, n).map(Value::from), all.get(n).cloned(), "{s:?} {d:?} {n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_fast_path_splits_like_unicode() {
+        for s in ["a b", "  a\tb \n c\r\x0c d  ", "a\x0bb", "a\u{a0}b c", "", "   ", "x\u{85}y\u{2003}z"] {
+            let want: Vec<Value> = s.split_whitespace().map(Value::from).collect();
+            assert_eq!(op("fields", s, &[]), Value::List(want), "{s:?}");
+        }
+    }
 }
 
 #[cfg(test)]
