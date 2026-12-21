@@ -327,42 +327,51 @@ fn rot13(v: Value, a: &Args) -> Result<Value> {
 /// Expand placeholders: `{}` is the value, `{key}` / `{0}` / `{a.b}` pick from it,
 /// `{$var}` / `{$var.path}` read variables. `{{` and `}}` escape braces.
 pub(crate) fn template(tpl: &str, v: &Value, env: &crate::exec::Env) -> Result<String> {
-    let mut out = String::new();
-    let mut chars = tpl.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '{' if chars.peek() == Some(&'{') => {
-                chars.next();
-                out.push('{');
-            }
-            '}' if chars.peek() == Some(&'}') => {
-                chars.next();
-                out.push('}');
-            }
-            '{' => {
-                let mut key = String::new();
-                loop {
-                    match chars.next() {
-                        Some('}') => break,
-                        Some(c) => key.push(c),
-                        None => return Err(Error::Arg("unclosed { in template".into())),
-                    }
-                }
-                let picked = if let Some(var) = key.strip_prefix('$') {
-                    let (name, path) = var.split_once('.').unwrap_or((var, ""));
-                    let val = env.get(name).ok_or_else(|| Error::Arg(format!("unknown variable ${name}")))?;
-                    super::data::get_path(&val, path).cloned().unwrap_or(Value::Null)
-                } else if key.is_empty() {
-                    v.clone()
-                } else {
-                    super::data::get_path(v, &key).cloned().unwrap_or(Value::Null)
-                };
-                out.push_str(&picked.into_text()?);
-            }
-            c => out.push(c),
+    let hint = match v {
+        Value::Text(s) => s.len(),
+        _ => 16,
+    };
+    let mut out = String::with_capacity(tpl.len() + hint);
+    let mut rest = tpl;
+    while let Some(i) = rest.find(['{', '}']) {
+        out.push_str(&rest[..i]);
+        let (brace, after) = (rest.as_bytes()[i], &rest[i + 1..]);
+        // `{{` and `}}` are literal braces, and so is a lone `}`.
+        if after.as_bytes().first() == Some(&brace) || brace == b'}' {
+            out.push(brace as char);
+            rest = if after.as_bytes().first() == Some(&brace) { &after[1..] } else { after };
+            continue;
+        }
+        let end = after.find('}').ok_or_else(|| Error::Arg("unclosed { in template".into()))?;
+        let key = &after[..end];
+        rest = &after[end + 1..];
+        if let Some(var) = key.strip_prefix('$') {
+            let (name, path) = var.split_once('.').unwrap_or((var, ""));
+            let val = env.get(name).ok_or_else(|| Error::Arg(format!("unknown variable ${name}")))?;
+            push_text(&mut out, super::data::get_path(&val, path).unwrap_or(&Value::Null))?;
+        } else {
+            push_text(&mut out, super::data::get_path(v, key).unwrap_or(&Value::Null))?;
         }
     }
+    out.push_str(rest);
     Ok(out)
+}
+
+/// Append a value as text, as `into_text` would give it, without copying text.
+fn push_text(out: &mut String, v: &Value) -> Result<()> {
+    match v {
+        Value::Text(s) => out.push_str(s),
+        Value::Bytes(b) => match std::str::from_utf8(b) {
+            Ok(s) => out.push_str(s),
+            Err(_) => out.push_str(&v.clone().into_text()?),
+        },
+        Value::Int(i) => {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{i}");
+        }
+        other => out.push_str(&other.clone().into_text()?),
+    }
+    Ok(())
 }
 
 /// Field `n` of `s`, split as `fields` would, without making the others;
@@ -430,6 +439,97 @@ fn remove_whitespace(v: Value, a: &Args) -> Result<Value> {
 mod fields_tests {
     use super::super::test_util::op;
     use crate::Value;
+
+    /// The template code before it was optimised, to check the new one against.
+    fn template_reference(tpl: &str, v: &Value, env: &crate::exec::Env) -> crate::error::Result<String> {
+        use crate::error::Error;
+        let mut out = String::new();
+        let mut chars = tpl.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '{' if chars.peek() == Some(&'{') => {
+                    chars.next();
+                    out.push('{');
+                }
+                '}' if chars.peek() == Some(&'}') => {
+                    chars.next();
+                    out.push('}');
+                }
+                '{' => {
+                    let mut key = String::new();
+                    loop {
+                        match chars.next() {
+                            Some('}') => break,
+                            Some(c) => key.push(c),
+                            None => return Err(Error::Arg("unclosed { in template".into())),
+                        }
+                    }
+                    let picked = if let Some(var) = key.strip_prefix('$') {
+                        let (name, path) = var.split_once('.').unwrap_or((var, ""));
+                        let val = env.get(name).ok_or_else(|| Error::Arg(format!("unknown variable ${name}")))?;
+                        crate::ops::data::get_path(&val, path).cloned().unwrap_or(Value::Null)
+                    } else if key.is_empty() {
+                        v.clone()
+                    } else {
+                        crate::ops::data::get_path(v, &key).cloned().unwrap_or(Value::Null)
+                    };
+                    out.push_str(&picked.into_text()?);
+                }
+                c => out.push(c),
+            }
+        }
+        Ok(out)
+    }
+
+    #[test]
+    fn template_matches_the_reference() {
+        use crate::{Env, ops::text::template};
+        let env = Env::new([
+            ("n".to_string(), Value::Int(7)),
+            ("m".to_string(), Value::parse_json(r#"{"a": [1, "x"]}"#).unwrap()),
+        ]);
+        let values = [
+            Value::from("hi"),
+            Value::Int(3),
+            Value::Bytes(vec![0xff]),
+            Value::Bytes(b"ok".to_vec()),
+            Value::parse_json(r#"["a", 2, null, {"k": "v"}]"#).unwrap(),
+            Value::parse_json(r#"{"k": "v", "n": 1.5}"#).unwrap(),
+        ];
+        let templates = [
+            "",
+            "plain",
+            "{}",
+            "<{}>",
+            "{{}}",
+            "{{{}}}",
+            "}",
+            "a}b",
+            "{0} {1}",
+            "{3.k}",
+            "{k}-{n}",
+            "{$n}",
+            "{$m.a.1}",
+            "{$missing}",
+            "{unclosed",
+            "{ x }",
+            "é{}ü",
+            "{}{}{}",
+            "{{",
+            "}}",
+            "{{x}",
+            "{x}}",
+            "{$n.0}",
+        ];
+        for t in templates {
+            for v in &values {
+                let want = template_reference(t, v, &env);
+                let got = template(t, v, &env);
+                assert_eq!(got.as_ref().ok(), want.as_ref().ok(), "{t:?} on {v:?}");
+                assert_eq!(got.is_err(), want.is_err(), "{t:?} on {v:?}");
+            }
+        }
+    }
 
     #[test]
     fn nth_field_matches_fields() {

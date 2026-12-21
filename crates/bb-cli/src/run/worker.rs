@@ -27,6 +27,8 @@ pub(super) struct Worker {
     /// Display names of the inputs, by index (`$file`).
     pub(super) files: Vec<Rc<str>>,
     pub(super) render: Render,
+    /// The last record's environment, reused when the record didn't keep it.
+    env_cache: std::cell::RefCell<Option<Env>>,
 }
 
 impl Worker {
@@ -42,12 +44,20 @@ impl Worker {
             .then(|| Rc::new(vars.iter().map(|(k, v)| (k.clone(), Value::Text(v.clone()))).collect()));
         let shared_env = (!plan.uses_vars()).then(|| Env::with_state(&state));
         let files = files.iter().map(|f| Rc::from(f.as_str())).collect();
-        Worker { plan, ctx, globals, shared_env, state, files, render }
+        Worker { plan, ctx, globals, shared_env, state, files, render, env_cache: Default::default() }
     }
 
     fn record_env(&self, item: &Item) -> Env {
         let meta = RecordMeta { file: self.files[item.file_idx].clone(), line: item.line, index: item.index };
-        Env::for_record(meta, self.globals.clone(), &self.state)
+        let mut cache = self.env_cache.borrow_mut();
+        if let Some(env) = cache.as_mut()
+            && env.reuse_for(meta.clone())
+        {
+            return env.clone();
+        }
+        let env = Env::for_record(meta, self.globals.clone(), &self.state);
+        *cache = Some(env.clone());
+        env
     }
 
     pub(super) async fn run(&self, item: Item) -> Rendered {

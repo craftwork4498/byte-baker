@@ -179,6 +179,19 @@ impl Env {
         }))
     }
 
+    /// Make this the environment of another record, as
+    /// [`Env::for_record`] would, without allocating. Only works when nothing
+    /// else holds this environment (the last record is finished with it);
+    /// returns whether it did.
+    pub fn reuse_for(&mut self, meta: RecordMeta) -> bool {
+        let Some(inner) = Rc::get_mut(&mut self.0) else { return false };
+        let Some(stop) = Rc::get_mut(&mut inner.stop) else { return false };
+        stop.set(false);
+        inner.vars.get_mut().clear();
+        inner.meta = Some(meta);
+        true
+    }
+
     /// The run's state (see [`State`]).
     pub fn state(&self) -> &State {
         &self.0.state
