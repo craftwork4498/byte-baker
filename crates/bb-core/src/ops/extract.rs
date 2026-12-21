@@ -23,7 +23,7 @@ pub static OPS: &[OpDef] = &[
         category: Category::Text,
         description: "Find every item of one type in text and return them as a list, in order. Types:\n\n\
             `ip` (v4 and v6), `ipv4`, `ipv6`, `email`, `url` (any `scheme://`; punctuation after it is left out), \
-            `domain` (host names ending in a real top-level domain, including those in URLs and email addresses), \
+            `domain` (host names ending in a real top-level domain, including those in URLs and email addresses, or in a private or reserved one: `.local`, `.internal`, `.lan`, `.corp`, `.intranet`, `.localdomain`, `.localhost`, `.onion`, `.test`, `.example`, `.invalid`), \
             `mac` (`00:11:22:33:44:55`, `-` or Cisco `0011.2233.4455`), `hash` (32, 40, 56, 64, 96 or 128 hex digits), \
             `md5`, `sha1`, `sha256` (hex of that length), `path` (Windows, UNC and Unix file paths without spaces) \
             and `date` (dates and times that `date_parse` reads without a format).\n\n\
@@ -187,11 +187,32 @@ fn trim_url(u: &str) -> &str {
     &u[..end]
 }
 
+/// Endings that aren't in IANA's list but do name hosts: reserved ones (RFC
+/// 6761, RFC 7686, ICANN's `internal`), then others common on private networks.
+/// Not `home`, because of Java's `user.home`.
+const PRIVATE_TLDS: &[&str] = &[
+    "LOCAL",
+    "INTERNAL",
+    "LOCALHOST",
+    "ONION",
+    "TEST",
+    "EXAMPLE",
+    "INVALID", // reserved
+    "LAN",
+    "CORP",
+    "INTRANET",
+    "LOCALDOMAIN",
+];
+
 /// Whether the text after the last `.` is a top-level domain.
 fn known_tld(host: &str) -> bool {
     static TLDS: OnceLock<HashSet<&'static str>> = OnceLock::new();
     let tlds = TLDS.get_or_init(|| {
-        include_str!("data_files/tlds-alpha-by-domain.txt").lines().filter(|l| !l.starts_with('#')).collect()
+        include_str!("data_files/tlds-alpha-by-domain.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .chain(PRIVATE_TLDS.iter().copied())
+            .collect()
     });
     host.rsplit_once('.').is_some_and(|(_, t)| tlds.contains(t.to_ascii_uppercase().as_str()))
 }
@@ -361,6 +382,12 @@ mod tests {
             "evil.com, https://www.Example.org/setup.sh me.uk@site.net notes.txt _dmarc.a.io time.now() 1.2.3.4",
             &["evil.com", "www.Example.org", "site.net", "_dmarc.a.io"],
         );
+        check(
+            "domain",
+            "dc01.corp.local db.prod.INTERNAL nas.lan abc.onion user.home settings.local.json",
+            &["dc01.corp.local", "db.prod.INTERNAL", "nas.lan", "abc.onion"],
+        );
+        check("email", "root@mail.corp.local", &["root@mail.corp.local"]);
         check("domain", "xn--bcher-kva.example.com. foo.bar.nope", &["xn--bcher-kva.example.com"]);
     }
 

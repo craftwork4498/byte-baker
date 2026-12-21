@@ -857,7 +857,9 @@ tab, a variables pane, persistence in the URL and localStorage, compressed share
 
 Known gaps:
 - `extract("domain")` finds only ASCII host names (including punycode), and
-  file names that end in a real top-level domain (`run.sh`) look like hosts.
+  file names that end in a top-level domain (`run.sh`, `.env.local`) look like
+  hosts. Private names are found only under the endings listed in
+  `PRIVATE_TLDS` (`.local`, `.internal`, `.lan`…).
 - `date_parse` has no "local" zone and there is no `now`; syslog times need
   a year added.
 - Certificates with a validity date before 1970 don't parse: the `der`
