@@ -336,8 +336,8 @@ struct POp {
     literal: BTreeMap<String, Value>,
     vars: Vec<(String, String)>,
     path: NodePath,
-    /// The op's borrowing test, for conditions (see `ops::logic::predicate`).
-    pred: Option<crate::ops::logic::Pred>,
+    /// The op compiled as a borrowing test, for conditions (see `ops::logic::Test`).
+    test: Option<crate::ops::logic::Test>,
     /// For `fields` followed by `get("N")`: N, so the field can be picked
     /// without making the others.
     pick: Option<usize>,
@@ -483,7 +483,8 @@ fn compile_call(call: &OpCall, path: NodePath, uses_vars: &mut bool) -> Result<P
         literal.insert("@id".into(), id);
     }
     let vars = call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    Ok(POp { def, bound, literal, vars, path, pred: crate::ops::logic::predicate(def.name), pick: None })
+    let test = bound.as_ref().and_then(|a| crate::ops::logic::Test::new(def.name, a));
+    Ok(POp { def, bound, literal, vars, path, test, pick: None })
 }
 
 fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNode, ExecError> {
@@ -651,8 +652,8 @@ fn cond_start<'a>(cond: &'a PCond, input: &'a Value, env: &Env) -> Result<Result
         _ => (&cond.steps[..], Cow::Borrowed(input)),
     };
     if let [PNode::Op(op)] = steps
-        && let (Some(pred), Some(bound)) = (op.pred, &op.bound)
-        && let Some(r) = pred(&start, &Args(bound.0.clone(), env.clone()))
+        && let Some(test) = &op.test
+        && let Some(r) = test.test(&start)
     {
         return Ok(Ok(r.map_err(|e| fail(op, e))? != cond.negate));
     }

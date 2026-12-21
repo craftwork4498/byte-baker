@@ -129,34 +129,69 @@ pub static OPS: &[OpDef] = &[
     },
 ];
 
-/// A test that reads its input without taking it, so `where` and `if` needn't
-/// copy the record. `None` means the value needs the op's usual conversion.
-pub(crate) type Pred = fn(&Value, &Args) -> Option<Result<bool>>;
-
-/// The borrowing form of a test op, if it has one. It must give the same
-/// answer as the op.
-pub(crate) fn predicate(name: &str) -> Option<Pred> {
-    Some(match name {
-        "contains" => |v, a| test_bytes(v, a, |h, n| memchr::memmem::find(h, n).is_some()),
-        "starts_with" => |v, a| test_bytes(v, a, |h, n| h.starts_with(n)),
-        "ends_with" => |v, a| test_bytes(v, a, |h, n| h.ends_with(n)),
-        "equals" => |v, a| test_bytes(v, a, |h, n| h == n),
-        "matches" => |v, a| match v {
-            Value::Text(s) => Some(compile(a.str("pattern")).map(|re| re.is_match(s))),
-            _ => None,
-        },
-        _ => return None,
-    })
+/// A test op compiled once with its arguments, for conditions: it borrows
+/// the value instead of taking it, and sets up its searcher or regex once
+/// per plan rather than once per record. It must give the same answer as
+/// the op.
+pub(crate) enum Test {
+    Contains(Box<memchr::memmem::Finder<'static>>),
+    StartsWith(Vec<u8>),
+    EndsWith(Vec<u8>),
+    Equals(Vec<u8>),
+    /// Any of the byte tests with `ignore_case`: the op's name and the
+    /// lower-cased needle.
+    Folded(&'static str, Vec<u8>),
+    Matches(std::rc::Rc<regex::Regex>),
 }
 
-fn test_bytes(v: &Value, a: &Args, test: fn(&[u8], &[u8]) -> bool) -> Option<Result<bool>> {
-    let h: &[u8] = match v {
-        Value::Text(s) => s.as_bytes(),
-        Value::Bytes(b) => b,
-        _ => return None,
-    };
-    let n = a.str("text").as_bytes();
-    Some(Ok(if a.bool("ignore_case") { test(&h.to_ascii_lowercase(), &n.to_ascii_lowercase()) } else { test(h, n) }))
+impl Test {
+    /// The compiled form of op `name` with bound `args`, if it has one.
+    pub(crate) fn new(name: &'static str, args: &Args) -> Option<Test> {
+        if name == "matches" {
+            return compile(args.str("pattern")).ok().map(Test::Matches);
+        }
+        let n = args.str("text").as_bytes();
+        if !matches!(name, "contains" | "starts_with" | "ends_with" | "equals") {
+            return None;
+        }
+        if args.bool("ignore_case") {
+            return Some(Test::Folded(name, n.to_ascii_lowercase()));
+        }
+        Some(match name {
+            "contains" => Test::Contains(Box::new(memchr::memmem::Finder::new(n).into_owned())),
+            "starts_with" => Test::StartsWith(n.to_vec()),
+            "ends_with" => Test::EndsWith(n.to_vec()),
+            _ => Test::Equals(n.to_vec()),
+        })
+    }
+
+    /// The answer for `v`, or `None` when the op must run (other types).
+    pub(crate) fn test(&self, v: &Value) -> Option<Result<bool>> {
+        if let (Test::Matches(re), Value::Text(s)) = (self, v) {
+            return Some(Ok(re.is_match(s)));
+        }
+        let h: &[u8] = match v {
+            Value::Text(s) => s.as_bytes(),
+            Value::Bytes(b) => b,
+            _ => return None,
+        };
+        Some(Ok(match self {
+            Test::Contains(f) => f.find(h).is_some(),
+            Test::StartsWith(n) => h.starts_with(n),
+            Test::EndsWith(n) => h.ends_with(n),
+            Test::Equals(n) => h == n.as_slice(),
+            Test::Folded(name, n) => {
+                let h = h.to_ascii_lowercase();
+                match *name {
+                    "contains" => memchr::memmem::find(&h, n).is_some(),
+                    "starts_with" => h.starts_with(n),
+                    "ends_with" => h.ends_with(n),
+                    _ => h == *n,
+                }
+            }
+            Test::Matches(_) => return None,
+        }))
+    }
 }
 
 fn fold(h: Vec<u8>, a: &Args) -> (Vec<u8>, Vec<u8>) {
@@ -244,7 +279,6 @@ mod predicate_tests {
         let needles = ["", "hello", "HELLO", "he", "world", "42", "é", r"^h.*d$", r"\d+"];
         for name in ["contains", "starts_with", "ends_with", "equals", "matches"] {
             let def = registry().lookup(name).unwrap();
-            let pred = predicate(name).unwrap();
             let arg = def.args[0].name;
             for needle in needles {
                 for ci in [false, true] {
@@ -257,8 +291,12 @@ mod predicate_tests {
                     }
                     let mut args = def.bind(&given).unwrap();
                     args.1 = Env::default();
+                    let Some(test) = Test::new(def.name, &args) else {
+                        assert!(name == "matches", "{name}({needle:?}) didn't compile");
+                        continue;
+                    };
                     for v in &values {
-                        let Some(got) = pred(v, &args) else { continue };
+                        let Some(got) = test.test(v) else { continue };
                         let Runner::Sync(f) = def.run else { unreachable!() };
                         let want = v.clone().coerce(def.input).and_then(|v| f(v, &args)).map(|b| b.truthy());
                         assert_eq!(got.ok(), want.ok(), "{name}({needle:?}, ignore_case={ci}) on {v:?}");
