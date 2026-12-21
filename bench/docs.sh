@@ -10,7 +10,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${BENCH_OUT:-$ROOT/target/bench}
 PAGE=$ROOT/docs/book/src/benchmarks.md
 
-# All of them: a page with only some tasks would look complete.
+# All of them: a page with only some tasks would look complete. With
+# BENCH_SUMMARY_ONLY=1, rewrites the page from the last run.
 bash "$ROOT/bench/run.sh"
 
 {
@@ -18,10 +19,9 @@ bash "$ROOT/bench/run.sh"
 # Benchmarks
 
 `bytebaker` against the shell pipelines it replaces, on generated web server
-logs. Each task is timed six ways: the pipeline typed at a prompt and as a
-script, the recipe with `bytebaker run` on one thread and on all of them,
-and the recipe compiled with `bytebaker build`, again on one thread and on
-all of them. Every variant must print the same as the pipeline, or the run
+logs. Each task is timed as the pipeline, as the recipe with `bytebaker run` on
+one thread, and as the recipe compiled with `bytebaker build` on one thread
+and on all cores. Every variant must print the same as the pipeline, or the run
 fails.
 
 The tasks are the `.bbk` files in
@@ -31,7 +31,10 @@ each one's header gives its shell pipeline. Run them yourself with
 regenerate this page with `mise run bench:docs`.
 
 HEAD
-  echo "Last run: $(date -u +%Y-%m-%d)."
+  # The timings' date, even when only the summary was rewritten.
+  newest=
+  for f in "$OUT"/results/*.json; do [[ -n $newest && ! $f -nt $newest ]] || newest=$f; done
+  echo "Last run: $(date -u -r "$newest" +%Y-%m-%d)."
   echo
   cat "$OUT/results/summary.md"
 } > "$PAGE"

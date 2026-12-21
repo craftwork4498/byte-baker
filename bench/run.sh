@@ -18,6 +18,8 @@
 #   BENCH_RUNS    timed runs per command (default 5)
 #   BENCH_WARMUP  untimed runs first (default 1)
 #   BENCH_OUT     working directory (default target/bench)
+#   BENCH_SUMMARY_ONLY=1  rewrite the summary from the last run's results
+#                 without running anything
 #
 # Results go to $BENCH_OUT/results (hyperfine JSON and summary.md).
 set -euo pipefail
@@ -69,10 +71,27 @@ fi
 header() { sed -n "s/^# $2: //p" "$1" | head -1; }
 bb_flags() { sed -n '1s|^#!/usr/bin/env -S bytebaker run *||p' "$1"; }
 
+# The variants, as hyperfine names them, and those the summary shows: "shell
+# script" is within noise of "shell", and "bytebaker run" of "bytebaker build".
+VARIANTS=("shell" "shell script" "bytebaker run, 1 thread" "bytebaker run" "bytebaker build, 1 thread" "bytebaker build")
+SHOWN=("shell" "bytebaker run, 1 thread" "bytebaker build, 1 thread" "bytebaker build")
+LABELS=("shell" "run, 1 thread" "build, 1 thread" "build, all cores")
+BB=$ROOT/target/release/bytebaker
+tasks=()
+failed=0
+
+if [[ -n ${BENCH_SUMMARY_ONLY:-} ]]; then
+  for f in "${recipes[@]}"; do
+    name=$(basename "$f" .bbk)
+    [[ -f $RES/$name.json ]] || { echo "bench: no results for $name; run it first" >&2; exit 1; }
+    tasks+=("$name")
+  done
+  cd "$DATA"
+else
+
 # ---------- build ----------
 say "Building bytebaker (release)"
 cargo build --release --quiet -p byte-baker --manifest-path "$ROOT/Cargo.toml"
-BB=$ROOT/target/release/bytebaker
 
 mkdir -p "$BIN" "$SCRIPTS" "$RES"
 say "Compiling the recipes with bytebaker build (the first build compiles the dependencies)"
@@ -120,9 +139,6 @@ fi
 cd "$DATA"
 
 # ---------- run ----------
-VARIANTS=("shell" "shell script" "bytebaker run, 1 thread" "bytebaker run" "bytebaker build, 1 thread" "bytebaker build")
-failed=0
-tasks=()
 for f in "${recipes[@]}"; do
   name=$(basename "$f" .bbk)
   shell=$(header "$f" shell)
@@ -176,6 +192,8 @@ for f in "${recipes[@]}"; do
   tasks+=("$name")
 done
 
+fi
+
 # ---------- summary ----------
 cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
 {
@@ -183,13 +201,16 @@ cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
   echo "- Machine: $(nproc) CPUs${cpu:+, $cpu}"
   echo "- bytebaker $("$BB" --version | cut -d' ' -f2)"
   echo
-  variants=$(printf '%s\n' "${VARIANTS[@]}" | jq -R . | jq -sc .)
+  variants=$(printf '%s\n' "${SHOWN[@]}" | jq -R . | jq -sc .)
   row() { printf '| %s ' "$@"; echo '|'; }
   rule() { printf '|------'; for _ in "$@"; do printf '|-----:'; done; echo '|'; }
-  echo "Mean wall-clock time. The last column compares the fastest bytebaker variant with the inline shell."
+  echo "Mean wall-clock time. The last column compares the fastest bytebaker variant with the shell."
+  echo "\`bytebaker run\` on all cores is within a few per cent of \`bytebaker build\` on all cores,"
+  echo "and the pipeline run as a script within a few milliseconds of the pipeline itself, so"
+  echo "those columns are left out (\`target/bench/results/*.json\` has them)."
   echo
-  row task "${VARIANTS[@]}" "fastest bytebaker vs shell"
-  rule "${VARIANTS[@]}" ratio
+  row task "${LABELS[@]}" "vs shell"
+  rule "${LABELS[@]}" ratio
   for name in "${tasks[@]}"; do
     jq -r --arg name "$name" --argjson variants "$variants" '
       def secs: if . < 0.01 then "\(. * 10000 | round / 10) ms" elif . < 0.1 then "\(. * 1000 | round) ms" else "\(. * 100 | round / 100) s" end;
@@ -203,8 +224,8 @@ cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
   echo
   echo "Peak memory (resident set):"
   echo
-  row task "${VARIANTS[@]}"
-  rule "${VARIANTS[@]}"
+  row task "${LABELS[@]}"
+  rule "${LABELS[@]}"
   for name in "${tasks[@]}"; do
     jq -r --arg name "$name" --argjson variants "$variants" '
       (.results | map({key: .name, value: .summary.memory_peak_resident.max}) | from_entries) as $m

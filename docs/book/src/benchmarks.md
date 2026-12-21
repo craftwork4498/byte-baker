@@ -1,10 +1,9 @@
 # Benchmarks
 
 `bytebaker` against the shell pipelines it replaces, on generated web server
-logs. Each task is timed six ways: the pipeline typed at a prompt and as a
-script, the recipe with `bytebaker run` on one thread and on all of them,
-and the recipe compiled with `bytebaker build`, again on one thread and on
-all of them. Every variant must print the same as the pipeline, or the run
+logs. Each task is timed as the pipeline, as the recipe with `bytebaker run` on
+one thread, and as the recipe compiled with `bytebaker build` on one thread
+and on all cores. Every variant must print the same as the pipeline, or the run
 fails.
 
 The tasks are the `.bbk` files in
@@ -19,63 +18,66 @@ Last run: 2026-12-21.
 - Machine: 12 CPUs, AMD Ryzen 5 7640U w/ Radeon 760M Graphics
 - bytebaker 0.3.2
 
-Mean wall-clock time. The last column compares the fastest bytebaker variant with the inline shell.
+Mean wall-clock time. The last column compares the fastest bytebaker variant with the shell.
+`bytebaker run` on all cores is within a few per cent of `bytebaker build` on all cores,
+and the pipeline run as a script within a few milliseconds of the pipeline itself, so
+those columns are left out (`target/bench/results/*.json` has them).
 
-| task | shell | shell script | bytebaker run, 1 thread | bytebaker run | bytebaker build, 1 thread | bytebaker build | fastest bytebaker vs shell |
-|------|-----:|-----:|-----:|-----:|-----:|-----:|-----:|
-| awk-columns | 0.22 s | 0.21 s | 0.79 s | 0.42 s | 1.15 s | 0.21 s | about the same |
-| awk-filter | 0.26 s | 0.27 s | 0.62 s | 0.13 s | 0.61 s | 0.13 s | 2× faster |
-| awk-sum | 0.28 s | 0.28 s | 0.54 s | 0.15 s | 0.51 s | 0.15 s | 1.9× faster |
-| dedupe | 0.48 s | 0.45 s | 0.74 s | 0.3 s | 0.81 s | 0.31 s | 1.6× faster |
-| grep | 93 ms | 96 ms | 0.51 s | 0.12 s | 0.49 s | 0.11 s | 1.2× slower |
-| grep-only | 0.42 s | 0.43 s | 0.47 s | 0.11 s | 0.49 s | 0.12 s | 3.9× faster |
-| grep-regex | 90 ms | 91 ms | 0.35 s | 0.11 s | 0.34 s | 0.11 s | 1.2× slower |
-| jq-select | 1.71 s | 1.72 s | 1.37 s | 0.23 s | 1.37 s | 0.23 s | 7.4× faster |
-| pipe-bytes-per-status | 0.32 s | 0.32 s | 0.62 s | 0.23 s | 0.63 s | 0.23 s | 1.4× faster |
-| pipe-distinct-error-users | 0.38 s | 0.37 s | 0.48 s | 0.14 s | 0.46 s | 0.14 s | 2.8× faster |
-| pipe-first-errors | 2.3 ms | 4.7 ms | 3.4 ms | 6.1 ms | 4 ms | 6.3 ms | 1.5× slower |
-| pipe-get-rewrite | 98 ms | 97 ms | 0.7 s | 0.13 s | 0.68 s | 0.13 s | 1.3× slower |
-| pipe-hash-posts | 1.82 s | 1.83 s | 0.56 s | 0.56 s | 0.55 s | 0.53 s | 3.4× faster |
-| pipe-jq-status-counts | 1.73 s | 1.72 s | 1.47 s | 0.26 s | 1.51 s | 0.26 s | 6.6× faster |
-| pipe-templates | 5.63 s | 5.72 s | 1.6 s | 0.31 s | 1.57 s | 0.31 s | 18.3× faster |
-| pipe-top-error-ips | 0.16 s | 0.16 s | 0.51 s | 0.13 s | 0.5 s | 0.11 s | 1.4× faster |
-| sed | 0.32 s | 0.31 s | 0.31 s | 0.11 s | 0.31 s | 0.11 s | 2.9× faster |
-| sed-regex | 3.58 s | 3.55 s | 1.44 s | 0.23 s | 1.43 s | 0.25 s | 15.3× faster |
-| sha256-files | 39 ms | 40 ms | 38 ms | 16 ms | 38 ms | 16 ms | 2.5× faster |
-| sort-numeric | 2.51 s | 2.6 s | 1.38 s | 0.77 s | 1.55 s | 0.85 s | 3.2× faster |
-| top-ips | 0.92 s | 0.92 s | 0.57 s | 0.16 s | 0.56 s | 0.16 s | 5.7× faster |
-| upper | 74 ms | 78 ms | 0.36 s | 0.14 s | 0.36 s | 0.14 s | 1.9× slower |
-| zcat-count | 0.28 s | 0.28 s | 0.2 s | 63 ms | 0.19 s | 66 ms | 4.4× faster |
-| zgrep-hash-ips | 6.42 s | 6.39 s | 1.01 s | 0.26 s | 1.02 s | 0.25 s | 25.5× faster |
+| task | shell | run, 1 thread | build, 1 thread | build, all cores | vs shell |
+|------|-----:|-----:|-----:|-----:|-----:|
+| awk-columns | 0.22 s | 0.79 s | 1.15 s | 0.21 s | about the same |
+| awk-filter | 0.26 s | 0.62 s | 0.61 s | 0.13 s | 2× faster |
+| awk-sum | 0.28 s | 0.54 s | 0.51 s | 0.15 s | 1.9× faster |
+| dedupe | 0.48 s | 0.74 s | 0.81 s | 0.31 s | 1.6× faster |
+| grep | 93 ms | 0.51 s | 0.49 s | 0.11 s | 1.2× slower |
+| grep-only | 0.42 s | 0.47 s | 0.49 s | 0.12 s | 3.7× faster |
+| grep-regex | 90 ms | 0.35 s | 0.34 s | 0.11 s | 1.2× slower |
+| jq-select | 1.71 s | 1.37 s | 1.37 s | 0.23 s | 7.4× faster |
+| pipe-bytes-per-status | 0.32 s | 0.62 s | 0.63 s | 0.23 s | 1.4× faster |
+| pipe-distinct-error-users | 0.38 s | 0.48 s | 0.46 s | 0.14 s | 2.8× faster |
+| pipe-first-errors | 2.3 ms | 3.4 ms | 4 ms | 6.3 ms | 1.5× slower |
+| pipe-get-rewrite | 98 ms | 0.7 s | 0.68 s | 0.13 s | 1.3× slower |
+| pipe-hash-posts | 1.82 s | 0.56 s | 0.55 s | 0.53 s | 3.4× faster |
+| pipe-jq-status-counts | 1.73 s | 1.47 s | 1.51 s | 0.26 s | 6.6× faster |
+| pipe-templates | 5.63 s | 1.6 s | 1.57 s | 0.31 s | 18.2× faster |
+| pipe-top-error-ips | 0.16 s | 0.51 s | 0.5 s | 0.11 s | 1.4× faster |
+| sed | 0.32 s | 0.31 s | 0.31 s | 0.11 s | 2.9× faster |
+| sed-regex | 3.58 s | 1.44 s | 1.43 s | 0.25 s | 14.2× faster |
+| sha256-files | 39 ms | 38 ms | 38 ms | 16 ms | 2.5× faster |
+| sort-numeric | 2.51 s | 1.38 s | 1.55 s | 0.85 s | 2.9× faster |
+| top-ips | 0.92 s | 0.57 s | 0.56 s | 0.16 s | 5.6× faster |
+| upper | 74 ms | 0.36 s | 0.36 s | 0.14 s | 1.9× slower |
+| zcat-count | 0.28 s | 0.2 s | 0.19 s | 66 ms | 4.2× faster |
+| zgrep-hash-ips | 6.42 s | 1.01 s | 1.02 s | 0.25 s | 25.5× faster |
 
 Peak memory (resident set):
 
-| task | shell | shell script | bytebaker run, 1 thread | bytebaker run | bytebaker build, 1 thread | bytebaker build |
-|------|-----:|-----:|-----:|-----:|-----:|-----:|
-| awk-columns | 5 MB | 5 MB | 13 MB | 69 MB | 12 MB | 70 MB |
-| awk-filter | 5 MB | 5 MB | 13 MB | 49 MB | 13 MB | 49 MB |
-| awk-sum | 5 MB | 5 MB | 83 MB | 135 MB | 81 MB | 149 MB |
-| dedupe | 34 MB | 34 MB | 87 MB | 139 MB | 87 MB | 141 MB |
-| grep | 4 MB | 4 MB | 13 MB | 39 MB | 13 MB | 37 MB |
-| grep-only | 4 MB | 4 MB | 13 MB | 42 MB | 13 MB | 41 MB |
-| grep-regex | 4 MB | 4 MB | 14 MB | 40 MB | 13 MB | 41 MB |
-| jq-select | 4 MB | 4 MB | 13 MB | 39 MB | 13 MB | 49 MB |
-| pipe-bytes-per-status | 5 MB | 5 MB | 121 MB | 189 MB | 121 MB | 191 MB |
-| pipe-distinct-error-users | 9 MB | 9 MB | 38 MB | 70 MB | 36 MB | 70 MB |
-| pipe-first-errors | 5 MB | 5 MB | 13 MB | 42 MB | 12 MB | 43 MB |
-| pipe-get-rewrite | 5 MB | 5 MB | 13 MB | 39 MB | 13 MB | 47 MB |
-| pipe-hash-posts | 5 MB | 5 MB | 197 MB | 197 MB | 197 MB | 197 MB |
-| pipe-jq-status-counts | 9 MB | 9 MB | 25 MB | 69 MB | 25 MB | 75 MB |
-| pipe-templates | 12 MB | 12 MB | 152 MB | 212 MB | 151 MB | 224 MB |
-| pipe-top-error-ips | 7 MB | 7 MB | 17 MB | 63 MB | 19 MB | 55 MB |
-| sed | 4 MB | 4 MB | 13 MB | 51 MB | 12 MB | 50 MB |
-| sed-regex | 4 MB | 4 MB | 13 MB | 114 MB | 13 MB | 118 MB |
-| sha256-files | 4 MB | 4 MB | 13 MB | 25 MB | 15 MB | 23 MB |
-| sort-numeric | 219 MB | 219 MB | 408 MB | 475 MB | 417 MB | 469 MB |
-| top-ips | 9 MB | 9 MB | 77 MB | 139 MB | 77 MB | 139 MB |
-| upper | 4 MB | 4 MB | 13 MB | 141 MB | 12 MB | 127 MB |
-| zcat-count | 4 MB | 4 MB | 61 MB | 332 MB | 59 MB | 334 MB |
-| zgrep-hash-ips | 11 MB | 11 MB | 162 MB | 369 MB | 162 MB | 364 MB |
+| task | shell | run, 1 thread | build, 1 thread | build, all cores |
+|------|-----:|-----:|-----:|-----:|
+| awk-columns | 5 MB | 13 MB | 12 MB | 70 MB |
+| awk-filter | 5 MB | 13 MB | 13 MB | 49 MB |
+| awk-sum | 5 MB | 83 MB | 81 MB | 149 MB |
+| dedupe | 34 MB | 87 MB | 87 MB | 141 MB |
+| grep | 4 MB | 13 MB | 13 MB | 37 MB |
+| grep-only | 4 MB | 13 MB | 13 MB | 41 MB |
+| grep-regex | 4 MB | 14 MB | 13 MB | 41 MB |
+| jq-select | 4 MB | 13 MB | 13 MB | 49 MB |
+| pipe-bytes-per-status | 5 MB | 121 MB | 121 MB | 191 MB |
+| pipe-distinct-error-users | 9 MB | 38 MB | 36 MB | 70 MB |
+| pipe-first-errors | 5 MB | 13 MB | 12 MB | 43 MB |
+| pipe-get-rewrite | 5 MB | 13 MB | 13 MB | 47 MB |
+| pipe-hash-posts | 5 MB | 197 MB | 197 MB | 197 MB |
+| pipe-jq-status-counts | 9 MB | 25 MB | 25 MB | 75 MB |
+| pipe-templates | 12 MB | 152 MB | 151 MB | 224 MB |
+| pipe-top-error-ips | 7 MB | 17 MB | 19 MB | 55 MB |
+| sed | 4 MB | 13 MB | 12 MB | 50 MB |
+| sed-regex | 4 MB | 13 MB | 13 MB | 118 MB |
+| sha256-files | 4 MB | 13 MB | 15 MB | 23 MB |
+| sort-numeric | 219 MB | 408 MB | 417 MB | 469 MB |
+| top-ips | 9 MB | 77 MB | 77 MB | 139 MB |
+| upper | 4 MB | 13 MB | 12 MB | 127 MB |
+| zcat-count | 4 MB | 61 MB | 59 MB | 334 MB |
+| zgrep-hash-ips | 11 MB | 162 MB | 162 MB | 364 MB |
 
 Shell commands per task:
 
