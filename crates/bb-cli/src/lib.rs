@@ -25,6 +25,7 @@ mod share;
 pub use embed::{Embedded, run_embedded};
 
 use std::fmt::Write as _;
+use std::io;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,7 +33,8 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use bb_core::registry::{ArgKind, Dflt};
 use bb_core::{Category, Recipe, Value, dsl, registry};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::{Shell, aot::generate};
 
 #[derive(Parser)]
 #[command(name = "bytebaker", version, about = "Byte Baker: run data-processing recipes")]
@@ -69,6 +71,11 @@ pub(crate) enum Cmd {
     /// Print a link that opens a recipe in the web app.
     #[command(after_help = share::SHARE_HELP)]
     Share(share::ShareArgs),
+    /// Generate shell completions
+    Completions {
+        #[arg(value_enum)]
+        shell: Shell,
+    },
 }
 
 const BUILD_HELP: &str = r#"The program takes the same flags as `bytebaker run` (every positional argument is an
@@ -115,6 +122,12 @@ pub fn main() -> ExitCode {
         Cmd::Ops { markdown: Some(dir), .. } => docs::write_markdown(&dir).map(|()| ExitCode::SUCCESS),
         Cmd::Ops { name, json, .. } => cmd_ops(name.as_deref(), json),
         Cmd::Build(a) => build::cmd_build(a),
+        Cmd::Completions { shell } => {
+            let mut cmd = Cli::command();
+            let bin_name = cmd.get_name().to_string();
+            generate(shell, &mut cmd, bin_name, &mut io::stdout());
+            Ok(ExitCode::SUCCESS)
+        }
     };
     match res {
         Ok(code) => code,

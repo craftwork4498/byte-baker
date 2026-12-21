@@ -31,6 +31,7 @@ anyhow = "1"
 # The default allocator: glibc malloc slows multi-threaded runs to a crawl when
 # records are allocated on one thread and freed on another.
 mimalloc = { version = "0.1", default-features = false, optional = true }
+clap_complete = "4.6.12"
 
 [features]
 default = ["mimalloc"]
