@@ -1,4 +1,4 @@
-// Syntax highlighting for Byte Baker recipes (```bytebaker code blocks).
+// Syntax highlighting for Byte Baker recipes (```bbk code blocks).
 // mdbook bundles highlight.js 10 and highlights blocks before this script
 // runs, so register the language and then highlight the recipe blocks again.
 (function () {

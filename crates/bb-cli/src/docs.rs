@@ -59,7 +59,7 @@ fn op_section(out: &mut String, op: &OpDef) -> std::fmt::Result {
     writeln!(out, "## `{}`\n", op.name)?;
     writeln!(out, "{}\n", prose(op.description))?;
     writeln!(out, "**Input:** {} · **Output:** {}\n", op.input, op.output)?;
-    writeln!(out, "```bytebaker\n{}\n```\n", signature(op))?;
+    writeln!(out, "```bbk\n{}\n```\n", signature(op))?;
     if !op.args.is_empty() {
         writeln!(out, "| Argument | Type | Default | Description |")?;
         writeln!(out, "|----------|------|---------|-------------|")?;
