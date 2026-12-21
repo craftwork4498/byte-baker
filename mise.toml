@@ -56,6 +56,10 @@ run = "cargo publish --dry-run --workspace"
 description = "Benchmark bytebaker against shell pipelines: bytebaker run vs bytebaker build, one thread vs all (args: task names)"
 run = "bash bench/run.sh"
 
+[tasks."bench:docs"]
+description = "Run every benchmark and write the results to the book (docs/book/src/benchmarks.md)"
+run = "bash bench/docs.sh"
+
 [tasks.hooks]
 description = "Install the git pre-commit hooks (prek)"
 run = "prek install"

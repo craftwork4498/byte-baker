@@ -1,5 +1,5 @@
 #!/usr/bin/env -S bytebaker run --lines
 # Keep lines containing a fixed string.
 # shell: grep ' 500 ' access.log
-# input: access.log
+# data: access.log
 where contains(" 500 ")

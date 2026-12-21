@@ -1,7 +1,7 @@
 #!/usr/bin/env -S bytebaker run --lines
 # Sum a column.
 # shell: awk '{s += $10} END {print s}' access.log
-# input: access.log
+# data: access.log
 fields | get("9")
 collect
 sum

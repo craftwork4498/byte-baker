@@ -1,0 +1,12 @@
+#!/usr/bin/env -S bytebaker run
+# Pseudonymise the IP addresses in rotated, gzipped logs: find them, hash each with SHA-1, and count each hash.
+# shell: zgrep -ohE '\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b' logs/*.gz | perl -MDigest::SHA=sha1_hex -nle 'print sha1_hex($_)' | sort | uniq -c | awk '{print $1, $2}'
+# data: logs/*.gz
+# compare: sorted
+gunzip
+regex_extract(r"\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b")
+map { sha1 }
+collect
+flatten
+frequencies
+map { format("{count} {value}") }

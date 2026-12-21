@@ -1,0 +1,9 @@
+#!/usr/bin/env -S bytebaker run
+# Count the lines in rotated, gzipped logs.
+# shell: zcat logs/*.gz | wc -l
+# data: logs/*.gz
+gunzip
+lines
+count
+collect
+sum

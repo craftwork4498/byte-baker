@@ -1,5 +1,5 @@
 #!/usr/bin/env -S bytebaker run --lines
 # Print two columns, swapped.
 # shell: awk '{print $3, $1}' access.log
-# input: access.log
+# data: access.log
 fields | format("{2} {0}")

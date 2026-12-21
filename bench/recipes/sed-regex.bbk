@@ -1,5 +1,5 @@
 #!/usr/bin/env -S bytebaker run --lines
 # Replace every run of digits.
 # shell: sed -E 's/[0-9]+/N/g' access.log
-# input: access.log
+# data: access.log
 replace(r"[0-9]+", with="N")

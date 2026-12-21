@@ -21,6 +21,7 @@ mise run web:build   # static site -> crates/bb-web/dist
 mise run cli -- ops  # run the CLI via cargo
 mise run docs        # build the mdbook (docs/book/book); docs:serve for live reload
 mise run bench       # compare bytebaker with grep/sed/awk/jq pipelines
+mise run bench:docs  # run them all and update the book's Benchmarks page
 cargo install --path crates/bb-cli   # install `bytebaker` from this checkout
 mise run release:check   # package every crate as crates.io would
 ```

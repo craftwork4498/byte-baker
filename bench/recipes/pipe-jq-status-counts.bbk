@@ -1,7 +1,7 @@
 #!/usr/bin/env -S bytebaker run --lines
 # Status counts for POST requests in JSON Lines: jq | sort | uniq -c | sort.
 # shell: jq -r 'select(.method == "POST") | .status' access.jsonl | sort | uniq -c | sort -rn | sed -E 's/^ *//'
-# input: access.jsonl
+# data: access.jsonl
 # compare: sorted
 where jq(".method == \"POST\"")
 jq(".status")

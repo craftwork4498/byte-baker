@@ -9,7 +9,7 @@
 # TASK names are recipe names in bench/recipes (e.g. `grep sed-regex`);
 # with none, every recipe runs. Each recipe's header says what it compares:
 #   # shell: <the equivalent shell pipeline>
-#   # input: <its input, relative to the data directory>
+#   # data: <its input, relative to the data directory>
 #   # compare: sorted      (optional: compare outputs sorted)
 # and its `#!/usr/bin/env -S bytebaker run ...` line gives the bytebaker flags.
 #
@@ -41,7 +41,7 @@ if command -v mise >/dev/null; then
     if bin=$(cd "$ROOT" && mise which "$tool" 2>/dev/null); then PATH=$(dirname "$bin"):$PATH; fi
   done
 fi
-for tool in hyperfine jq awk sed grep sort; do
+for tool in hyperfine jq awk sed grep sort gzip zgrep perl; do
   command -v "$tool" >/dev/null || { echo "bench: $tool is required (try: mise install)" >&2; exit 1; }
 done
 
@@ -83,7 +83,7 @@ done
 
 # ---------- data ----------
 # Deterministic: the same seed and line count always give the same files.
-stamp="lines=$LINES v1"
+stamp="lines=$LINES v2"
 if [[ "$(cat "$DATA/.stamp" 2>/dev/null)" != "$stamp" ]]; then
   say "Generating $LINES lines of access-log data"
   rm -rf "$DATA"
@@ -111,6 +111,10 @@ if [[ "$(cat "$DATA/.stamp" 2>/dev/null)" != "$stamp" ]]; then
     }
   }' > "$DATA/access.log"
   for i in $(seq -w 1 200); do head -c 262144 /dev/urandom > "$DATA/files/f$i.bin"; done
+  # The same log as eight rotated, gzipped files.
+  mkdir -p "$DATA/logs"
+  split -n l/8 -d -a 1 "$DATA/access.log" "$DATA/logs/access.log."
+  for f in "$DATA"/logs/access.log.?; do gzip -6 "$f"; done
   echo "$stamp" > "$DATA/.stamp"
 fi
 cd "$DATA"
@@ -122,7 +126,7 @@ tasks=()
 for f in "${recipes[@]}"; do
   name=$(basename "$f" .bbk)
   shell=$(header "$f" shell)
-  input=$(header "$f" input)
+  input=$(header "$f" data)
   compare=$(header "$f" compare)
   flags=$(bb_flags "$f")
   # The pipeline as a script, the counterpart of running a .bbk file.
@@ -175,8 +179,9 @@ done
 # ---------- summary ----------
 cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
 {
-  echo "Byte Baker benchmarks: $LINES log lines ($(du -h access.log | cut -f1)), $RUNS runs each"
-  echo "$(nproc) CPUs${cpu:+, $cpu}; bytebaker $("$BB" --version | cut -d' ' -f2)"
+  echo "- Data: $LINES log lines ($(du -h access.log | cut -f1)), $RUNS runs per command"
+  echo "- Machine: $(nproc) CPUs${cpu:+, $cpu}"
+  echo "- bytebaker $("$BB" --version | cut -d' ' -f2)"
   echo
   variants=$(printf '%s\n' "${VARIANTS[@]}" | jq -R . | jq -sc .)
   row() { printf '| %s ' "$@"; echo '|'; }
@@ -192,7 +197,7 @@ cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
       | ([$variants[] | select(startswith("bytebaker")) | $m[.]] | min) as $best
       | ($m["shell"] / $best) as $x
       | "| \($name) | " + ([$variants[] | $m[.] | secs] | join(" | ")) + " | "
-        + (if $x >= 1 then "\($x * 10 | round / 10)× faster" else "\(1 / $x * 10 | round / 10)× slower" end) + " |"
+        + (if ($x * 10 | round) == 10 then "about the same" elif $x >= 1 then "\($x * 10 | round / 10)× faster" else "\(1 / $x * 10 | round / 10)× slower" end) + " |"
     ' "$RES/$name.json"
   done
   echo

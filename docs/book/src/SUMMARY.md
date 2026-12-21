@@ -30,6 +30,7 @@
   - [State](ops/state.md)
   - [Network](ops/network.md)
   - [System](ops/system.md)
+- [Benchmarks](benchmarks.md)
 
 # Development
 

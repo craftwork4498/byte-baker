@@ -55,6 +55,7 @@ mise run web         # web app dev server
 mise run web:build   # release web build (uses the wasm-release profile)
 mise run docs        # build the book (regenerates the op reference)
 mise run bench       # benchmarks
+mise run bench:docs  # run them all and write docs/book/src/benchmarks.md
 ```
 
 The pre-commit hooks run fmt, both clippies, the tests and the book build.

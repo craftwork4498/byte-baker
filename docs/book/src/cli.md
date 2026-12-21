@@ -217,6 +217,9 @@ flags as `bytebaker run`. See [Standalone programs](build.md).
 
 ## Performance
 
+See [Benchmarks](benchmarks.md) for the full comparison with shell
+pipelines.
+
 Before running, a recipe is compiled into a plan: operations are looked up
 and constant arguments bound once. Recipes that only use synchronous
 operations (anything except network and `exec`) take a fast path that
