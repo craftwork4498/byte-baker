@@ -45,6 +45,6 @@ pub mod value;
 pub use ast::{BUILTIN_VARS, Cond, Node, NodePath, PathSeg, Recipe};
 pub use detect::{Chain, Guess, detect, magic};
 pub use error::{Error, ExecError, Result};
-pub use exec::{Ctx, Env, Options, Outcome, Plan, RecordMeta, State, run, run_traced, run_with};
+pub use exec::{Ctx, Env, Options, Outcome, Plan, Prefilter, RecordMeta, State, run, run_traced, run_with};
 pub use registry::{ArgSpec, Args, Category, OpDef, Registry, registry, search_matches};
 pub use value::{Kind, Value};

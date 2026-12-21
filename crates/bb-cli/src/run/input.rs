@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use anyhow::{Context, Result};
-use bb_core::Value;
+use bb_core::{Prefilter, Value};
 use futures::Stream;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, BufReader};
 
@@ -69,8 +69,9 @@ impl Source {
     }
 
     /// The same inputs, read with std I/O instead (nothing read yet).
-    pub(super) fn into_sync(self) -> SyncSource {
-        SyncSource { queue: self.queue, cur: None, delim: self.delim, index: 0, stdin: self.stdin }
+    /// Records without `prefilter`'s string are skipped unread.
+    pub(super) fn into_sync(self, prefilter: Option<Prefilter>) -> SyncSource {
+        SyncSource { queue: self.queue, cur: None, delim: self.delim, index: 0, stdin: self.stdin, prefilter }
     }
 
     async fn next(&mut self) -> Option<Result<Item>> {
@@ -161,6 +162,30 @@ pub(super) struct SyncSource {
     delim: Option<u8>,
     index: usize,
     stdin: Stdin,
+    /// Only records containing this can pass the recipe's first step.
+    prefilter: Option<Prefilter>,
+}
+
+/// Skip the whole records in `reader`'s buffer that come before the next
+/// occurrence of `p`'s string, and return how many were skipped. Stops at
+/// the line holding the match, or at the last part-record in the buffer,
+/// which the caller reads as usual.
+fn skip_to_match(reader: &mut impl std::io::BufRead, delim: u8, p: &Prefilter) -> std::io::Result<usize> {
+    let mut skipped = 0;
+    loop {
+        let buf = reader.fill_buf()?;
+        let Some(last) = memchr::memrchr(delim, buf) else { return Ok(skipped) };
+        let whole = &buf[..=last];
+        let (upto, done) = match p.find(whole) {
+            Some(at) => (memchr::memrchr(delim, &whole[..at]).map_or(0, |i| i + 1), true),
+            None => (whole.len(), false),
+        };
+        skipped += memchr::memchr_iter(delim, &whole[..upto]).count();
+        reader.consume(upto);
+        if done {
+            return Ok(skipped);
+        }
+    }
 }
 
 impl Iterator for SyncSource {
@@ -170,6 +195,15 @@ impl Iterator for SyncSource {
         use std::io::BufRead as _;
         loop {
             if let (Some((idx, name, reader, line)), Some(d)) = (&mut self.cur, self.delim) {
+                if let Some(p) = &self.prefilter {
+                    match skip_to_match(reader, d, p) {
+                        Ok(n) => {
+                            *line += n;
+                            self.index += n;
+                        }
+                        Err(e) => return Some(Err(anyhow::Error::new(e).context(format!("reading {name}")))),
+                    }
+                }
                 let mut buf = match read_record(reader, d) {
                     Ok(Some(buf)) => buf,
                     Ok(None) => Vec::new(),

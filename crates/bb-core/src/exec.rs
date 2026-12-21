@@ -343,6 +343,17 @@ struct POp {
     pick: Option<usize>,
 }
 
+/// See [`Plan::prefilter`].
+#[derive(Clone, Debug)]
+pub struct Prefilter(memchr::memmem::Finder<'static>);
+
+impl Prefilter {
+    /// Where the string first occurs in `haystack`.
+    pub fn find(&self, haystack: &[u8]) -> Option<usize> {
+        self.0.find(haystack)
+    }
+}
+
 struct PCond {
     negate: bool,
     steps: Vec<PNode>,
@@ -363,6 +374,19 @@ impl Plan {
     /// (e.g. with `futures::FutureExt::now_or_never`).
     pub fn is_sync(&self) -> bool {
         self.is_sync
+    }
+
+    /// A fixed string that every record split at `delim` must contain to
+    /// get past the recipe's first step, a leading `where contains(..)`.
+    /// A host reading records from a buffer can search the whole buffer for
+    /// it, as grep does, and skip the records before the next match without
+    /// running them: they would give no output, errors or variables.
+    pub fn prefilter(&self, delim: u8) -> Option<Prefilter> {
+        let PNode::Where(cond) = self.steps.first()? else { return None };
+        let [PNode::Op(op)] = &cond.steps[..] else { return None };
+        let Some(crate::ops::logic::Test::Contains(f)) = &op.test else { return None };
+        let needle = f.needle();
+        (!cond.negate && !needle.is_empty() && !needle.contains(&delim)).then(|| Prefilter(f.as_ref().clone()))
     }
 
     /// Whether the recipe reads or writes variables. Hosts can skip setting
@@ -863,5 +887,21 @@ mod sync_tests {
                 assert_eq!(e1.stopped(), e2.stopped(), "{src} on {input:?}");
             }
         }
+    }
+
+    /// Only a leading, plain `where contains(..)` whose text can't span
+    /// records gives a prefilter.
+    #[test]
+    fn prefilter_only_for_a_leading_contains() {
+        let pf = |src: &str, delim: u8| Plan::new(&dsl::parse(src).unwrap()).unwrap().prefilter(delim).is_some();
+        assert!(pf("where contains(\" 500 \") | upper", b'\n'));
+        assert!(pf("where contains(\"a\nb\")", 0));
+        assert!(!pf("where contains(\"a\nb\")", b'\n'));
+        assert!(!pf("where contains(\"\")", b'\n'));
+        assert!(!pf("where not contains(\"a\")", b'\n'));
+        assert!(!pf("where contains(\"a\", ignore_case=true)", b'\n'));
+        assert!(!pf("upper | where contains(\"A\")", b'\n'));
+        assert!(!pf("where (fields | get(\"0\") | contains(\"a\"))", b'\n'));
+        assert!(!pf("where matches(\"a\")", b'\n'));
     }
 }

@@ -35,6 +35,31 @@ fn inline_stdin() {
     assert_eq!(o.stdout, b"HELLO\n");
 }
 
+/// A leading `where contains(..)` skips non-matching lines without running
+/// them; line numbers and indexes must still count every line, across the
+/// reader's buffer boundaries, with or without threads.
+#[test]
+fn where_contains_skips_but_counts_lines() {
+    let mut input = Vec::new();
+    let mut want = String::new();
+    for i in 1..=50_000 {
+        let hit = i % 997 == 0 || i == 50_000;
+        input.extend_from_slice(format!("line {i}{}\r\n", if hit { " HIT" } else { "" }).as_bytes());
+        if hit {
+            want.push_str(&format!("{i} {i}: line {i} HIT\n"));
+        }
+    }
+    input.extend_from_slice(b"tail HIT"); // no final newline
+    want.push_str("50001 50001: tail HIT\n");
+    for t in ["1", "4"] {
+        let o = bytebaker(
+            &["run", "-t", t, "-l", "-e", r#"where contains("HIT") | format("{$line} {$index}: {}")"#],
+            &input,
+        );
+        assert_eq!(stdout(&o), want, "-t {t}");
+    }
+}
+
 #[test]
 fn bytes_output_is_raw() {
     let o = bytebaker(&["run", "-e", "from_hex"], b"00ff");

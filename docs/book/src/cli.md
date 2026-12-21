@@ -222,5 +222,18 @@ and constant arguments bound once. Recipes that only use synchronous
 operations (anything except network and `exec`) take a fast path that
 doesn't use the async runtime, and runs on every core.
 
+When a recipe run with `--lines` or `-0` starts with
+`where contains("text")`, bytebaker searches whole blocks of input for the
+text, as grep does, and skips the lines without it before splitting them
+out. Put the cheapest, most selective `contains` first to get this:
+
+```sh
+# fast: lines without " 500 " are never split out or run
+bytebaker run -l -e 'where contains(" 500 ") | fields | get("0")' access.log
+```
+
+It only applies to a plain `contains` (not `ignore_case`, `not` or a
+test on a field). Line numbers and `$index` still count every line.
+
 See [Benchmarks](benchmarks.md) for timings against the shell pipelines
 that recipes replace.

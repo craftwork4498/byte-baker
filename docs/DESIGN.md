@@ -861,16 +861,17 @@ feature goes in when it fits that, and in the form that fits it best.
   empty recipe with `-l` on the 95 MB benchmark log); `grep` finishes the
   whole grep task in about 80 ms. Done so far: sync plans run on a
   synchronous interpreter; `where` with a simple predicate (`contains`,
-  `starts_with`, `ends_with`, `equals`, `matches`) tests the value in place,
-  and `contains` uses `memchr`; `fields | get("N")` picks one field without
+  `starts_with`, `ends_with`, `equals`, `matches`) is compiled once per plan
+  and tests the value in place; `fields | get("N")` picks one field without
   building the list; `format` renders without copying; one record
-  environment is reused per worker. Together these took the grep task from
-  about 430 ms to 170 ms on one thread. Ideas left, to measure one at a time
-  against the empty-recipe baseline: reuse record buffers instead of
+  environment is reused per worker; a leading `where contains(..)` searches
+  the read buffer as grep does (`Plan::prefilter`) and skips lines without
+  the text unsplit. Together these took the grep task from about 430 ms to
+  45 ms on one thread (grep: about 90 ms). Ideas left, to measure one at a
+  time against the empty-recipe baseline: reuse record buffers instead of
   allocating a `Value` per line; skip UTF-8 checks for ops that work on
-  bytes; for a leading `where contains(..)`/`matches(..)`, search the whole
-  buffer as grep does and only then find the line around a match; render
-  output straight into the write buffer.
+  bytes; a buffer search for a leading `where matches(..)` with a literal
+  prefix, or `ignore_case`; render output straight into the write buffer.
 
 **Not planned** (no fit with a typed text pipeline, or cost far beyond the
 use): image, audio and video ops, OCR, charts, rendering PDF or Markdown,

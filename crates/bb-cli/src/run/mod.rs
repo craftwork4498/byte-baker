@@ -208,6 +208,17 @@ pub async fn run_captured(a: &RunArgs, recipe: Recipe, data: Vec<u8>) -> Result<
     Ok(Captured { output, errors: done.out.errors.unwrap_or_default() })
 }
 
+/// The byte records are split at, or `None` to read inputs whole.
+fn source_delim(a: &RunArgs) -> Option<u8> {
+    if a.null {
+        Some(0)
+    } else if a.lines {
+        Some(b'\n')
+    } else {
+        None
+    }
+}
+
 struct Finished {
     code: ExitCode,
     out: Out,
@@ -227,7 +238,7 @@ async fn execute(
 ) -> Result<Finished> {
     let record_mode = a.lines || a.null;
     let sep: &[u8] = if a.null { b"\0" } else { b"\n" };
-    let source = Source::new(inputs, record_mode.then_some(if a.null { 0 } else { b'\n' }), stdin);
+    let source = Source::new(inputs, source_delim(a), stdin);
 
     // With `collect`, records run the steps before it; the rest runs once at the end.
     let (recipe, tail) = match recipe.split_collect() {
@@ -275,8 +286,9 @@ async fn execute(
     let jobs = if plan.is_stateful() { 1 } else { a.jobs.max(1) };
     let state = State::default();
 
+    let prefilter = source_delim(a).and_then(|d| plan.prefilter(d));
     if parallel {
-        let source = source.into_sync();
+        let source = source.into_sync(prefilter);
         let setup = WorkerSetup { recipe, opts: opts.clone(), vars: a.vars.clone(), files, render };
         if let Some(code) = run_parallel(threads, setup, source, &mut out)? {
             return Ok(Finished { code, out, completed: false });
@@ -292,7 +304,7 @@ async fn execute(
             Box::pin(futures::stream::once(async move { Ok(worker.run_gathered(value, inputs).await) }))
         } else if worker.plan.is_sync() {
             // No async ops: read with std I/O and complete each record immediately.
-            let sync_source = source.into_sync();
+            let sync_source = source.into_sync(prefilter);
             Box::pin(futures::stream::iter(sync_source.map(move |r| r.map(|item| worker.run_sync(item)))))
         } else {
             Box::pin(
