@@ -371,6 +371,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "hmac",
+ "icu_normalizer",
  "idna",
  "jiff",
  "md-5",

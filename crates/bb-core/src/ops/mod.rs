@@ -6,6 +6,7 @@ pub mod bitwise;
 pub mod codecs;
 pub mod compress;
 pub mod data;
+pub mod diff;
 pub(crate) mod digests;
 pub mod encoding;
 pub mod extract;
@@ -24,6 +25,7 @@ pub mod state;
 pub mod symmetric;
 pub mod system;
 pub mod text;
+pub mod textfmt;
 pub mod time;
 pub mod x509;
 
@@ -35,6 +37,8 @@ pub static ALL: &[&[OpDef]] = &[
     codecs::OPS,
     bitwise::OPS,
     text::OPS,
+    textfmt::OPS,
+    diff::OPS,
     extract::OPS,
     hash::OPS,
     symmetric::OPS,

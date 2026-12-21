@@ -29,6 +29,8 @@ regex = "1"
 percent-encoding = "2"
 url = "2" # already in the tree (reqwest)
 idna = "1"
+# Unicode normalisation: the crate and data IDNA already uses.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 sha3 = "0.12"
 shake = "0.1"
 blake2 = "0.11"
