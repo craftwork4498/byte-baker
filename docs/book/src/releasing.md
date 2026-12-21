@@ -65,7 +65,11 @@ the docs), run the **Pages** workflow by hand from the Actions tab. It deploys
 the latest release tag unless you name another. A docs fix has to be on that
 tag to appear, so it otherwise ships with the next release.
 
-`mise run site` builds the same site into `_site/` locally.
+`mise run site` builds the same site into `_site/` locally. It also writes
+`sitemap.xml`, listing every page it built (`scripts/sitemap.sh`). Crawlers
+only read `robots.txt` at the root of a host, which a project site on
+`github.io` doesn't control, so give search engines the sitemap's address
+through their own tools, such as Google Search Console.
 
 The release and Pages jobs don't use build caches, because they produce what
 users download. Every action is pinned to a commit SHA, and Dependabot proposes

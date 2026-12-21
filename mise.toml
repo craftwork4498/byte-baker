@@ -44,6 +44,7 @@ run = [
   "cp -r crates/bb-web/dist _site/app",
   "cp -r docs/book/book _site/book",
   "touch _site/.nojekyll",
+  "bash scripts/sitemap.sh _site",
 ]
 
 [tasks."release:check"]
