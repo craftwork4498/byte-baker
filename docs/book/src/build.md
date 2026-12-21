@@ -66,9 +66,9 @@ the crate's `Cargo.toml`.
 
 ```toml
 [dependencies]
-byte-baker = "0.2"          # imported as bb_cli; needed by main!
-byte-baker-core = "0.2"     # imported as bb_core; needed by recipe!
-byte-baker-macros = "0.2"   # imported as bb_macros
+byte-baker = "0.3"          # imported as bb_cli; needed by main!
+byte-baker-core = "0.3"     # imported as bb_core; needed by recipe!
+byte-baker-macros = "0.3"   # imported as bb_macros
 ```
 
 ```rust,ignore
