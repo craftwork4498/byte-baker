@@ -32,6 +32,14 @@ automatically when that's safe:
 - lists and maps → text as JSON. Bytes inside them that aren't valid
   UTF-8 become `{"bytes": "<base64>"}`.
 
+There is no separate date type. `date_parse` returns a map (`iso`, `unix`,
+`tz`, `year`, `weekday`, …), and the other [Time](ops/time.md) operations
+take that map, a Unix time or text:
+
+```bbk
+date_parse(tz="Europe/London") | date_add("1d") | date_format("%d %b %Y %H:%M %Z")
+```
+
 **Truthiness** (used by conditions): `null`, `false`, `0`, and empty
 text, bytes, lists and maps are false. Everything else is true.
 

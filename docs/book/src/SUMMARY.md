@@ -25,6 +25,7 @@
   - [Data](ops/data.md)
   - [List](ops/list.md)
   - [Math](ops/math.md)
+  - [Time](ops/time.md)
   - [Logic](ops/logic.md)
   - [State](ops/state.md)
   - [Network](ops/network.md)

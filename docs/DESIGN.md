@@ -164,6 +164,7 @@ enum Runner {
 | Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `asn1_parse` (DER tree, like `openssl asn1parse`), `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
 | List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by`, `union`, `intersection`, `difference`, `symmetric_difference` (on a list of lists, e.g. from `fork`) |
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean`, `median`, `stddev`, `variance`, `luhn` |
+| Time        | `date_parse` (text or number → map: ISO 8601, RFC 2822, logs, Unix s/ms/µs/ns, FILETIME, WebKit, Cocoa, strftime), `date_format` (same formats out, converting zones), `date_add` (calendar-aware durations), `date_diff` (of a list of two dates) |
 | Logic       | `contains`, `matches` (regex), `starts_with`, `ends_with`, `equals`, `is_hex`, `is_base64`, `is_utf8`, `not` |
 | Network     | `dns_lookup` (A/AAAA/MX/TXT/NS/CNAME/…, resolver `doh` or `system`), `http_request` (method, url, headers, body → Map), `http_get` (→ body bytes) |
 | System      | `exec` (run a program per record; CLI only, needs `--allow-exec`) |
@@ -417,6 +418,8 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `awk '!seen[$1]++'` | `bytebaker run -le 'where (fields \| first_time(by="0"))'` |
 | `awk 'BEGIN {print "n"} {print}'` | `bytebaker run -le 'if once { prepend("n\n") }'` |
 | `comm -12 <(sort a) <(sort b)` | `bytebaker run -s -e 'map { lines } \| intersection' a b` |
+| `date -u -d @1718798400 +%F` | `echo 1718798400 \| bytebaker run -le 'date_format("%F")'` |
+| `TZ=Asia/Tokyo date -d "$t"` | `bytebaker run -le 'date_format(tz="Asia/Tokyo")'` |
 | `jq -r 'select(.ok) \| .name'` | `bytebaker run -le 'where jq(".ok") \| jq(".name")'` |
 | `xargs -P8 -n1 dig +short` | `bytebaker run -j8 --allow-exec -le 'exec("dig +short {}")'` |
 <!-- ANCHOR_END: shell_idioms -->
@@ -740,8 +743,14 @@ feature goes in when it fits that, and in the form that fits it best.
 
 **2. Logs and incident triage**
 
-- Date and time: parse (formats, Unix seconds/millis, Windows FILETIME),
-  format, convert time zones, differences. There are none today.
+- ~~Date and time~~ Done (`ops/time.rs`): `date_parse`, `date_format`,
+  `date_add` and `date_diff`, on `jiff` with the IANA time zone database
+  bundled, so named zones and DST work the same in the browser and the CLI.
+  That costs 180 KB gzipped (about half code, half zone data), well over
+  the usual budget; accepted because log triage depends on it and initial
+  load on slow connections isn't a priority. If it becomes one, the web app
+  could load the zone data separately, without changing the ops. There is
+  no `now` (recipes are deterministic) and no "local" zone.
 - Extractors returning lists: IPs (v4/v6), emails, URLs, domains, MACs,
   hashes, file paths, dates, and `strings` (printable runs in binary data).
 - Network values: `url_parse` (to a map), defang/fang, IP format changes,
@@ -819,7 +828,7 @@ the "Not planned" list covers the rest.
 | Other | index of coincidence, chi-square, P-list viewer, disassembly, random integers, De Bruijn sequence, UUID generate/analyse, TOTP/HOTP, QR codes, haversine, HTML to text, lorem ipsum, novelties |
 | Flow control | Subsection (planned as a `replace` block); Register, Label/Jump, Merge (covered by variables and block structure); Comment (DSL comments) |
 
-## Implementation status (2026-12-19)
+## Implementation status (2026-12-21)
 
 Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bytebaker run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and recipe variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
@@ -839,7 +848,7 @@ Known gaps:
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
   list ops, or `collect`, instead).
-- The release wasm is about 2.77 MB, 1.09 MB gzipped. The web build uses its
+- The release wasm is about 3.30 MB, 1.28 MB gzipped. The web build uses its
   own `wasm-release` profile (opt-level `z` for every crate, not just bb-web;
   native code at `z` runs about 1.5x slower than at 3, which matters little
   for browser-sized inputs) plus `wasm-opt -Oz`; that took it from 3.9 MB
@@ -853,4 +862,5 @@ Known gaps:
   (ICU4X is the smaller back end). Turning off regex's `perf-*` features on
   wasm would help, but `leptos_config` depends on regex with default
   features, and features are unified. Moving from x509-parser to `x509-cert`
-  saved 14 KB gzipped.
+  saved 14 KB gzipped. Dates (`jiff` and the time zone database) added
+  180 KB gzipped.

@@ -22,6 +22,7 @@ pub enum Category {
     Data,
     List,
     Math,
+    Time,
     Logic,
     State,
     Network,
@@ -39,6 +40,7 @@ impl Category {
         Category::Data,
         Category::List,
         Category::Math,
+        Category::Time,
         Category::Logic,
         Category::State,
         Category::Network,
@@ -344,7 +346,7 @@ mod tests {
         assert!(bitwise.contains(&"xor") && bitwise.contains(&"invert_bits"));
         // Words can come from different places: category and name.
         assert!(find("hashing sha").contains(&"sha256"));
-        assert!(find("no such op").is_empty());
+        assert!(find("zzqx nonsense").is_empty());
         assert!(search_matches("if", "if", "Branch", "Control flow"));
         assert!(search_matches("control", "map", "Apply to each item", "Control flow"));
     }

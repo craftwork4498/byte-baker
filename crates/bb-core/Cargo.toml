@@ -63,6 +63,9 @@ p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8
 # Randomness for RSA encryption, blinding and PSS. On wasm32-unknown-unknown the
 # application picks a backend (bb-web enables getrandom's `wasm_js`).
 getrandom = { version = "0.4", features = ["sys_rng"] }
+# Dates and times. The IANA time zone database is bundled so zones and DST
+# rules are the same in the browser and on every OS.
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

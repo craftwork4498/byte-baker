@@ -22,6 +22,7 @@ pub mod state;
 pub mod symmetric;
 pub mod system;
 pub mod text;
+pub mod time;
 pub mod x509;
 
 use crate::registry::OpDef;
@@ -45,6 +46,7 @@ pub static ALL: &[&[OpDef]] = &[
     asn1::OPS,
     list::OPS,
     math::OPS,
+    time::OPS,
     logic::OPS,
     state::OPS,
     net::OPS,
