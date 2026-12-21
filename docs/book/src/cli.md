@@ -217,21 +217,10 @@ flags as `bytebaker run`. See [Standalone programs](build.md).
 
 ## Performance
 
-See [Benchmarks](benchmarks.md) for the full comparison with shell
-pipelines.
-
 Before running, a recipe is compiled into a plan: operations are looked up
 and constant arguments bound once. Recipes that only use synchronous
 operations (anything except network and `exec`) take a fast path that
-doesn't use the async runtime, and runs on every core. As a rough guide, on
-2 million lines (80 MB) with 12 cores:
+doesn't use the async runtime, and runs on every core.
 
-| Task | `bytebaker` | `bytebaker -t 1` | awk |
-|------|------|-----------|-----|
-| `upper` every line | 0.18 s | 0.62 s | 1.40 s |
-| `where contains("user1") \| upper` | 0.20 s | 0.59 s | 0.36 s |
-| `fields \| get("0") \| math("*", 2)` | 0.20 s | 0.85 s | 0.41 s |
-| `format("{$file}:{$line}: {}")` | 0.22 s | 0.73 s | 0.42 s |
-| `sha256` every line | 0.21 s | 0.54 s | |
-| `hash(algorithm="sha3-512") \| to_base85` | 0.34 s | 1.94 s | |
-| `fields \| get("9") \| collect \| sum` | 0.29 s | 0.96 s | 0.50 s |
+See [Benchmarks](benchmarks.md) for timings against the shell pipelines
+that recipes replace.
