@@ -341,6 +341,9 @@ struct POp {
     /// For `fields` followed by `get("N")`: N, so the field can be picked
     /// without making the others.
     pick: Option<usize>,
+    /// For `fields` followed by a `format` that reads fields by number:
+    /// render it from the line, without making the fields.
+    format: bool,
 }
 
 /// See [`Plan::prefilter`].
@@ -472,8 +475,31 @@ fn compile_list(nodes: &[Node], path: &NodePath, uses_vars: &mut bool) -> Result
         {
             fields.pick = Some(n);
         }
+        // `fields | format("{2} {0}")`: render from the line.
+        let by_number = matches!(&list[i], PNode::Op(f) if f.def.name == "format"
+            && f.bound.as_ref().is_some_and(|a| crate::ops::text::formats_fields_by_number(a.str("template"))));
+        if let (true, PNode::Op(fields)) = (by_number, &mut list[i - 1])
+            && fields.def.name == "fields"
+            && fields.bound.is_some()
+        {
+            fields.format = true;
+        }
     }
     Ok(list)
+}
+
+/// `fields | format(..)` on `v`, given the `format` step `next`: the format
+/// step and its result. `None` runs the two steps as usual.
+fn fields_formatted<'a>(
+    op: &POp,
+    next: Option<&'a PNode>,
+    v: &Value,
+    env: &Env,
+) -> Option<(&'a POp, Result<String, Error>)> {
+    let (true, Some(PNode::Op(fmt)), Value::Text(s)) = (op.format, next, v) else { return None };
+    let (fa, ta) = (op.bound.as_ref()?, fmt.bound.as_ref()?);
+    let r = crate::ops::text::format_fields(s, &Args(fa.0.clone(), env.clone()), ta.str("template"), env)?;
+    Some((fmt, r))
 }
 
 /// `fields | get("N")` on `v`, when the field is there. Otherwise (`None`)
@@ -508,7 +534,7 @@ fn compile_call(call: &OpCall, path: NodePath, uses_vars: &mut bool) -> Result<P
     }
     let vars = call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let test = bound.as_ref().and_then(|a| crate::ops::logic::Test::new(def.name, a));
-    Ok(POp { def, bound, literal, vars, path, test, pick: None })
+    Ok(POp { def, bound, literal, vars, path, test, pick: None, format: false })
 }
 
 fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNode, ExecError> {
@@ -703,6 +729,17 @@ fn run_list_sync(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcome
                 nodes.next(); // the `get`
                 field
             }
+            PNode::Op(op)
+                if op.format
+                    && let Some((fmt, r)) = fields_formatted(op, nodes.as_slice().first(), &cur, env) =>
+            {
+                nodes.next(); // the `format`
+                Value::Text(r.map_err(|e| ExecError {
+                    path: fmt.path.clone(),
+                    op: fmt.def.name.to_string(),
+                    error: e,
+                })?)
+            }
             PNode::Op(op) => match (&op.bound, op.def.run) {
                 (Some(a), Runner::Sync(f)) => {
                     let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
@@ -873,8 +910,25 @@ mod sync_tests {
             "where (fields | get(\"2\") | equals(\"x\"))",
             "where (fields | get(\"9\") | equals(\"x\"))",
             "if (fields | get(\"0\") | contains(\"a\")) { const(\"yes\") }",
+            "fields | format(\"{2} {0}\")",
+            "fields | format(\"{9}|{0}|{{x}}|}\")",
+            "fields | format(\"{01}\") | upper",
+            "fields(delimiter=\"b\") | format(\"<{1}>\")",
+            "fields(delimiter=\"\\\\s\", regex=true) | format(\"{1}\")",
+            "fields(delimiter=\"[\", regex=true) | format(\"{0}\")",
+            "save(\"x\") | fields | format(\"{$x}:{1}\")",
+            "fields | format(\"{$nope}\")",
+            "fields | format(\"{0\")",
+            "fields | format(\"{-1} {}\")",
         ];
-        let inputs = [Value::from("abc"), Value::from("a b x"), Value::from("zz"), Value::from(""), Value::Int(42)];
+        let inputs = [
+            Value::from("abc"),
+            Value::from("a b x"),
+            Value::from("zz"),
+            Value::from(""),
+            Value::Int(42),
+            Value::from(" é\u{a0}b \x0bc\td "),
+        ];
         for src in recipes {
             let plan = Plan::new(&dsl::parse(src).unwrap()).unwrap();
             assert!(plan.is_sync(), "{src}");
@@ -903,5 +957,21 @@ mod sync_tests {
         assert!(!pf("upper | where contains(\"A\")", b'\n'));
         assert!(!pf("where (fields | get(\"0\") | contains(\"a\"))", b'\n'));
         assert!(!pf("where matches(\"a\")", b'\n'));
+    }
+
+    /// `fields | format(..)` is fused only when the template reads fields by number.
+    #[test]
+    fn fuses_fields_format_by_number() {
+        let fused = |src: &str| {
+            let plan = Plan::new(&dsl::parse(src).unwrap()).unwrap();
+            matches!(&plan.steps[0], PNode::Op(op) if op.format)
+        };
+        assert!(fused("fields | format(\"{2} {0}\")"));
+        assert!(fused("fields(delimiter=\",\") | format(\"{$line}: {1} {{}}\")"));
+        assert!(!fused("fields | format(\"{}\")"));
+        assert!(!fused("fields | format(\"{-1}\")"));
+        assert!(!fused("fields | format(\"{0.x}\")"));
+        assert!(!fused("fields | format(\"{0\")"));
+        assert!(!fused("fields | upper"));
     }
 }

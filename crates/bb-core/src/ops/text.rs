@@ -343,6 +343,16 @@ pub(crate) fn template(tpl: &str, v: &Value, env: &crate::exec::Env) -> Result<S
         Value::Text(s) => s.len(),
         _ => 16,
     };
+    render(tpl, hint, env, |out, key| push_text(out, super::data::get_path(v, key).unwrap_or(&Value::Null)))
+}
+
+/// Render `tpl`: `{$name}` from `env`, any other `{key}` by `field`.
+fn render(
+    tpl: &str,
+    hint: usize,
+    env: &crate::exec::Env,
+    mut field: impl FnMut(&mut String, &str) -> Result<()>,
+) -> Result<String> {
     let mut out = String::with_capacity(tpl.len() + hint);
     let mut rest = tpl;
     while let Some(i) = rest.find(['{', '}']) {
@@ -362,11 +372,58 @@ pub(crate) fn template(tpl: &str, v: &Value, env: &crate::exec::Env) -> Result<S
             let val = env.get(name).ok_or_else(|| Error::Arg(format!("unknown variable ${name}")))?;
             push_text(&mut out, super::data::get_path(&val, path).unwrap_or(&Value::Null))?;
         } else {
-            push_text(&mut out, super::data::get_path(v, key).unwrap_or(&Value::Null))?;
+            field(&mut out, key)?;
         }
     }
     out.push_str(rest);
     Ok(out)
+}
+
+/// Whether `format(tpl)` after `fields` only reads fields by number (`{2}`)
+/// and variables, so [`format_fields`] can render it from the line.
+pub(crate) fn formats_fields_by_number(tpl: &str) -> bool {
+    let mut rest = tpl;
+    while let Some(i) = rest.find(['{', '}']) {
+        let (brace, after) = (rest.as_bytes()[i], &rest[i + 1..]);
+        if after.as_bytes().first() == Some(&brace) || brace == b'}' {
+            rest = if after.as_bytes().first() == Some(&brace) { &after[1..] } else { after };
+            continue;
+        }
+        let Some(end) = after.find('}') else { return false };
+        let key = &after[..end];
+        if !(key.starts_with('$') || (!key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()))) {
+            return false;
+        }
+        rest = &after[end + 1..];
+    }
+    true
+}
+
+/// `fields(..) | format(tpl)` on text `s`, without making a value for each
+/// field. `None` (run the two steps as usual) if the delimiter is a bad
+/// regex. Only for templates that pass [`formats_fields_by_number`].
+pub(crate) fn format_fields(s: &str, a: &Args, tpl: &str, env: &crate::exec::Env) -> Option<Result<String>> {
+    let d = a.str("delimiter");
+    // Split as `fields` does.
+    let parts: Vec<&str> = if d.is_empty() {
+        if s.is_ascii() && !s.contains('\x0b') {
+            s.split_ascii_whitespace().collect()
+        } else {
+            s.split_whitespace().collect()
+        }
+    } else if a.bool("regex") {
+        compile(d).ok()?.split(s).collect()
+    } else {
+        s.split(d).collect()
+    };
+    Some(render(tpl, s.len(), env, |out, key| {
+        // A missing field renders as null, as `get_path` gives it.
+        match key.parse::<usize>().ok().and_then(|i| parts.get(i)) {
+            Some(f) => out.push_str(f),
+            None => out.push_str("null"),
+        }
+        Ok(())
+    }))
 }
 
 /// Append a value as text, as `into_text` would give it, without copying text.
