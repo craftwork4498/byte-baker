@@ -32,7 +32,8 @@ OUT=${BENCH_OUT:-$ROOT/target/bench}
 DATA=$OUT/data
 SCRIPTS=$OUT/scripts
 RES=$OUT/results
-LINES=${BENCH_LINES:-1000000}
+# Not LINES: bash resets that to the terminal height after each command.
+NLINES=${BENCH_LINES:-1000000}
 RUNS=${BENCH_RUNS:-5}
 WARMUP=${BENCH_WARMUP:-1}
 
@@ -98,14 +99,14 @@ mkdir -p "$SCRIPTS" "$RES"
 
 # ---------- data ----------
 # Deterministic: the same seed and line count always give the same files.
-stamp="lines=$LINES v2"
+stamp="lines=$NLINES v2"
 if [[ "$(cat "$DATA/.stamp" 2>/dev/null)" != "$stamp" ]]; then
-  say "Generating $LINES lines of access-log data"
+  say "Generating $NLINES lines of access-log data"
   rm -rf "$DATA"
   mkdir -p "$DATA/files"
   # Fields: $1 ip  $3 user  $6 method  $7 path  $9 status  $10 bytes  $11 seconds.
   # IPs follow a power law, so a few are very common (for top-ips).
-  awk -v n="$LINES" -v jsonl="$DATA/access.jsonl" 'BEGIN {
+  awk -v n="$NLINES" -v jsonl="$DATA/access.jsonl" 'BEGIN {
     srand(42)
     split("GET POST PUT DELETE", methods, " ")
     split("200 200 200 200 200 200 200 301 404 500 503", statuses, " ")
@@ -191,7 +192,7 @@ fi
 # ---------- summary ----------
 cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
 {
-  echo "- Data: $LINES log lines ($(du -h access.log | cut -f1)), $RUNS runs per command"
+  echo "- Data: $NLINES log lines ($(du -h access.log | cut -f1)), $RUNS runs per command"
   echo "- Machine: $(nproc) CPUs${cpu:+, $cpu}"
   echo "- bytebaker $("$BB" --version | cut -d' ' -f2)"
   echo
