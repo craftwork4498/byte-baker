@@ -169,7 +169,28 @@ impl Value {
     }
 
     /// Coerce this value to satisfy an operation's declared input kind.
+    #[inline]
     pub fn coerce(self, kind: Kind) -> Result<Value> {
+        // Most values already have the kind: hand them back without the
+        // conversions (this runs before every op, for every record).
+        let fits = matches!(
+            (kind, &self),
+            (Kind::Any, _)
+                | (Kind::Text, Value::Text(_))
+                | (Kind::Bytes, Value::Bytes(_))
+                | (Kind::Number, Value::Int(_) | Value::Float(_))
+                | (Kind::Bool, Value::Bool(_))
+                | (Kind::List, Value::List(_))
+                | (Kind::Map, Value::Map(_))
+                | (Kind::Null, Value::Null)
+        );
+        if fits {
+            return Ok(self);
+        }
+        self.coerce_slow(kind)
+    }
+
+    fn coerce_slow(self, kind: Kind) -> Result<Value> {
         Ok(match kind {
             Kind::Any => self,
             Kind::Bytes => Value::Bytes(self.into_bytes()),
