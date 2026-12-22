@@ -828,44 +828,43 @@ fn run_list_sync(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcome
         cur = match node {
             PNode::Disabled => cur,
             PNode::Skip => return Ok(None),
-            PNode::Op(op)
+            // The fused forms first (see `POp::pick`, `filter_fields` and
+            // `format`); each falls back to running the op as usual. (Not
+            // match guards: `if let` guards need a newer Rust than our MSRV.)
+            PNode::Op(op) => {
                 if op.pick.is_some()
-                    && let Some(field) = picked_field(op, &cur, env) =>
-            {
-                nodes.next(); // the `get`
-                field
-            }
-            PNode::Op(op)
-                if op.filter_fields > 0
-                    && let Some(r) = filter_fields(op, &nodes.as_slice()[..op.filter_fields], &cur, ctx, env) =>
-            {
-                for _ in 0..op.filter_fields {
-                    nodes.next();
+                    && let Some(field) = picked_field(op, &cur, env)
+                {
+                    nodes.next(); // the `get`
+                    field
+                } else if op.filter_fields > 0
+                    && let Some(r) = filter_fields(op, &nodes.as_slice()[..op.filter_fields], &cur, ctx, env)
+                {
+                    for _ in 0..op.filter_fields {
+                        nodes.next();
+                    }
+                    match r? {
+                        Some(v) => v,
+                        None => return Ok(None),
+                    }
+                } else if op.format
+                    && let Some((fmt, r)) = fields_formatted(op, nodes.as_slice().first(), &cur, env)
+                {
+                    nodes.next(); // the `format`
+                    let fail = |e: Error| ExecError { path: fmt.path.clone(), op: fmt.def.name.to_string(), error: e };
+                    Value::Text(r.map_err(fail)?)
+                } else {
+                    match (&op.bound, op.def.run) {
+                        (Some(a), Runner::Sync(f)) => {
+                            let fail =
+                                |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
+                            let input = cur.coerce(op.def.input).map_err(fail)?;
+                            f(input, &Args(a.0.clone(), env.clone())).map_err(fail)?
+                        }
+                        _ => run_op(op, cur, ctx, env).now_or_never().expect("a synchronous plan doesn't wait")?,
+                    }
                 }
-                match r? {
-                    Some(v) => v,
-                    None => return Ok(None),
-                }
             }
-            PNode::Op(op)
-                if op.format
-                    && let Some((fmt, r)) = fields_formatted(op, nodes.as_slice().first(), &cur, env) =>
-            {
-                nodes.next(); // the `format`
-                Value::Text(r.map_err(|e| ExecError {
-                    path: fmt.path.clone(),
-                    op: fmt.def.name.to_string(),
-                    error: e,
-                })?)
-            }
-            PNode::Op(op) => match (&op.bound, op.def.run) {
-                (Some(a), Runner::Sync(f)) => {
-                    let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
-                    let input = cur.coerce(op.def.input).map_err(fail)?;
-                    f(input, &Args(a.0.clone(), env.clone())).map_err(fail)?
-                }
-                _ => run_op(op, cur, ctx, env).now_or_never().expect("a synchronous plan doesn't wait")?,
-            },
             PNode::Where(cond) => {
                 if !eval_cond_sync(cond, &cur, ctx, env)? {
                     return Ok(None);
