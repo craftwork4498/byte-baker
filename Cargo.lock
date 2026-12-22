@@ -257,7 +257,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bb-web"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "byte-baker-core",
  "console_error_panic_hook",
@@ -334,7 +334,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "byte-baker"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "byte-baker-core",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "byte-baker-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "adler2",
  "aes",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "byte-baker-macros"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "byte-baker-core",
 ]
