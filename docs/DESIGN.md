@@ -908,7 +908,7 @@ the "Not planned" list covers the rest.
 | Other | index of coincidence, chi-square, P-list viewer, disassembly, random integers, De Bruijn sequence, UUID generate/analyse, TOTP/HOTP, QR codes, haversine, HTML to text, lorem ipsum, novelties |
 | Flow control | Subsection (planned as a `replace` block); Register, Label/Jump, Merge (covered by variables and block structure); Comment (DSL comments) |
 
-## Implementation status (2026-12-21)
+## Implementation status (2026-12-22)
 
 Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bytebaker run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and recipe variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,

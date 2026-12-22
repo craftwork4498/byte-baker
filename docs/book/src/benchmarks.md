@@ -12,7 +12,7 @@ each one's header gives its shell pipeline. Run them yourself with
 `mise run bench` (or `mise run bench -- grep top-ips` for some), and
 regenerate this page with `mise run bench:docs`.
 
-Last run: 2026-12-21.
+Last run: 2026-12-22.
 
 - Data: 1000000 log lines (95M), 5 runs per command
 - Machine: 12 CPUs, AMD Ryzen 5 7640U w/ Radeon 760M Graphics
@@ -24,58 +24,58 @@ that column is left out (`target/bench/results/*.json` has it).
 
 | task | shell | run, 1 thread | run, all cores | vs shell |
 |------|-----:|-----:|-----:|-----:|
-| awk-columns | 0.21 s | 0.61 s | 0.12 s | 1.7× faster |
-| awk-filter | 0.26 s | 0.62 s | 0.13 s | 2× faster |
-| awk-sum | 0.28 s | 0.54 s | 0.15 s | 1.8× faster |
-| dedupe | 0.48 s | 0.74 s | 0.3 s | 1.6× faster |
-| grep | 93 ms | 0.51 s | 0.12 s | 1.2× slower |
-| grep-only | 0.42 s | 0.47 s | 0.11 s | 3.9× faster |
-| grep-regex | 90 ms | 0.35 s | 0.11 s | 1.3× slower |
-| jq-select | 1.71 s | 1.37 s | 0.23 s | 7.4× faster |
-| pipe-bytes-per-status | 0.32 s | 0.62 s | 0.23 s | 1.4× faster |
-| pipe-distinct-error-users | 0.38 s | 0.48 s | 0.14 s | 2.7× faster |
-| pipe-first-errors | 2.3 ms | 3.4 ms | 6.1 ms | 1.5× slower |
-| pipe-get-rewrite | 98 ms | 0.7 s | 0.13 s | 1.4× slower |
-| pipe-hash-posts | 1.82 s | 0.56 s | 0.56 s | 3.3× faster |
-| pipe-jq-status-counts | 1.73 s | 1.47 s | 0.26 s | 6.6× faster |
-| pipe-templates | 5.63 s | 1.6 s | 0.31 s | 18.3× faster |
-| pipe-top-error-ips | 0.16 s | 0.51 s | 0.13 s | 1.3× faster |
-| sed | 0.32 s | 0.31 s | 0.11 s | 2.9× faster |
-| sed-regex | 3.58 s | 1.44 s | 0.23 s | 15.3× faster |
-| sha256-files | 39 ms | 38 ms | 16 ms | 2.5× faster |
-| sort-numeric | 2.51 s | 1.38 s | 0.77 s | 3.2× faster |
-| top-ips | 0.92 s | 0.57 s | 0.16 s | 5.7× faster |
-| upper | 74 ms | 0.36 s | 0.14 s | 1.9× slower |
-| zcat-count | 0.28 s | 0.2 s | 63 ms | 4.4× faster |
-| zgrep-hash-ips | 6.42 s | 1.01 s | 0.26 s | 25.1× faster |
+| awk-columns | 0.21 s | 0.22 s | 0.1 s | 2× faster |
+| awk-filter | 0.24 s | 0.32 s | 0.11 s | 2.2× faster |
+| awk-sum | 0.26 s | 0.19 s | 0.13 s | 2× faster |
+| dedupe | 0.51 s | 0.36 s | 0.32 s | 1.6× faster |
+| grep | 94 ms | 38 ms | 35 ms | 2.7× faster |
+| grep-only | 0.41 s | 0.35 s | 0.11 s | 3.7× faster |
+| grep-regex | 88 ms | 50 ms | 47 ms | 1.9× faster |
+| jq-select | 1.59 s | 1.17 s | 0.2 s | 8× faster |
+| pipe-bytes-per-status | 0.3 s | 0.44 s | 0.23 s | 1.3× faster |
+| pipe-distinct-error-users | 0.33 s | 0.13 s | 94 ms | 3.5× faster |
+| pipe-first-errors | 1.8 ms | 2.4 ms | 4.7 ms | 1.4× slower |
+| pipe-get-rewrite | 92 ms | 0.14 s | 58 ms | 1.6× faster |
+| pipe-hash-posts | 1.38 s | 0.25 s | 0.25 s | 5.6× faster |
+| pipe-jq-status-counts | 1.62 s | 1.27 s | 0.23 s | 7.1× faster |
+| pipe-templates | 5.46 s | 1.43 s | 0.3 s | 18.5× faster |
+| pipe-top-error-ips | 0.15 s | 53 ms | 39 ms | 3.9× faster |
+| sed | 0.3 s | 0.23 s | 0.11 s | 2.8× faster |
+| sed-regex | 3.36 s | 1.28 s | 0.22 s | 15.6× faster |
+| sha256-files | 35 ms | 40 ms | 15 ms | 2.4× faster |
+| sort-numeric | 2.34 s | 1.6 s | 1.08 s | 2.2× faster |
+| top-ips | 0.83 s | 0.18 s | 0.15 s | 5.7× faster |
+| upper | 74 ms | 0.14 s | 96 ms | 1.3× slower |
+| zcat-count | 0.16 s | 0.23 s | 65 ms | 2.4× faster |
+| zgrep-hash-ips | 5.72 s | 1.03 s | 0.31 s | 18.7× faster |
 
 Peak memory (resident set):
 
 | task | shell | run, 1 thread | run, all cores |
 |------|-----:|-----:|-----:|
-| awk-columns | 5 MB | 13 MB | 71 MB |
-| awk-filter | 5 MB | 13 MB | 49 MB |
+| awk-columns | 5 MB | 13 MB | 35 MB |
+| awk-filter | 5 MB | 13 MB | 45 MB |
 | awk-sum | 5 MB | 83 MB | 135 MB |
-| dedupe | 34 MB | 87 MB | 139 MB |
-| grep | 4 MB | 13 MB | 39 MB |
-| grep-only | 4 MB | 13 MB | 42 MB |
-| grep-regex | 4 MB | 14 MB | 40 MB |
-| jq-select | 4 MB | 13 MB | 39 MB |
-| pipe-bytes-per-status | 5 MB | 121 MB | 189 MB |
-| pipe-distinct-error-users | 9 MB | 38 MB | 70 MB |
-| pipe-first-errors | 5 MB | 13 MB | 42 MB |
-| pipe-get-rewrite | 5 MB | 13 MB | 39 MB |
-| pipe-hash-posts | 5 MB | 197 MB | 197 MB |
-| pipe-jq-status-counts | 9 MB | 25 MB | 69 MB |
-| pipe-templates | 12 MB | 152 MB | 212 MB |
-| pipe-top-error-ips | 7 MB | 17 MB | 63 MB |
-| sed | 4 MB | 13 MB | 51 MB |
+| dedupe | 34 MB | 87 MB | 135 MB |
+| grep | 4 MB | 13 MB | 73 MB |
+| grep-only | 4 MB | 14 MB | 38 MB |
+| grep-regex | 4 MB | 13 MB | 78 MB |
+| jq-select | 4 MB | 13 MB | 40 MB |
+| pipe-bytes-per-status | 5 MB | 121 MB | 183 MB |
+| pipe-distinct-error-users | 9 MB | 38 MB | 80 MB |
+| pipe-first-errors | 5 MB | 13 MB | 27 MB |
+| pipe-get-rewrite | 5 MB | 13 MB | 45 MB |
+| pipe-hash-posts | 5 MB | 197 MB | 198 MB |
+| pipe-jq-status-counts | 9 MB | 25 MB | 70 MB |
+| pipe-templates | 12 MB | 152 MB | 224 MB |
+| pipe-top-error-ips | 7 MB | 23 MB | 58 MB |
+| sed | 4 MB | 13 MB | 49 MB |
 | sed-regex | 4 MB | 13 MB | 114 MB |
-| sha256-files | 4 MB | 13 MB | 25 MB |
-| sort-numeric | 219 MB | 408 MB | 475 MB |
-| top-ips | 9 MB | 77 MB | 139 MB |
-| upper | 4 MB | 13 MB | 141 MB |
-| zcat-count | 4 MB | 61 MB | 332 MB |
+| sha256-files | 4 MB | 13 MB | 27 MB |
+| sort-numeric | 219 MB | 401 MB | 458 MB |
+| top-ips | 9 MB | 75 MB | 130 MB |
+| upper | 4 MB | 13 MB | 69 MB |
+| zcat-count | 4 MB | 61 MB | 328 MB |
 | zgrep-hash-ips | 11 MB | 162 MB | 369 MB |
 
 Shell commands per task:
