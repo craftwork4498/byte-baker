@@ -35,6 +35,14 @@ run = "cargo clippy --workspace --exclude bb-web --all-targets -- -D warnings"
 description = "clippy on the web UI (wasm target)"
 run = "cargo clippy -p bb-web --target wasm32-unknown-unknown -- -D warnings"
 
+[tasks."lint:msrv"]
+description = "cargo check with the minimum Rust version (rust-version in Cargo.toml), as CI does"
+run = """
+msrv=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
+rustup toolchain list | grep -q "^$msrv-" || rustup toolchain install "$msrv" --profile minimal
+cargo +"$msrv" check --locked --quiet -p byte-baker -p byte-baker-core -p byte-baker-macros --all-targets
+"""
+
 [tasks.site]
 description = "Build the site into _site/, as deployed to GitHub Pages: the landing page, the web UI at /app/ and the book at /book/. SITE_URL sets the address it says it lives at"
 depends = ["web:build", "docs"]

@@ -50,6 +50,7 @@ The toolchain is managed with mise (see `mise.toml`):
 ```sh
 mise run test        # all native tests
 mise run lint        # fmt + clippy, native and wasm (-D warnings)
+mise run lint:msrv   # cargo check with the minimum Rust version (rust-version)
 mise run check       # every pre-commit hook on all files
 mise run web         # web app dev server
 mise run web:build   # release web build (uses the wasm-release profile)
@@ -58,11 +59,14 @@ mise run bench       # benchmarks
 mise run bench:docs  # run them all and write docs/book/src/benchmarks.md
 ```
 
-The pre-commit hooks run fmt, both clippies, the tests and the book build.
+The pre-commit hooks run fmt, both clippies, a check with the minimum Rust
+version, the tests and the book build.
 Don't bypass them; fix what they report. Remember wasm differs: `usize` is
 32 bits there, and clippy runs separately for `wasm32-unknown-unknown`.
 
-The published crates must build with Rust 1.88 (`rust-version`, checked in CI).
+The published crates must build with Rust 1.88 (`rust-version`, checked by
+`mise run lint:msrv`, the pre-commit hooks and CI). That rules out newer
+language features such as `if let` guards on match arms (Rust 1.95).
 
 ## Adding or changing an operation
 

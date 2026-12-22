@@ -33,6 +33,12 @@ repos:
         language: system
         files: ^(crates/bb-(core|web)/|Cargo\.(toml|lock)$)
         pass_filenames: false
+      - id: msrv
+        name: cargo check (minimum Rust version)
+        entry: mise run lint:msrv
+        language: system
+        files: (\.rs|Cargo\.toml|Cargo\.lock)$
+        pass_filenames: false
       - id: test
         name: cargo test
         entry: mise run test

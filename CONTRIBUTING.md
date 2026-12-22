@@ -7,7 +7,7 @@ wasm32 target, plus [trunk](https://trunkrs.dev) and mdbook.
 
 ```sh
 mise install
-mise run hooks       # install git pre-commit hooks (prek): fmt, clippy, tests, docs
+mise run hooks       # install git pre-commit hooks (prek): fmt, clippy, MSRV, tests, docs
 ```
 
 ## Everyday tasks
@@ -15,6 +15,7 @@ mise run hooks       # install git pre-commit hooks (prek): fmt, clippy, tests, 
 ```sh
 mise run test        # all native tests
 mise run lint        # fmt + clippy (native and wasm)
+mise run lint:msrv   # cargo check with the minimum Rust version
 mise run check       # run every hook on all files
 mise run web         # dev server for the web app (hot reload)
 mise run web:build   # static site -> crates/bb-web/dist
