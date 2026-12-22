@@ -10,7 +10,7 @@ pub static OPS: &[OpDef] = &[
         args: &[],
         input: Kind::Text,
         output: Kind::Text,
-        run: Runner::Sync(|v, _| Ok(v.into_text()?.to_uppercase().into())),
+        run: Runner::Sync(|v, _| Ok(change_case(v.into_text()?, true).into())),
     },
     OpDef {
         name: "lower",
@@ -197,6 +197,18 @@ pub static OPS: &[OpDef] = &[
         run: Runner::Sync(substring),
     },
 ];
+
+/// Upper- or lower-case `s`: in place when it's ASCII (the common case,
+/// and the same answer), keeping the buffer for the writer.
+fn change_case(mut s: String, upper: bool) -> String {
+    match (s.is_ascii(), upper) {
+        (true, true) => s.make_ascii_uppercase(),
+        (true, false) => s.make_ascii_lowercase(),
+        (false, true) => return s.to_uppercase(),
+        (false, false) => return s.to_lowercase(),
+    }
+    s
+}
 
 /// Compile a regex, cached per thread: a recipe uses the same few patterns
 /// for every record, and compiling costs far more than matching a line. It's
@@ -439,6 +451,14 @@ fn remove_whitespace(v: Value, a: &Args) -> Result<Value> {
 mod fields_tests {
     use super::super::test_util::op;
     use crate::Value;
+
+    #[test]
+    fn change_case_matches_std() {
+        for s in ["", "abc XYZ 123 !~", "\x7f\0", "naïve CAFÉ", "straße", "ǅ İ ß"] {
+            assert_eq!(super::change_case(s.into(), true), s.to_uppercase(), "{s:?}");
+            assert_eq!(super::change_case(s.into(), false), s.to_lowercase(), "{s:?}");
+        }
+    }
 
     /// The template code before it was optimised, to check the new one against.
     fn template_reference(tpl: &str, v: &Value, env: &crate::exec::Env) -> crate::error::Result<String> {
