@@ -857,21 +857,25 @@ feature goes in when it fits that, and in the form that fits it best.
   need more syntax; add it if someone asks.
 - Keep the web app's size in check (see "Known gaps").
 - Lower the per-line cost on one thread further. Splitting a file into
-  records costs about 90–130 ms per million lines before any op runs (an
-  empty recipe with `-l` on the 95 MB benchmark log); `grep` finishes the
-  whole grep task in about 80 ms. Done so far: sync plans run on a
-  synchronous interpreter; `where` with a simple predicate (`contains`,
-  `starts_with`, `ends_with`, `equals`, `matches`) is compiled once per plan
-  and tests the value in place; `fields | get("N")` picks one field without
-  building the list; `format` renders without copying; one record
-  environment is reused per worker; a leading `where contains(..)` searches
-  the read buffer as grep does (`Plan::prefilter`) and skips lines without
-  the text unsplit. Together these took the grep task from about 430 ms to
-  45 ms on one thread (grep: about 90 ms). Ideas left, to measure one at a
-  time against the empty-recipe baseline: reuse record buffers instead of
-  allocating a `Value` per line; skip UTF-8 checks for ops that work on
-  bytes; a buffer search for a leading `where matches(..)` with a literal
-  prefix, or `ignore_case`; render output straight into the write buffer.
+  records costs about 70–100 ms per million lines before any op runs (an
+  empty recipe with `-l` on the 95 MB benchmark log); `wc -l` reads the
+  file in 16 ms. Done so far: sync plans run on a synchronous interpreter,
+  in a plain loop; `where` with a simple predicate (`contains`,
+  `starts_with`, `ends_with`, `equals`, `matches`) is compiled once per
+  plan and tests the value in place; a leading `where contains(..)`, or an
+  unanchored `where matches(..)`, searches the read buffer as grep does
+  (`Plan::prefilter`) and skips lines without a match unsplit;
+  `fields | get("N")`, `fields | format("{2} {0}")` and
+  `fields | where (get("8") | ...) | get("6")` make only the fields they
+  read; `format` renders without copying; `coerce` returns values that
+  already have the kind; `upper`/`lower` change ASCII in place; one record
+  environment is reused per worker. On one thread the grep task went from
+  about 430 ms to 40 ms (grep: about 90 ms) and awk-columns from 500 ms to
+  215 ms (awk: about 215 ms). Ideas left, to measure one at a time against
+  the empty-recipe baseline: reuse record buffers instead of allocating a
+  `Value` per line; skip UTF-8 checks for ops that work on bytes; a buffer
+  search for `ignore_case`; render output straight into the write buffer;
+  the cost of each op call (about 17 ns, mostly moving values).
 
 **Not planned** (no fit with a typed text pipeline, or cost far beyond the
 use): image, audio and video ops, OCR, charts, rendering PDF or Markdown,

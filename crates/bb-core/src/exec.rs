@@ -352,12 +352,31 @@ struct POp {
 
 /// See [`Plan::prefilter`].
 #[derive(Clone, Debug)]
-pub struct Prefilter(memchr::memmem::Finder<'static>);
+pub enum Prefilter {
+    Literal(Box<memchr::memmem::Finder<'static>>),
+    /// `matches` only passes text, and gives an error for a record that
+    /// isn't UTF-8, so such records mustn't be skipped (see `skips`).
+    Regex(regex::bytes::Regex),
+}
 
 impl Prefilter {
-    /// Where the string first occurs in `haystack`.
+    /// Where the first match in `haystack` starts.
     pub fn find(&self, haystack: &[u8]) -> Option<usize> {
-        self.0.find(haystack)
+        match self {
+            Prefilter::Literal(f) => f.find(haystack),
+            Prefilter::Regex(re) => re.find(haystack).map(|m| m.start()),
+        }
+    }
+
+    /// How much of `records` (whole records with no match) can be
+    /// skipped: all of it, or for a regex, up to the first record that
+    /// isn't valid UTF-8 (which would give an error).
+    pub fn skips(&self, records: &[u8], delim: u8) -> usize {
+        let Prefilter::Regex(_) = self else { return records.len() };
+        match std::str::from_utf8(records) {
+            Ok(_) => records.len(),
+            Err(e) => memchr::memrchr(delim, &records[..e.valid_up_to()]).map_or(0, |i| i + 1),
+        }
     }
 }
 
@@ -383,17 +402,38 @@ impl Plan {
         self.is_sync
     }
 
-    /// A fixed string that every record split at `delim` must contain to
-    /// get past the recipe's first step, a leading `where contains(..)`.
-    /// A host reading records from a buffer can search the whole buffer for
-    /// it, as grep does, and skip the records before the next match without
-    /// running them: they would give no output, errors or variables.
+    /// What every record split at `delim` must contain to get past the
+    /// recipe's first step: a leading `where contains(..)` or
+    /// `where matches(..)`. A host reading records from a buffer can search
+    /// the whole buffer for it, as grep does, and skip the records before
+    /// the next match without running them: they would give no output,
+    /// errors or variables. A match may still be in a record that fails the
+    /// step (the host runs that record as usual), but no record that passes
+    /// is skipped.
     pub fn prefilter(&self, delim: u8) -> Option<Prefilter> {
         let PNode::Where(cond) = self.steps.first()? else { return None };
         let [PNode::Op(op)] = &cond.steps[..] else { return None };
-        let Some(crate::ops::logic::Test::Contains(f)) = &op.test else { return None };
-        let needle = f.needle();
-        (!cond.negate && !needle.is_empty() && !needle.contains(&delim)).then(|| Prefilter(f.as_ref().clone()))
+        if cond.negate {
+            return None;
+        }
+        match op.test.as_ref()? {
+            crate::ops::logic::Test::Contains(f) => {
+                let needle = f.needle();
+                (!needle.is_empty() && !needle.contains(&delim)).then(|| Prefilter::Literal(f.clone()))
+            }
+            // Without anchors, a regex that matches a record's text matches
+            // the same bytes in the buffer: word boundaries see the
+            // delimiter (or a stripped `\r`) as a non-word character, as
+            // they see the ends of the text.
+            crate::ops::logic::Test::Matches(re) => {
+                let hir = regex_syntax::parse(re.as_str()).ok()?;
+                if hir.properties().look_set().contains_anchor() {
+                    return None;
+                }
+                regex::bytes::Regex::new(re.as_str()).ok().map(Prefilter::Regex)
+            }
+            _ => None,
+        }
     }
 
     /// Whether the recipe reads or writes variables. Hosts can skip setting
@@ -1029,9 +1069,9 @@ mod sync_tests {
     }
 
     /// Only a leading, plain `where contains(..)` whose text can't span
-    /// records gives a prefilter.
+    /// records, or `where matches(..)` without anchors, gives a prefilter.
     #[test]
-    fn prefilter_only_for_a_leading_contains() {
+    fn prefilter_for_a_leading_contains_or_matches() {
         let pf = |src: &str, delim: u8| Plan::new(&dsl::parse(src).unwrap()).unwrap().prefilter(delim).is_some();
         assert!(pf("where contains(\" 500 \") | upper", b'\n'));
         assert!(pf("where contains(\"a\nb\")", 0));
@@ -1041,7 +1081,12 @@ mod sync_tests {
         assert!(!pf("where contains(\"a\", ignore_case=true)", b'\n'));
         assert!(!pf("upper | where contains(\"A\")", b'\n'));
         assert!(!pf("where (fields | get(\"0\") | contains(\"a\"))", b'\n'));
-        assert!(!pf("where matches(\"a\")", b'\n'));
+        assert!(pf("where matches(\"a\")", b'\n'));
+        assert!(pf("where matches(\"\\\\buser[0-9]+\\\\b [^ ]+\")", b'\n'));
+        assert!(!pf("where matches(\"^a\")", b'\n'));
+        assert!(!pf("where matches(\"a$\")", b'\n'));
+        assert!(!pf("where matches(\"(?m)a\\\\z\")", b'\n'));
+        assert!(!pf("where not matches(\"a\")", b'\n'));
     }
 
     /// `fields | format(..)` is fused only when the template reads fields by number.

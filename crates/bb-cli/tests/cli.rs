@@ -60,6 +60,26 @@ fn where_contains_skips_but_counts_lines() {
     }
 }
 
+/// A leading `where matches(..)` searches the buffer too, but must still
+/// run (and report) lines that aren't UTF-8, and anchored patterns must
+/// still see each line on its own.
+#[test]
+fn where_matches_skips_but_reports_bad_lines() {
+    let mut input = Vec::new();
+    for i in 1..=30_000 {
+        input.extend_from_slice(format!("n{i} ").as_bytes());
+        input.extend_from_slice(if i % 5000 == 0 { b"\xff\n" } else { b"x\n" });
+    }
+    for pattern in [r"^n2999[0-9] ", r"\bn2999[0-9] "] {
+        let recipe = format!(r#"where matches(r"{pattern}") | format("{{$line}}")"#);
+        let o = bytebaker(&["run", "-t", "1", "-l", "-k", "-e", &recipe], &input);
+        assert_eq!(stdout(&o), "29990\n29991\n29992\n29993\n29994\n29995\n29996\n29997\n29998\n29999\n");
+        let errors = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(errors.lines().count(), 6, "{pattern}: {errors}");
+        assert!(errors.contains(":5000: matches"), "{pattern}: {errors}");
+    }
+}
+
 #[test]
 fn bytes_output_is_raw() {
     let o = bytebaker(&["run", "-e", "from_hex"], b"00ff");

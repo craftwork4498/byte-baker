@@ -384,6 +384,7 @@ dependencies = [
  "pkcs1",
  "pkcs8",
  "regex",
+ "regex-syntax",
  "reqwest",
  "ripemd",
  "rsa",

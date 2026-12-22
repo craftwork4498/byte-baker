@@ -180,6 +180,9 @@ fn skip_to_match(reader: &mut impl std::io::BufRead, delim: u8, p: &Prefilter) -
             Some(at) => (memchr::memrchr(delim, &whole[..at]).map_or(0, |i| i + 1), true),
             None => (whole.len(), false),
         };
+        // Records the prefilter can't skip (see `Prefilter::skips`) are read as usual.
+        let can = p.skips(&whole[..upto], delim);
+        let (upto, done) = if can < upto { (can, true) } else { (upto, done) };
         skipped += memchr::memchr_iter(delim, &whole[..upto]).count();
         reader.consume(upto);
         if done {
