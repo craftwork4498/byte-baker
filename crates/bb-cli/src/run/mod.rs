@@ -298,33 +298,43 @@ async fn execute(
         let files = if a.slurp { vec![String::new()] } else { files };
         let worker = Worker::new(plan, Ctx::with_options(opts.clone()), &a.vars, &files, render, state.clone());
         let worker = &worker;
-        let mut stream: Pin<Box<dyn Stream<Item = Result<Rendered>>>> = if a.slurp {
-            let items: Vec<Item> = source.into_stream().collect::<Vec<_>>().await.into_iter().collect::<Result<_>>()?;
-            let value = Value::List(items.into_iter().map(|i| i.value).collect());
-            Box::pin(futures::stream::once(async move { Ok(worker.run_gathered(value, inputs).await) }))
-        } else if worker.plan.is_sync() {
-            // No async ops: read with std I/O and complete each record immediately.
-            let sync_source = source.into_sync(prefilter);
-            Box::pin(futures::stream::iter(sync_source.map(move |r| r.map(|item| worker.run_sync(item)))))
-        } else {
-            Box::pin(
-                source
-                    .into_stream()
-                    .map(move |r| async move {
-                        match r {
-                            Ok(item) => Ok(worker.run(item).await),
-                            Err(e) => Err(e),
-                        }
-                    })
-                    .buffered(jobs),
-            )
-        };
-        while let Some(res) = stream.next().await {
-            if let Some(code) = out.handle(res?)? {
-                return Ok(Finished { code, out, completed: false });
+        if !a.slurp && worker.plan.is_sync() {
+            // No async ops: read with std I/O and complete each record
+            // immediately, in a plain loop (a stream costs more per record).
+            for r in source.into_sync(prefilter) {
+                if let Some(code) = out.handle(worker.run_sync(r?))? {
+                    return Ok(Finished { code, out, completed: false });
+                }
+                if out.stopped {
+                    break; // no more records are read
+                }
             }
-            if out.stopped {
-                break; // records in flight are dropped, and no more are read
+        } else {
+            let mut stream: Pin<Box<dyn Stream<Item = Result<Rendered>>>> = if a.slurp {
+                let items: Vec<Item> =
+                    source.into_stream().collect::<Vec<_>>().await.into_iter().collect::<Result<_>>()?;
+                let value = Value::List(items.into_iter().map(|i| i.value).collect());
+                Box::pin(futures::stream::once(async move { Ok(worker.run_gathered(value, inputs).await) }))
+            } else {
+                Box::pin(
+                    source
+                        .into_stream()
+                        .map(move |r| async move {
+                            match r {
+                                Ok(item) => Ok(worker.run(item).await),
+                                Err(e) => Err(e),
+                            }
+                        })
+                        .buffered(jobs),
+                )
+            };
+            while let Some(res) = stream.next().await {
+                if let Some(code) = out.handle(res?)? {
+                    return Ok(Finished { code, out, completed: false });
+                }
+                if out.stopped {
+                    break; // records in flight are dropped, and no more are read
+                }
             }
         }
     }
