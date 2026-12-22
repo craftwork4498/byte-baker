@@ -344,6 +344,10 @@ struct POp {
     /// For `fields` followed by a `format` that reads fields by number:
     /// render it from the line, without making the fields.
     format: bool,
+    /// For `fields` followed by `where`s that each start with `get("N")`
+    /// and then a `get("M")`: how many steps that is, so only the fields
+    /// they read are made.
+    filter_fields: usize,
 }
 
 /// See [`Plan::prefilter`].
@@ -485,7 +489,57 @@ fn compile_list(nodes: &[Node], path: &NodePath, uses_vars: &mut bool) -> Result
             fields.format = true;
         }
     }
+    // `fields | where (get("8") | ...) | get("6")`, awk's `$9 >= 500 {print $7}`.
+    for i in 0..list.len() {
+        let mut j = i + 1;
+        while let Some(PNode::Where(c)) = list.get(j)
+            && c.steps.first().and_then(digit_get).is_some()
+        {
+            j += 1;
+        }
+        if j > i + 1
+            && list.get(j).and_then(digit_get).is_some()
+            && let PNode::Op(fields) = &mut list[i]
+            && fields.def.name == "fields"
+            && fields.bound.is_some()
+        {
+            fields.filter_fields = j - i;
+        }
+    }
     Ok(list)
+}
+
+/// N, for a `get("N")` step with a plain field number.
+fn digit_get(node: &PNode) -> Option<usize> {
+    let PNode::Op(op) = node else { return None };
+    let path = op.bound.as_ref().filter(|_| op.def.name == "get")?.str("path");
+    path.bytes().all(|b| b.is_ascii_digit()).then(|| path.parse().ok()).flatten()
+}
+
+/// `fields`, the `where`s and the `get` after it (`rest`, see
+/// `POp::filter_fields`) on `v`, making only the fields they read. `None`
+/// when a field is missing (or `v` isn't text): nothing has run, and the
+/// steps run as usual, with their usual errors and defaults.
+fn filter_fields(op: &POp, rest: &[PNode], v: &Value, ctx: &Ctx, env: &Env) -> Option<Outcome> {
+    let (Value::Text(s), Some(bound)) = (v, &op.bound) else { return None };
+    let parts = crate::ops::text::field_slices(s, &Args(bound.0.clone(), env.clone()))?;
+    let field = |node: &PNode| digit_get(node).and_then(|n| parts.get(n));
+    let (wheres, last) = rest.split_at(rest.len() - 1);
+    let conds: Vec<&PCond> =
+        wheres.iter().filter_map(|w| if let PNode::Where(c) = w { Some(c) } else { None }).collect();
+    if conds.iter().any(|c| field(&c.steps[0]).is_none()) || field(&last[0]).is_none() {
+        return None;
+    }
+    let run = || {
+        for c in conds {
+            let start = Value::from(*field(&c.steps[0]).expect("checked above"));
+            if !cond_from(c, &c.steps[1..], Cow::Owned(start), ctx, env)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Value::from(*field(&last[0]).expect("checked above"))))
+    };
+    Some(run())
 }
 
 /// `fields | format(..)` on `v`, given the `format` step `next`: the format
@@ -534,7 +588,7 @@ fn compile_call(call: &OpCall, path: NodePath, uses_vars: &mut bool) -> Result<P
     }
     let vars = call.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let test = bound.as_ref().and_then(|a| crate::ops::logic::Test::new(def.name, a));
-    Ok(POp { def, bound, literal, vars, path, test, pick: None, format: false })
+    Ok(POp { def, bound, literal, vars, path, test, pick: None, format: false, filter_fields: 0 })
 }
 
 fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNode, ExecError> {
@@ -677,6 +731,18 @@ fn eval_cond_sync(cond: &PCond, input: &Value, ctx: &Ctx, env: &Env) -> Result<b
         Ok(done) => return Ok(done),
         Err(rest) => rest,
     };
+    cond_from(cond, steps, start, ctx, env)
+}
+
+/// The rest of a condition: `steps` (the end of `cond`'s) on `start`.
+fn cond_from(cond: &PCond, steps: &[PNode], start: Cow<'_, Value>, ctx: &Ctx, env: &Env) -> Result<bool, ExecError> {
+    if let [PNode::Op(op)] = steps
+        && let Some(test) = &op.test
+        && let Some(r) = test.test(&start)
+    {
+        let fail = |e: Error| ExecError { path: op.path.clone(), op: op.def.name.to_string(), error: e };
+        return Ok(r.map_err(fail)? != cond.negate);
+    }
     let v = run_list_sync(steps, start.into_owned(), ctx, env)?;
     Ok(v.is_some_and(|v| v.truthy()) != cond.negate)
 }
@@ -728,6 +794,18 @@ fn run_list_sync(nodes: &[PNode], input: Value, ctx: &Ctx, env: &Env) -> Outcome
             {
                 nodes.next(); // the `get`
                 field
+            }
+            PNode::Op(op)
+                if op.filter_fields > 0
+                    && let Some(r) = filter_fields(op, &nodes.as_slice()[..op.filter_fields], &cur, ctx, env) =>
+            {
+                for _ in 0..op.filter_fields {
+                    nodes.next();
+                }
+                match r? {
+                    Some(v) => v,
+                    None => return Ok(None),
+                }
             }
             PNode::Op(op)
                 if op.format
@@ -920,6 +998,13 @@ mod sync_tests {
             "fields | format(\"{$nope}\")",
             "fields | format(\"{0\")",
             "fields | format(\"{-1} {}\")",
+            "fields | where (get(\"1\") | equals(\"b\")) | get(\"2\")",
+            "fields | where (get(\"0\") | length | compare(\">\", 1)) | where not (get(\"1\") | contains(\"x\")) | get(\"0\") | upper",
+            "fields | where (get(\"5\") | equals(\"b\")) | get(\"0\")",
+            "fields | where (get(\"0\") | equals(\"a\")) | get(\"7\", default=\"none\")",
+            "fields | where (get(\"0\") | compare(\">=\", 1)) | get(\"1\")",
+            "fields | where (get(\"0\") | stop) | get(\"1\")",
+            "fields(delimiter=\"[\", regex=true) | where (get(\"0\")) | get(\"0\")",
         ];
         let inputs = [
             Value::from("abc"),
@@ -973,5 +1058,22 @@ mod sync_tests {
         assert!(!fused("fields | format(\"{0.x}\")"));
         assert!(!fused("fields | format(\"{0\")"));
         assert!(!fused("fields | upper"));
+    }
+
+    #[test]
+    fn filters_fields_when_only_gets_read_them() {
+        let covered = |src: &str| match &Plan::new(&dsl::parse(src).unwrap()).unwrap().steps[0] {
+            PNode::Op(op) => op.filter_fields,
+            _ => 0,
+        };
+        assert_eq!(covered("fields | where (get(\"8\") | compare(\">=\", 500)) | get(\"6\")"), 2);
+        assert_eq!(
+            covered("fields | where (get(\"1\")) | where not (get(\"2\") | equals(\"x\")) | get(\"0\") | upper"),
+            3
+        );
+        assert_eq!(covered("fields | get(\"6\")"), 0);
+        assert_eq!(covered("fields | where (get(\"1\")) | upper"), 0);
+        assert_eq!(covered("fields | where (length | compare(\">\", 1)) | get(\"0\")"), 0);
+        assert_eq!(covered("fields | where (get(\"-1\")) | get(\"0\")"), 0);
     }
 }

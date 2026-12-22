@@ -399,13 +399,11 @@ pub(crate) fn formats_fields_by_number(tpl: &str) -> bool {
     true
 }
 
-/// `fields(..) | format(tpl)` on text `s`, without making a value for each
-/// field. `None` (run the two steps as usual) if the delimiter is a bad
-/// regex. Only for templates that pass [`formats_fields_by_number`].
-pub(crate) fn format_fields(s: &str, a: &Args, tpl: &str, env: &crate::exec::Env) -> Option<Result<String>> {
+/// The fields of `s` as `fields` with args `a` splits it, as slices; `None`
+/// if the delimiter is a bad regex.
+pub(crate) fn field_slices<'a>(s: &'a str, a: &Args) -> Option<Vec<&'a str>> {
     let d = a.str("delimiter");
-    // Split as `fields` does.
-    let parts: Vec<&str> = if d.is_empty() {
+    Some(if d.is_empty() {
         if s.is_ascii() && !s.contains('\x0b') {
             s.split_ascii_whitespace().collect()
         } else {
@@ -415,7 +413,14 @@ pub(crate) fn format_fields(s: &str, a: &Args, tpl: &str, env: &crate::exec::Env
         compile(d).ok()?.split(s).collect()
     } else {
         s.split(d).collect()
-    };
+    })
+}
+
+/// `fields(..) | format(tpl)` on text `s`, without making a value for each
+/// field. `None` (run the two steps as usual) if the delimiter is a bad
+/// regex. Only for templates that pass [`formats_fields_by_number`].
+pub(crate) fn format_fields(s: &str, a: &Args, tpl: &str, env: &crate::exec::Env) -> Option<Result<String>> {
+    let parts = field_slices(s, a)?;
     Some(render(tpl, s.len(), env, |out, key| {
         // A missing field renders as null, as `get_path` gives it.
         match key.parse::<usize>().ok().and_then(|i| parts.get(i)) {
