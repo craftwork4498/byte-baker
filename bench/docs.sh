@@ -19,10 +19,10 @@ bash "$ROOT/bench/run.sh"
 # Benchmarks
 
 `bytebaker` against the shell pipelines it replaces, on generated web server
-logs. Each task is timed as the pipeline, as the recipe with `bytebaker run` on
-one thread, and as the recipe compiled with `bytebaker build` on one thread
-and on all cores. Every variant must print the same as the pipeline, or the run
-fails.
+logs. Each task is timed as the pipeline and as the recipe with
+`bytebaker run`, on one thread and on all cores. Every variant must print the
+same as the pipeline, or the run fails. Programs from `bytebaker build` run the
+same engine as `bytebaker run`, at the same speed, so they aren't timed.
 
 The tasks are the `.bbk` files in
 [`bench/recipes`](https://github.com/craftwork4498/byte-baker/tree/main/bench/recipes);

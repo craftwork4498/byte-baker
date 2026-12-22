@@ -2,7 +2,9 @@
 # Benchmark common text-processing jobs. Each job is timed as:
 #   - the shell pipeline, run inline and as an executable shell script
 #   - `bytebaker run` with the recipe, on one thread and on all cores
-#   - the recipe compiled with `bytebaker build`, on one thread and on all cores
+# Programs from `bytebaker build` aren't timed: they embed the recipe and run
+# the same engine as `bytebaker run`, and timed within noise of it, while
+# compiling them took most of a full run.
 #
 # Usage: bench/run.sh [TASK...]    (or: mise run bench [TASK...])
 #
@@ -28,7 +30,6 @@ trap 'echo "bench: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${BENCH_OUT:-$ROOT/target/bench}
 DATA=$OUT/data
-BIN=$OUT/bin
 SCRIPTS=$OUT/scripts
 RES=$OUT/results
 LINES=${BENCH_LINES:-1000000}
@@ -72,10 +73,10 @@ header() { sed -n "s/^# $2: //p" "$1" | head -1; }
 bb_flags() { sed -n '1s|^#!/usr/bin/env -S bytebaker run *||p' "$1"; }
 
 # The variants, as hyperfine names them, and those the summary shows: "shell
-# script" is within noise of "shell", and "bytebaker run" of "bytebaker build".
-VARIANTS=("shell" "shell script" "bytebaker run, 1 thread" "bytebaker run" "bytebaker build, 1 thread" "bytebaker build")
-SHOWN=("shell" "bytebaker run, 1 thread" "bytebaker build, 1 thread" "bytebaker build")
-LABELS=("shell" "run, 1 thread" "build, 1 thread" "build, all cores")
+# script" is within noise of "shell".
+VARIANTS=("shell" "shell script" "bytebaker run, 1 thread" "bytebaker run")
+SHOWN=("shell" "bytebaker run, 1 thread" "bytebaker run")
+LABELS=("shell" "run, 1 thread" "run, all cores")
 BB=$ROOT/target/release/bytebaker
 tasks=()
 failed=0
@@ -93,12 +94,7 @@ else
 say "Building bytebaker (release)"
 cargo build --release --quiet -p byte-baker --manifest-path "$ROOT/Cargo.toml"
 
-mkdir -p "$BIN" "$SCRIPTS" "$RES"
-say "Compiling the recipes with bytebaker build (the first build compiles the dependencies)"
-for f in "${recipes[@]}"; do
-  name=$(basename "$f" .bbk)
-  "$BB" build --quiet --output "$BIN/$name" "$f"
-done
+mkdir -p "$SCRIPTS" "$RES"
 
 # ---------- data ----------
 # Deterministic: the same seed and line count always give the same files.
@@ -155,8 +151,6 @@ for f in "${recipes[@]}"; do
     "$(ok1 "$SCRIPTS/$name.sh")"
     "$BB run -t 1 $flags $f $input"
     "$BB run $flags $f $input"
-    "$BIN/$name -t 1 $input"
-    "$BIN/$name $input"
   )
 
   # Every variant must print what the shell pipeline prints.
@@ -205,9 +199,8 @@ cpu=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo 2>/dev/null | head -1)
   row() { printf '| %s ' "$@"; echo '|'; }
   rule() { printf '|------'; for _ in "$@"; do printf '|-----:'; done; echo '|'; }
   echo "Mean wall-clock time. The last column compares the fastest bytebaker variant with the shell."
-  echo "\`bytebaker run\` on all cores is within a few per cent of \`bytebaker build\` on all cores,"
-  echo "and the pipeline run as a script within a few milliseconds of the pipeline itself, so"
-  echo "those columns are left out (\`target/bench/results/*.json\` has them)."
+  echo "The pipeline run as a script is within a few milliseconds of the pipeline itself, so"
+  echo "that column is left out (\`target/bench/results/*.json\` has it)."
   echo
   row task "${LABELS[@]}" "vs shell"
   rule "${LABELS[@]}" ratio
