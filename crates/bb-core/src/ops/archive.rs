@@ -20,8 +20,8 @@ pub static OPS: &[OpDef] = &[
         description: "Unpack a zip archive (also .jar, .docx, .apk, …) into a list with a map per entry: name, type \
             (file, dir or symlink), data (bytes), size, modified (local time, or UTC with a Z if the archive has it), \
             mode (Unix permissions such as 0644, if stored) and link (a symlink's target). An entry that can't be \
-            unpacked (encrypted, damaged, or compressed with anything but deflate) has error instead of data, and the \
-            others still unpack. Handles zip64, self-extracting archives and old DOS names. Names are given as \
+            unpacked (encrypted, damaged, or compressed with a method other than store, deflate, bzip2, LZMA or xz) has \
+            error instead of data, and the others still unpack. Handles zip64, self-extracting archives and old DOS names. Names are given as \
             stored, so they may contain ../ or start with /. Example: unzip | filter (get(\"name\") | \
             ends_with(\".xml\")) | map { get(\"data\") }.",
         args: &[MAX_MB],
@@ -48,7 +48,7 @@ pub static OPS: &[OpDef] = &[
         description: "Unpack a tar archive into a list with a map per entry: name, type (file, dir, symlink, hardlink \
             or other), data (bytes, for files), size, modified (UTC), mode (Unix permissions such as 0644), and link \
             (what a link points to). Reads the ustar, GNU and pax formats, with long names. For .tar.gz or .tgz, use \
-            gunzip | untar. A sparse file has error instead of data. Names are given as stored, so they may contain \
+            gunzip | untar (bunzip2, unxz or unlz4 for .tar.bz2, .tar.xz and .tar.lz4). A sparse file has error instead of data. Names are given as stored, so they may contain \
             ../ or start with /.",
         args: &[],
         input: Kind::Bytes,
@@ -319,7 +319,7 @@ fn zip_entry(
     let unpacked = match data {
         _ if flags & ENCRYPTED != 0 => Err("encrypted".to_string()),
         None => Err("damaged: its data is missing".into()),
-        Some(d) => inflate(d, method, *left).map_err(|e| e.to_string()),
+        Some(d) => inflate(d, method, flags, size, *left).map_err(|e| e.to_string()),
     };
     match unpacked {
         Ok(d) if d.len() as u64 > *left => {
@@ -342,23 +342,49 @@ fn zip_entry(
     Ok(e)
 }
 
-/// Unpack one entry, giving up after `limit` + 1 bytes.
-fn inflate(d: &[u8], method: u64, limit: u64) -> Result<Vec<u8>> {
+/// Flag bit 1 on an LZMA entry: the data ends with an end marker, so its
+/// size isn't needed.
+const LZMA_EOS: u64 = 2;
+
+/// Unpack one entry of `size` bytes, giving up after `limit` + 1 bytes.
+fn inflate(d: &[u8], method: u64, flags: u64, size: u64, limit: u64) -> Result<Vec<u8>> {
     let mut out = vec![];
+    let damaged = |e: std::io::Error| Error::op(format!("damaged: {e}"));
+    let mut read = |r: &mut dyn Read| r.take(limit.saturating_add(1)).read_to_end(&mut out).map_err(damaged);
     match method {
         0 if d.len() as u64 > limit => out.resize(limit as usize + 1, 0),
         0 => out.extend_from_slice(d),
         8 => {
-            let dec = flate2::read::DeflateDecoder::new(d);
-            dec.take(limit.saturating_add(1)).read_to_end(&mut out).map_err(|e| Error::op(format!("damaged: {e}")))?;
+            read(&mut flate2::read::DeflateDecoder::new(d))?;
+        }
+        12 => {
+            read(&mut bzip2::read::BzDecoder::new(d))?;
+        }
+        14 => {
+            // A 2-byte version, the length of the properties (5), then the
+            // properties byte and dictionary size, as in a .lzma header.
+            let props_len = d.get(2..4).map_or(0, |l| u16::from_le_bytes([l[0], l[1]]) as usize);
+            let (props, dict, stream) = match (d.get(4..4 + props_len), d.get(4 + props_len..)) {
+                (Some(p), Some(stream)) if props_len >= 5 => {
+                    (p[0], u32::from_le_bytes([p[1], p[2], p[3], p[4]]), stream)
+                }
+                _ => return Err(Error::op("damaged: bad LZMA header")),
+            };
+            let need = lzma_rust2::lzma_get_memory_usage_by_props(dict, props).map_err(damaged)?;
+            if need > super::compress::LZMA_MEM_LIMIT_KB {
+                return Err(Error::op("its LZMA dictionary needs more than 256 MiB"));
+            }
+            let known = if flags & LZMA_EOS != 0 { u64::MAX } else { size };
+            let mut r = lzma_rust2::LzmaReader::new_with_props(stream, known, props, dict, None).map_err(damaged)?;
+            read(&mut r)?;
+        }
+        95 => {
+            read(&mut lzma_rust2::XzReader::new_mem_limit(d, false, super::compress::LZMA_MEM_LIMIT_KB))?;
         }
         m => {
             let name = match m {
                 9 => "deflate64",
-                12 => "bzip2",
-                14 => "LZMA",
                 93 => "Zstandard",
-                95 => "xz",
                 98 => "PPMd",
                 _ => "unknown",
             };
@@ -760,6 +786,22 @@ mod tests {
         let dir_time = |v: &[String]| v[0].rsplit(' ').next().unwrap().to_string();
         assert_eq!(zip, want(&dir_time(&zip), ""));
         assert_eq!(tar, want("2023-11-14T22:13:20Z", "Z"));
+    }
+
+    #[test]
+    fn reads_other_zip_methods() {
+        let nums: String = (1..=300).map(|i| format!("{i}\n")).collect();
+        for fixture in [
+            &include_bytes!("testdata/archive/methods.zip")[..],
+            include_bytes!("testdata/archive/xz.zip"),
+            include_bytes!("testdata/archive/lzma7.zip"),
+        ] {
+            for e in op("unzip", fixture.to_vec(), &[]).into_list().unwrap() {
+                let m = e.into_map().unwrap();
+                assert_eq!(m.get("error"), None, "{:?}", m["name"]);
+                assert_eq!(m["data"], Value::Bytes(nums.clone().into_bytes()), "{:?}", m["name"]);
+            }
+        }
     }
 
     #[test]

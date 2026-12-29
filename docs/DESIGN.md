@@ -164,7 +164,7 @@ enum Runner {
 | Hashing     | `md5`, `sha1`, `sha256`, `sha512`, `crc32`; `hash(algorithm)` (MD4/5, SHA-1, SHA-2, SHA-3, Keccak, BLAKE2b/s, BLAKE3, RIPEMD-160, Whirlpool, SM3), `all_hashes`, `shake`, `hmac`, `checksum` (Adler-32, Fletcher, CRC-8/16/32/64 variants), `ntlm` |
 | Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_sign` (HS256/384/512), `jwt_verify` (HS*, RS*, PS*, ES256/384; key as PEM, DER, certificate, JWK or JWKS picked by `kid`), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64. Added after the MVP (`ops/pubkey.rs`, `ops/pgp.rs`): `rsa_encrypt`/`rsa_decrypt` (OAEP or PKCS#1 v1.5), `rsa_sign`/`rsa_verify` (PKCS#1 v1.5 or PSS), `ecdsa_sign`/`ecdsa_verify` (P-256/P-384, RFC 6979, DER or raw), `pgp_armour`/`pgp_dearmour`, `to_pem`/`from_pem` (any label; one block or all) |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
-| Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate`, `raw_deflate`, `raw_inflate`; `unzip`/`zip` and `untar`/`tar` (`ops/archive.rs`: lists of `{name, type, data, size, modified, mode, link}` entries) |
+| Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate`, `raw_deflate`, `raw_inflate`, `bzip2`/`bunzip2`, `xz`/`unxz`, `lzma`/`unlzma` (.lzma "alone"), `lz4`/`unlz4` (frames); `unzip`/`zip` and `untar`/`tar` (`ops/archive.rs`: lists of `{name, type, data, size, modified, mode, link}` entries) |
 | Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `yaml_parse`/`yaml_format` (YAML 1.2 core schema; `ops/yaml.rs`), `protobuf_decode` (schemaless), `protobuf_encode`, `asn1_parse` (DER tree, like `openssl asn1parse`), `oid_encode`/`oid_decode` (dotted or named OID ⇄ DER bytes), `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `mime_parse` (email and MIME messages → headers, parts, decoded bodies and file names), `bson_decode`/`bson_encode` (`ops/bson.rs`; MongoDB Extended JSON wrappers for ObjectId, dates, Decimal128…), `pack`/`unpack` (Python `struct` formats: integers, half/single/double floats, byte strings), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
 | List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by`, `union`, `intersection`, `difference`, `symmetric_difference` (on a list of lists, e.g. from `fork`) |
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean`, `median`, `stddev`, `variance`, `luhn` |
@@ -433,6 +433,8 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `awk '!seen[$1]++'` | `bytebaker run -le 'where (fields \| first_time(by="0"))'` |
 | `awk 'BEGIN {print "n"} {print}'` | `bytebaker run -le 'if once { prepend("n\n") }'` |
 | `unzip -Z1 a.zip` / `tar -tzf a.tgz` | `bytebaker run -e 'unzip \| map { get("name") }' a.zip` / `bytebaker run -e 'gunzip \| untar \| map { get("name") }' a.tgz` |
+| `bzcat a.bz2` / `xzcat a.xz` / `lz4cat a.lz4` | `bytebaker run -e bunzip2 a.bz2` / `bytebaker run -e unxz a.xz` / `bytebaker run -e unlz4 a.lz4` |
+| `tar -tJf a.tar.xz` | `bytebaker run -e 'unxz \| untar \| map { get("name") }' a.tar.xz` |
 | `unzip -p a.zip conf.xml` | `bytebaker run -e 'unzip \| filter (get("name") \| equals("conf.xml")) \| first \| get("data")' a.zip` |
 | `comm -12 <(sort a) <(sort b)` | `bytebaker run -s -e 'map { lines } \| intersection' a b` |
 | `date -u -d @1718798400 +%F` | `echo 1718798400 \| bytebaker run -le 'date_format("%F")'` |
@@ -853,7 +855,14 @@ feature goes in when it fits that, and in the form that fits it best.
   method) gets an `error` key and the rest still unpack, which suits triage;
   `max_mb` stops zip bombs. Checked against Info-ZIP, GNU tar, 7z and
   Python, and on 1,500 corrupted archives.
-- Compression: bzip2, xz/LZMA, LZ4 (then `unzip` can use them too).
+- ~~Compression: bzip2, xz/LZMA, LZ4~~ Done (`ops/compress.rs`):
+  `bzip2`/`bunzip2` (libbz2-rs-sys, a Rust port of libbzip2),
+  `xz`/`unxz` and `lzma`/`unlzma` (lzma-rust2, a port of XZ for Java,
+  without its lzip support), `lz4`/`unlz4` (lz4_flex, frames). Decoders
+  read concatenated streams, and LZMA and xz refuse dictionaries over 256
+  MiB rather than allocating them. `unzip` now reads bzip2, LZMA and xz
+  entries too. Checked both ways against bzip2, XZ Utils, python-lz4,
+  Python's `zipfile` and 7-Zip. Wasm: +80 KB gzipped (see "Known gaps").
 
 **4. Crypto breadth**
 
@@ -932,7 +941,7 @@ the "Not planned" list covers the rest.
 | Utils | Diff; remove null bytes / ANSI codes; swap case, alternating caps, all casings; case-insensitive regex; line numbers; table; shuffle; expand alphabet range; take/drop nth bytes; pad lines; fuzzy match; offset checker; Hamming, Levenshtein; unit conversions; coordinates and map; UNIX permissions; ObjectID timestamp; colour codes; sleep; file tree; wrap |
 | Date / Time | all: parse/translate datetime, to/from Unix timestamp, Windows FILETIME, delta, extract dates, get time |
 | Extractors | strings, IPs, emails, MACs, URLs, domains, file paths, dates, hashes; XPath, JPath (we have `jq`), JSONata, CSS selector; EXIF, ID3, audio metadata; extract files; RAKE; template (we have `format`) |
-| Compression | bzip2, LZString, LZMA, LZ4, LZNT1, XPRESS |
+| Compression | LZString, LZNT1, XPRESS; raw LZ4 blocks; Zstandard |
 | Hashing | analyse hash; MD2, MD6, SHA0, HAS-160, Snefru, Streebog, GOST hash; variable-length BLAKE2; Ascon hash/MAC; SSDEEP/CTPH and comparisons; CMAC; bcrypt/Argon2/scrypt (+compare); LM hash; MurmurHash3; Fletcher-8; TCP/IP checksum; XOR checksum; parity bit |
 | Code tidy | syntax highlighting; beautify/minify for JS, XML, SQL, CSS (JSON is `json_stringify`); JavaScript parser; PHP (de)serialise; Microsoft Script Decoder; strip HTML tags; snake/camel/kebab case; render Markdown |
 | Forensics, Multimedia | file type detection beyond `detect_encoding`'s signatures, embedded file scanning and extraction, YARA, EXIF removal, image and colour ops, ELF info, OCR, charts, PDF |
@@ -947,7 +956,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bytebaker` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, MIME, YAML, early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, MIME, YAML, bzip2, xz, LZMA and LZ4, early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
 - MIME text is decoded from UTF-8, US-ASCII, UTF-16 and ISO-8859-1 (read
@@ -965,7 +974,8 @@ Known gaps:
   `PRIVATE_TLDS` (`.local`, `.internal`, `.lan`…).
 - `unzip` can't open encrypted entries (ZipCrypto or AES; such as malware
   samples zipped with the password "infected") or ones compressed with
-  anything but deflate. `zip` doesn't write zip64, so archives stop at 4 GiB
+  Deflate64, Zstandard or PPMd. `unlz4` reads frames only, not raw LZ4
+  blocks (which don't record their size). `zip` doesn't write zip64, so archives stop at 4 GiB
   and 65,535 entries, and `tar` writes no user or group names.
 - `date_parse` has no "local" zone and there is no `now`; syslog times need
   a year added.
@@ -978,7 +988,7 @@ Known gaps:
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
   list ops, or `collect`, instead).
-- The release wasm is about 3.66 MB, 1.43 MB gzipped. The web build uses its
+- The release wasm is about 3.85 MB, 1.51 MB gzipped. The web build uses its
   own `wasm-release` profile (opt-level `z` for every crate, not just bb-web;
   native code at `z` runs about 1.5x slower than at 3, which matters little
   for browser-sized inputs) plus `wasm-opt -Oz`; that took it from 3.9 MB
@@ -993,4 +1003,8 @@ Known gaps:
   wasm would help, but `leptos_config` depends on regex with default
   features, and features are unified. Moving from x509-parser to `x509-cert`
   saved 14 KB gzipped. Dates (`jiff` and the time zone database) added
-  180 KB gzipped. Zip and tar added 12 KB, YAML 26 KB.
+  180 KB gzipped. Zip and tar added 12 KB, YAML 26 KB. bzip2, xz, LZMA
+  and LZ4 added 80 KB, over the usual budget: 44 KB for the decoders, 15 KB
+  for the bzip2 and LZ4 encoders and 21 KB for the LZMA encoder. Kept so
+  every format works both ways, as gzip does; decoders alone would be the
+  fallback if size becomes a priority.
