@@ -165,7 +165,7 @@ enum Runner {
 | Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_sign` (HS256/384/512), `jwt_verify` (HS*, RS*, PS*, ES256/384; key as PEM, DER, certificate, JWK or JWKS picked by `kid`), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64. Added after the MVP (`ops/pubkey.rs`, `ops/pgp.rs`): `rsa_encrypt`/`rsa_decrypt` (OAEP or PKCS#1 v1.5), `rsa_sign`/`rsa_verify` (PKCS#1 v1.5 or PSS), `ecdsa_sign`/`ecdsa_verify` (P-256/P-384, RFC 6979, DER or raw), `pgp_armour`/`pgp_dearmour`, `to_pem`/`from_pem` (any label; one block or all) |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
 | Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate`, `raw_deflate`, `raw_inflate`; `unzip`/`zip` and `untar`/`tar` (`ops/archive.rs`: lists of `{name, type, data, size, modified, mode, link}` entries) |
-| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `asn1_parse` (DER tree, like `openssl asn1parse`), `oid_encode`/`oid_decode` (dotted or named OID ⇄ DER bytes), `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `pack`/`unpack` (Python `struct` formats: integers, half/single/double floats, byte strings), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
+| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `asn1_parse` (DER tree, like `openssl asn1parse`), `oid_encode`/`oid_decode` (dotted or named OID ⇄ DER bytes), `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `bson_decode`/`bson_encode` (`ops/bson.rs`; MongoDB Extended JSON wrappers for ObjectId, dates, Decimal128…), `pack`/`unpack` (Python `struct` formats: integers, half/single/double floats, byte strings), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
 | List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by`, `union`, `intersection`, `difference`, `symmetric_difference` (on a list of lists, e.g. from `fork`) |
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean`, `median`, `stddev`, `variance`, `luhn` |
 | Time        | `date_parse` (text or number → map: ISO 8601, RFC 2822, logs, Unix s/ms/µs/ns, FILETIME, WebKit, Cocoa, strftime), `date_format` (same formats out, converting zones), `date_add` (calendar-aware durations), `date_diff` (of a list of two dates) |
@@ -813,7 +813,14 @@ feature goes in when it fits that, and in the form that fits it best.
 
 **3. Formats and archives**
 
-- YAML in and out; MIME (RFC 2047 words and multipart); BSON.
+- YAML in and out; MIME (RFC 2047 words and multipart).
+- ~~BSON~~ Done (`ops/bson.rs`): hand-written like CBOR. Types with no
+  value of their own decode to MongoDB Extended JSON v2 (relaxed)
+  wrappers (`{"$oid": …}`, `{"$date": …}`, `{"$numberDecimal": …}`), so
+  `json_stringify` gives Extended JSON and `bson_encode` reads the same
+  wrappers back; generic binary is bytes. `sequence` reads mongodump
+  files. Checked both ways against pymongo on random documents of every
+  type (`testdata/bson/`).
 - ~~PEM⇄DER, OID⇄hex~~ Done (`ops/asn1.rs`): `to_pem`/`from_pem` (the
   first block, one by label, or all as {label, data}) and
   `oid_encode`/`oid_decode` (dotted form or a known name; arcs of any size;
@@ -913,7 +920,7 @@ the "Not planned" list covers the rest.
 | Extractors | strings, IPs, emails, MACs, URLs, domains, file paths, dates, hashes; XPath, JPath (we have `jq`), JSONata, CSS selector; EXIF, ID3, audio metadata; extract files; RAKE; template (we have `format`) |
 | Compression | bzip2, LZString, LZMA, LZ4, LZNT1, XPRESS |
 | Hashing | analyse hash; MD2, MD6, SHA0, HAS-160, Snefru, Streebog, GOST hash; variable-length BLAKE2; Ascon hash/MAC; SSDEEP/CTPH and comparisons; CMAC; bcrypt/Argon2/scrypt (+compare); LM hash; MurmurHash3; Fletcher-8; TCP/IP checksum; XOR checksum; parity bit |
-| Code tidy | syntax highlighting; beautify/minify for JS, XML, SQL, CSS (JSON is `json_stringify`); JavaScript parser; PHP (de)serialise; Microsoft Script Decoder; strip HTML tags; snake/camel/kebab case; BSON; render Markdown |
+| Code tidy | syntax highlighting; beautify/minify for JS, XML, SQL, CSS (JSON is `json_stringify`); JavaScript parser; PHP (de)serialise; Microsoft Script Decoder; strip HTML tags; snake/camel/kebab case; render Markdown |
 | Forensics, Multimedia | file type detection beyond `detect_encoding`'s signatures, embedded file scanning and extraction, YARA, EXIF removal, image and colour ops, ELF info, OCR, charts, PDF |
 | Other | index of coincidence, chi-square, P-list viewer, disassembly, random integers, De Bruijn sequence, UUID generate/analyse, TOTP/HOTP, QR codes, haversine, HTML to text, lorem ipsum, novelties |
 | Flow control | Subsection (planned as a `replace` block); Register, Label/Jump, Merge (covered by variables and block structure); Comment (DSL comments) |
@@ -926,9 +933,13 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bytebaker` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
+- Maps are sorted by key, so `bson_decode` (like `cbor_decode` and
+  `json_parse`) loses the order of a document's fields, and `bson_encode`
+  writes them sorted. MongoDB commands whose first key matters can't be
+  built this way.
 - `extract("domain")` finds only ASCII host names (including punycode), and
   file names that end in a top-level domain (`run.sh`, `.env.local`) look like
   hosts. Private names are found only under the endings listed in

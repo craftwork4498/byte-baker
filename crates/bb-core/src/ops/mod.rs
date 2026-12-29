@@ -4,6 +4,7 @@ pub mod archive;
 pub mod asn1;
 pub mod binfmt;
 pub mod bitwise;
+pub mod bson;
 pub mod codecs;
 pub mod compress;
 pub mod data;
@@ -54,6 +55,7 @@ pub static ALL: &[&[OpDef]] = &[
     data::OPS,
     formats::OPS,
     binfmt::OPS,
+    bson::OPS,
     asn1::OPS,
     list::OPS,
     math::OPS,
