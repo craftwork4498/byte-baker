@@ -54,7 +54,7 @@ pub(super) fn read_der(raw: &[u8], want: &dyn Fn(&str) -> bool, what: &str) -> R
 /// Every `-----BEGIN X-----` ... `-----END X-----` block in `text`, as
 /// (label, contents). Text between blocks and RFC 1421 headers inside them
 /// (`Proc-Type: ...`) are skipped.
-fn pem_blocks(text: &str) -> Result<Vec<(String, Vec<u8>)>> {
+pub(super) fn pem_blocks(text: &str) -> Result<Vec<(String, Vec<u8>)>> {
     let mut out = Vec::new();
     let mut lines = text.lines().map(str::trim);
     while let Some(line) = lines.next() {

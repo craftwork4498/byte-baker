@@ -9,23 +9,80 @@ use std::collections::BTreeMap;
 use der::asn1::{AnyRef, ObjectIdentifier};
 use der::{Decode, Reader, SliceReader, Tag, Tagged};
 
-use super::keys::read_der;
+use super::keys::{pem_blocks, read_der};
 use super::prelude::*;
 
-pub static OPS: &[OpDef] = &[OpDef {
-    name: "asn1_parse",
-    category: Category::Data,
-    description: "Parse DER-encoded ASN.1 (PEM, base64 or raw bytes) into a tree, like `openssl asn1parse`. \
-                  Each element is a map with `tag` (SEQUENCE, INTEGER, OBJECT IDENTIFIER, [0], ...), `offset` and \
-                  `length` (of its contents), and either `children` or a `value`: integers as numbers (hex text when \
-                  larger than 64 bits), OIDs in dotted form with a `name` when known, strings as text, times as \
-                  written, BIT and OCTET STRINGs as hex (with `children` too when they hold DER, as certificate \
-                  extensions do). Several top-level elements give a list.",
-    args: &[],
-    input: Kind::Bytes,
-    output: Kind::Any,
-    run: Runner::Sync(asn1_parse),
-}];
+pub static OPS: &[OpDef] = &[
+    OpDef {
+        name: "asn1_parse",
+        category: Category::Data,
+        description: "Parse DER-encoded ASN.1 (PEM, base64 or raw bytes) into a tree, like `openssl asn1parse`. \
+                      Each element is a map with `tag` (SEQUENCE, INTEGER, OBJECT IDENTIFIER, [0], ...), `offset` and \
+                      `length` (of its contents), and either `children` or a `value`: integers as numbers (hex text \
+                      when larger than 64 bits), OIDs in dotted form with a `name` when known, strings as text, times \
+                      as written, BIT and OCTET STRINGs as hex (with `children` too when they hold DER, as \
+                      certificate extensions do). Several top-level elements give a list.",
+        args: &[],
+        input: Kind::Bytes,
+        output: Kind::Any,
+        run: Runner::Sync(asn1_parse),
+    },
+    OpDef {
+        name: "oid_encode",
+        category: Category::Data,
+        description: "Encode an object identifier (OID) in dotted form, such as \"1.2.840.113549.1.1.11\", as \
+                      the bytes DER uses for it (2a 86 48 86 f7 0d 01 01 0b), for OID to hex. A name `asn1_parse` \
+                      knows (\"sha256WithRSAEncryption\", \"CN\", \"prime256v1\"...) works too. With `tlv`, the \
+                      tag (06) and length are included, giving a complete DER element. Arcs can be any size. \
+                      `oid_decode` is the reverse.",
+        args: &[ArgSpec::bool("tlv", false, "Include the OBJECT IDENTIFIER tag and length")],
+        input: Kind::Text,
+        output: Kind::Bytes,
+        run: Runner::Sync(oid_encode),
+    },
+    OpDef {
+        name: "oid_decode",
+        category: Category::Data,
+        description: "Decode the DER bytes of an object identifier (OID) into dotted form: \
+                      2a 86 48 86 f7 0d 01 01 0b -> \"1.2.840.113549.1.1.11\", for hex to OID (use `from_hex` \
+                      first). By default the input is just the contents; with `tlv`, it must start with the tag \
+                      (06) and length. `asn1_parse` names well-known OIDs inside a larger structure; \
+                      `oid_encode` is the reverse.",
+        args: &[ArgSpec::bool("tlv", false, "The input starts with the OBJECT IDENTIFIER tag and length")],
+        input: Kind::Bytes,
+        output: Kind::Text,
+        run: Runner::Sync(oid_decode),
+    },
+    OpDef {
+        name: "to_pem",
+        category: Category::Crypto,
+        description: "Wrap binary data, usually DER (a certificate, key or CSR), in PEM: a `-----BEGIN LABEL-----` \
+                      line, the base64 in 64-character lines, and an END line, as OpenSSL writes it. The label is \
+                      up to you (CERTIFICATE, PUBLIC KEY, PRIVATE KEY, CERTIFICATE REQUEST, X509 CRL...); the data \
+                      isn't checked. For DER to PEM; `from_pem` is the reverse, and `pgp_armour` does OpenPGP's \
+                      variant.",
+        args: &[ArgSpec::text("label", "CERTIFICATE", "The word(s) for the BEGIN and END lines")],
+        input: Kind::Bytes,
+        output: Kind::Text,
+        run: Runner::Sync(to_pem),
+    },
+    OpDef {
+        name: "from_pem",
+        category: Category::Crypto,
+        description: "Unwrap PEM into its binary data (usually DER), for PEM to DER or PEM to hex. Text around the \
+                      blocks (as in CA bundles) and RFC 1421 headers inside them (`Proc-Type: ...`) are skipped. \
+                      Gives the first block, or the first with a given `label` (\"CERTIFICATE\"); with `all`, a list \
+                      of every matching block as {label, data}. A block with no END line or bad base64 is an \
+                      error. `to_pem` is the reverse.",
+        args: &[
+            ArgSpec::text("label", "", "Only blocks with this label (any label when empty)"),
+            ArgSpec::bool("all", false, "Return every block as a list of {label, data}"),
+        ],
+        input: Kind::Text,
+        output: Kind::Any,
+        run: Runner::Sync(from_pem),
+    },
+];
 
 /// Names for the OIDs people meet in certificates and keys, as OpenSSL
 /// writes them. Anything else is shown in dotted form.
@@ -297,6 +354,159 @@ fn asn1_parse(v: Value, _: &Args) -> Result<Value> {
     Ok(if items.len() == 1 { items.remove(0) } else { Value::List(items) })
 }
 
+// ---------- OIDs ----------
+
+/// The longest OID `oid_decode` and `oid_encode` take, in bytes or characters.
+const MAX_OID: usize = 4096;
+
+fn oid_encode(v: Value, a: &Args) -> Result<Value> {
+    let text = v.into_text()?;
+    let text = text.trim();
+    let dotted = OID_NAMES.iter().find(|(_, n)| *n == text).map_or(text, |(o, _)| *o);
+    let bad = |m: &str| Error::op(format!("{text:?} is not an OID: {m}"));
+    if dotted.len() > MAX_OID {
+        return Err(bad("too long"));
+    }
+    let arcs = dotted
+        .split('.')
+        .map(|p| {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(bad("expected numbers separated by dots, or a known name"));
+            }
+            p.parse::<u128>().map_err(|_| bad("an arc is larger than 128 bits"))
+        })
+        .collect::<Result<Vec<u128>>>()?;
+    if arcs.len() < 2 {
+        return Err(bad("it needs at least two arcs"));
+    }
+    if arcs[0] > 2 || (arcs[0] < 2 && arcs[1] >= 40) {
+        return Err(bad("the first arc must be 0, 1 or 2, and the second below 40 unless the first is 2"));
+    }
+    let first = (arcs[0] * 40).checked_add(arcs[1]).ok_or_else(|| bad("the second arc is too large"))?;
+    let mut body = Vec::new();
+    for arc in std::iter::once(first).chain(arcs[2..].iter().copied()) {
+        let mut groups = vec![(arc & 0x7f) as u8];
+        let mut rest = arc >> 7;
+        while rest > 0 {
+            groups.push((rest & 0x7f) as u8 | 0x80);
+            rest >>= 7;
+        }
+        body.extend(groups.iter().rev());
+    }
+    if !a.bool("tlv") {
+        return Ok(Value::Bytes(body));
+    }
+    let mut out = vec![0x06];
+    let len = body.len();
+    if len < 0x80 {
+        out.push(len as u8);
+    } else {
+        let be: Vec<u8> = len.to_be_bytes().into_iter().skip_while(|&b| b == 0).collect();
+        out.push(0x80 | be.len() as u8);
+        out.extend(be);
+    }
+    out.extend(body);
+    Ok(Value::Bytes(out))
+}
+
+fn oid_decode(v: Value, a: &Args) -> Result<Value> {
+    let raw = v.into_bytes();
+    let mut b = &raw[..];
+    if b.len() > MAX_OID {
+        return Err(Error::op("not an OID: too long"));
+    }
+    if a.bool("tlv") {
+        let (tag, len_byte) = match b {
+            [t, l, ..] => (*t, *l),
+            _ => return Err(Error::op("not an OID: too short for a tag and length")),
+        };
+        if tag != 0x06 {
+            return Err(Error::op(format!("not an OID: the tag is {tag:02x}, not 06")));
+        }
+        let (len, start) = if len_byte < 0x80 {
+            (usize::from(len_byte), 2)
+        } else {
+            let n = usize::from(len_byte & 0x7f);
+            let digits = b.get(2..2 + n).filter(|_| n <= 4).ok_or_else(|| Error::op("not an OID: bad length"))?;
+            (digits.iter().fold(0usize, |acc, &d| acc << 8 | usize::from(d)), 2 + n)
+        };
+        if b.len() - start != len {
+            return Err(Error::op(format!("not an OID: the length says {len} bytes, but {} follow", b.len() - start)));
+        }
+        b = &b[start..];
+    }
+    if b.is_empty() {
+        return Err(Error::op("not an OID: no bytes"));
+    }
+    if b.last().is_some_and(|&l| l & 0x80 != 0) {
+        return Err(Error::op("not an OID: the last arc is cut off"));
+    }
+    let mut arcs: Vec<u128> = Vec::new();
+    let mut cur: u128 = 0;
+    let mut fresh = true;
+    for &byte in b {
+        if fresh && byte == 0x80 {
+            return Err(Error::op("not an OID: an arc starts with a padding byte (80)"));
+        }
+        if cur >> 121 != 0 {
+            return Err(Error::op("not an OID: an arc is larger than 128 bits"));
+        }
+        cur = cur << 7 | u128::from(byte & 0x7f);
+        fresh = byte & 0x80 == 0;
+        if fresh {
+            arcs.push(cur);
+            cur = 0;
+        }
+    }
+    let first = arcs[0];
+    let (x, y) = if first < 80 { (first / 40, first % 40) } else { (2, first - 80) };
+    let mut out = format!("{x}.{y}");
+    for arc in &arcs[1..] {
+        out.push('.');
+        out.push_str(&arc.to_string());
+    }
+    Ok(Value::Text(out))
+}
+
+// ---------- PEM ----------
+
+fn to_pem(v: Value, a: &Args) -> Result<Value> {
+    let label = a.str("label").trim();
+    if label.is_empty() || label.contains(['\n', '\r']) || label.contains("-----") {
+        return Err(Error::Arg("the label must be one line, not empty, and without -----".into()));
+    }
+    let b64 = data_encoding::BASE64.encode(&v.into_bytes());
+    let mut out = format!("-----BEGIN {label}-----\n");
+    for chunk in b64.as_bytes().chunks(64) {
+        out.push_str(std::str::from_utf8(chunk).expect("base64 is ASCII"));
+        out.push('\n');
+    }
+    out.push_str(&format!("-----END {label}-----\n"));
+    Ok(Value::Text(out))
+}
+
+fn from_pem(v: Value, a: &Args) -> Result<Value> {
+    let want = a.str("label").trim();
+    let mut blocks = pem_blocks(&v.into_text()?)?.into_iter().filter(|(l, _)| want.is_empty() || l == want);
+    if a.bool("all") {
+        return Ok(Value::List(
+            blocks
+                .map(|(label, data)| {
+                    Value::Map(BTreeMap::from([
+                        ("label".to_string(), Value::Text(label)),
+                        ("data".to_string(), Value::Bytes(data)),
+                    ]))
+                })
+                .collect(),
+        ));
+    }
+    match blocks.next() {
+        Some((_, data)) => Ok(Value::Bytes(data)),
+        None if want.is_empty() => Err(Error::op("no PEM block (-----BEGIN ...-----) found")),
+        None => Err(Error::op(format!("no PEM block labelled {want:?} found"))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::ops::test_util::{op, try_op};
@@ -376,5 +586,67 @@ mod tests {
             json(&op("asn1_parse", h("05000101ff"), &[])),
             r#"[{"length":0,"offset":0,"tag":"NULL","value":null},{"length":1,"offset":2,"tag":"BOOLEAN","value":true}]"#
         );
+    }
+
+    fn hex(s: &str) -> Value {
+        Value::Bytes(data_encoding::HEXLOWER.decode(s.as_bytes()).unwrap())
+    }
+
+    // Expected bytes from `openssl asn1parse -genstr OID:... -noout -out -`.
+    #[test]
+    fn oids() {
+        let tlv = [("tlv", Value::Bool(true))];
+        for (dotted, der) in [
+            ("1.2.840.113549.1.1.11", "2a864886f70d01010b"),
+            ("2.5.4.3", "550403"),
+            ("0.9.2342.19200300.100.1.25", "0992268993f22c640119"),
+            ("2.999.3", "883703"),
+            ("1.3.6.1.4.1.311.21.20", "2b0601040182371514"),
+            ("2.25.329800735698586629295641978511506172918", "6983f09da7ebcfdee0c7a1a7b2c0948cc8f9d776"),
+        ] {
+            assert_eq!(op("oid_encode", dotted, &[]), hex(der), "{dotted}");
+            assert_eq!(op("oid_decode", hex(der), &[]), Value::from(dotted), "{der}");
+        }
+        assert_eq!(op("oid_encode", "sha256WithRSAEncryption", &tlv), hex("06092a864886f70d01010b"));
+        assert_eq!(op("oid_decode", hex("06092a864886f70d01010b"), &tlv), Value::from("1.2.840.113549.1.1.11"));
+        let long = format!("1.2{}", ".1".repeat(130));
+        let enc = op("oid_encode", long.as_str(), &tlv);
+        assert_eq!(enc.clone().into_bytes()[..3], [0x06, 0x81, 131]);
+        assert_eq!(op("oid_decode", enc, &tlv), Value::from(long.as_str()));
+        for bad in ["", "1", "3.1", "1.40", "1..2", "1.2.a", "nope", "1.2.-3"] {
+            assert!(try_op("oid_encode", bad, &[]).is_err(), "{bad}");
+        }
+        for bad in ["", "2a86", "2a8001", "80"] {
+            assert!(try_op("oid_decode", hex(bad), &[]).is_err(), "{bad}");
+        }
+        assert!(try_op("oid_decode", hex("0403550403"), &tlv).is_err(), "wrong tag");
+        assert!(try_op("oid_decode", hex("0604550403"), &tlv).is_err(), "wrong length");
+        assert!(try_op("oid_decode", hex(&"ff".repeat(20)), &[]).is_err(), "arc over 128 bits");
+    }
+
+    #[test]
+    fn pem() {
+        let bundle = include_str!("testdata/chain.pem");
+        let all = op("from_pem", bundle, &[("all", Value::Bool(true))]).into_list().unwrap();
+        assert!(all.len() >= 2);
+        let first = all[0].clone().into_map().unwrap();
+        assert_eq!(first["label"], Value::from("CERTIFICATE"));
+        let der = op("from_pem", bundle, &[]);
+        assert_eq!(der, first["data"]);
+        // Round trip: our PEM is what OpenSSL writes (64-character lines).
+        let pem = op("to_pem", der.clone(), &[]);
+        assert_eq!(op("from_pem", pem.clone(), &[]), der);
+        let first_block =
+            &bundle[bundle.find("-----BEGIN").unwrap()..bundle.find("-----END CERTIFICATE-----\n").unwrap() + 26];
+        assert_eq!(pem, Value::from(first_block));
+        let key = op("to_pem", hex("3000"), &[("label", Value::from("PUBLIC KEY"))]);
+        assert_eq!(key, Value::from("-----BEGIN PUBLIC KEY-----\nMAA=\n-----END PUBLIC KEY-----\n"));
+        let mixed = format!("{}junk\n{}", key.clone().into_text().unwrap(), bundle);
+        assert_eq!(op("from_pem", mixed.as_str(), &[("label", Value::from("CERTIFICATE"))]), der);
+        assert_eq!(op("from_pem", mixed.as_str(), &[]), hex("3000"));
+        assert!(try_op("from_pem", "no pem here", &[]).is_err());
+        assert!(try_op("from_pem", mixed.as_str(), &[("label", Value::from("X509 CRL"))]).is_err());
+        assert!(try_op("from_pem", "-----BEGIN X-----\nMAA=\n", &[]).is_err(), "no END line");
+        assert!(try_op("to_pem", "x", &[("label", Value::from("A\nB"))]).is_err());
     }
 }
