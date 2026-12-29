@@ -1,0 +1,33 @@
+#!/usr/bin/env -S bytebaker run
+# Decrypt `openssl enc -aes-256-cbc -a` output: the base64 of "Salted__", an
+# 8-byte salt and the ciphertext. The key and IV come from the password and
+# salt, by EVP_BytesToKey with SHA-256 (OpenSSL 1.1 and later), or with
+# -v pbkdf2=1 by PBKDF2 (10,000 iterations of SHA-256), for `openssl enc -pbkdf2`.
+# bytebaker run -v password='...' examples/openssl-decrypt.bbk secret.txt.enc
+# var password=secret
+# var pbkdf2=
+# expect: U2FsdGVkX1/Hsl9qcERlKug5xW1nJqeqvz+lIMLqoAk= => "attack at dawn\n"
+from_base64
+unpack(">8s8s*s")
+save("parts")
+get("1") | to_hex | save("salt")
+$password
+if $pbkdf2 {
+  pbkdf2(salt=$salt, iterations=10000, length=48, output="bytes")
+  unpack("32s16s")
+  fork {
+    branch { get("0") | to_hex }
+    branch { get("1") | to_hex }
+  }
+} else {
+  evp_bytes_to_key(salt=$salt, hash="sha256")
+  fork {
+    branch { get("key") }
+    branch { get("iv") }
+  }
+}
+save("key_iv")
+get("0") | save("key")
+$key_iv | get("1") | save("iv")
+$parts | get("2")
+aes_decrypt(key=$key, iv=$iv)

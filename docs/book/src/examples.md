@@ -62,6 +62,12 @@ records that aren't found.
 {{#include ../../../examples/http-status.bbk}}
 ```
 
+## Decrypt `openssl enc` output
+
+```bbk
+{{#include ../../../examples/openssl-decrypt.bbk}}
+```
+
 ## Email attachments
 
 ```bbk

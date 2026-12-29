@@ -198,12 +198,12 @@ macro_rules! with_digest {
                 type $D = sm3::Sm3;
                 $body
             }
-            name => with_signature_digest!(name, $D => $body, $other => $fallback),
+            name => $crate::ops::digests::with_signature_digest!(name, $D => $body, $other => $fallback),
         }
     };
 }
 
-pub(crate) use with_signature_digest;
+pub(crate) use {with_digest, with_signature_digest};
 
 /// The digest of `data` with the hash called `name` (any of `HASHES`).
 pub(super) fn digest(name: &str, data: &[u8]) -> Result<Vec<u8>> {

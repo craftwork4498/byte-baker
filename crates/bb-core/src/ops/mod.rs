@@ -15,6 +15,7 @@ pub mod extract;
 pub mod formats;
 pub mod hash;
 pub mod jwt;
+pub mod kdf;
 pub mod keys;
 pub mod list;
 pub mod logic;
@@ -48,6 +49,7 @@ pub static ALL: &[&[OpDef]] = &[
     extract::OPS,
     hash::OPS,
     symmetric::OPS,
+    kdf::OPS,
     x509::OPS,
     jwt::OPS,
     pubkey::OPS,

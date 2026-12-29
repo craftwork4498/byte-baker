@@ -81,6 +81,8 @@ saphyr-parser = "0.5"
 bzip2 = "0.6"
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "encoder", "xz"] }
 lz4_flex = { version = "1", default-features = false, features = ["frame"] }
+# scrypt (on the pbkdf2 and salsa20 crates of the same RustCrypto generation).
+scrypt = { version = "0.12", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
