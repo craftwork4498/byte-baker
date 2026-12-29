@@ -170,7 +170,7 @@ pub static OPS: &[OpDef] = &[
         args: &[],
         input: Kind::Text,
         output: Kind::Bytes,
-        run: Runner::Sync(|v, _| Ok(Value::Bytes(from_quoted_printable(&v.into_text()?)))),
+        run: Runner::Sync(|v, _| Ok(Value::Bytes(from_quoted_printable(v.into_text()?.as_bytes())))),
     },
     OpDef {
         name: "escape_string",
@@ -659,8 +659,9 @@ fn to_quoted_printable(bytes: &[u8]) -> String {
     out
 }
 
-fn from_quoted_printable(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
+/// Decode quoted-printable (RFC 2045); also used for MIME bodies, which may
+/// hold bytes that aren't UTF-8.
+pub(super) fn from_quoted_printable(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
@@ -686,7 +687,7 @@ fn from_quoted_printable(s: &str) -> Vec<u8> {
             && h.is_ascii_hexdigit()
             && l.is_ascii_hexdigit()
         {
-            out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+            out.push((hex_digit(h) << 4) | hex_digit(l));
             i += 3;
             continue;
         }
@@ -695,6 +696,10 @@ fn from_quoted_printable(s: &str) -> Vec<u8> {
         i += 1;
     }
     out
+}
+
+fn hex_digit(c: u8) -> u8 {
+    (c as char).to_digit(16).expect("checked hex digit") as u8
 }
 
 // ---------- string escapes ----------

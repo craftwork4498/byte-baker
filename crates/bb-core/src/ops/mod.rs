@@ -19,6 +19,7 @@ pub mod keys;
 pub mod list;
 pub mod logic;
 pub mod math;
+pub mod mime;
 pub mod net;
 pub mod netaddr;
 pub mod numeric;
@@ -54,6 +55,7 @@ pub static ALL: &[&[OpDef]] = &[
     archive::OPS,
     data::OPS,
     formats::OPS,
+    mime::OPS,
     binfmt::OPS,
     bson::OPS,
     asn1::OPS,
