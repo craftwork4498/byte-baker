@@ -88,6 +88,10 @@ scrypt = { version = "0.12", default-features = false }
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 blowfish = { version = "0.10", features = ["bcrypt"] }
 subtle = "2.6"
+# SM4, the Chinese national block cipher (on the same cipher 0.5 traits).
+sm4 = "0.6"
+# AES key wrap (RFC 3394 and 5649), on the aes crate above.
+aes-kw = { version = "0.3", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

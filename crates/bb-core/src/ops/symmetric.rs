@@ -1,4 +1,4 @@
-//! Symmetric ciphers: AES, ChaCha20-Poly1305, DES and Triple DES.
+//! Symmetric ciphers: AES, ChaCha20-Poly1305, DES and Triple DES, Blowfish and SM4.
 
 use super::keys::{KEY_FORMATS, key_bytes};
 use super::prelude::*;
@@ -30,6 +30,24 @@ const DES_ARGS: &[ArgSpec] = &[
     ArgSpec::text("iv", "", "IV: 8 bytes for CBC"),
     ArgSpec::choice("iv_format", KEY_FORMATS, "hex", "How the IV is written"),
     ArgSpec::choice("padding", &["pkcs7", "none"], "pkcs7", "Padding"),
+];
+
+const BLOWFISH_ARGS: &[ArgSpec] = &[
+    ArgSpec::text_req("key", "Key: 4 to 56 bytes"),
+    ArgSpec::choice("key_format", KEY_FORMATS, "hex", "How the key is written"),
+    ArgSpec::choice("mode", &["CBC", "ECB", "CTR", "CFB", "OFB"], "CBC", "Block cipher mode"),
+    ArgSpec::text("iv", "", "IV: 8 bytes, none for ECB"),
+    ArgSpec::choice("iv_format", KEY_FORMATS, "hex", "How the IV is written"),
+    ArgSpec::choice("padding", &["pkcs7", "none"], "pkcs7", "Padding for CBC and ECB"),
+];
+
+const SM4_ARGS: &[ArgSpec] = &[
+    ArgSpec::text_req("key", "Key: 16 bytes"),
+    ArgSpec::choice("key_format", KEY_FORMATS, "hex", "How the key is written"),
+    ArgSpec::choice("mode", &["CBC", "ECB", "CTR", "CFB", "OFB"], "CBC", "Block cipher mode"),
+    ArgSpec::text("iv", "", "IV: 16 bytes, none for ECB"),
+    ArgSpec::choice("iv_format", KEY_FORMATS, "hex", "How the IV is written"),
+    ArgSpec::choice("padding", &["pkcs7", "none"], "pkcs7", "Padding for CBC and ECB"),
 ];
 
 pub static OPS: &[OpDef] = &[
@@ -94,6 +112,47 @@ pub static OPS: &[OpDef] = &[
         output: Kind::Bytes,
         run: Runner::Sync(|v, a| des(v, a, false)),
     },
+    OpDef {
+        name: "blowfish_encrypt",
+        category: Category::Crypto,
+        description: "Encrypt with Blowfish (64-bit blocks, a 4- to 56-byte key; OpenSSL's bf-* ciphers use 16 bytes). \
+                      CBC and ECB pad with PKCS#7 unless padding=none; CTR uses the 8-byte IV as a big-endian counter; \
+                      CFB (full-block, OpenSSL's bf-cfb) and OFB take any length. Blowfish's small block makes it \
+                      unsafe for large amounts of data under one key; use it only for old data.",
+        args: BLOWFISH_ARGS,
+        input: Kind::Bytes,
+        output: Kind::Bytes,
+        run: Runner::Sync(|v, a| blowfish(v, a, true)),
+    },
+    OpDef {
+        name: "blowfish_decrypt",
+        category: Category::Crypto,
+        description: "Decrypt Blowfish (see blowfish_encrypt).",
+        args: BLOWFISH_ARGS,
+        input: Kind::Bytes,
+        output: Kind::Bytes,
+        run: Runner::Sync(|v, a| blowfish(v, a, false)),
+    },
+    OpDef {
+        name: "sm4_encrypt",
+        category: Category::Crypto,
+        description: "Encrypt with SM4 (GB/T 32907, the Chinese national block cipher: 128-bit blocks and a \
+                      16-byte key). CBC and ECB pad with PKCS#7 unless padding=none; CTR uses the 16-byte IV as a \
+                      big-endian counter; CFB (full-block, OpenSSL's sm4-cfb) and OFB take any length.",
+        args: SM4_ARGS,
+        input: Kind::Bytes,
+        output: Kind::Bytes,
+        run: Runner::Sync(|v, a| sm4(v, a, true)),
+    },
+    OpDef {
+        name: "sm4_decrypt",
+        category: Category::Crypto,
+        description: "Decrypt SM4 (see sm4_encrypt).",
+        args: SM4_ARGS,
+        input: Kind::Bytes,
+        output: Kind::Bytes,
+        run: Runner::Sync(|v, a| sm4(v, a, false)),
+    },
 ];
 
 fn check_len(what: &str, got: usize, want: &[usize], cipher: &str) -> Result<()> {
@@ -108,37 +167,70 @@ fn check_len(what: &str, got: usize, want: &[usize], cipher: &str) -> Result<()>
 macro_rules! block_mode {
     ($c:ty, $mode:expr, $enc:expr, $key:expr, $iv:expr, $data:expr, $pad:expr) => {{
         use cipher::block_padding::{NoPadding, Pkcs7};
-        use cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyInit, KeyIvInit};
+        use cipher::common::InnerInit;
+        use cipher::{BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit};
+        let inner = || <$c as KeyInit>::new_from_slice($key).expect("lengths checked");
         let bad_pad = || Error::op("decryption failed: bad padding (wrong key or IV, or try padding=none)");
         match ($mode, $enc, $pad) {
-            ("CBC", true, true) => cbc::Encryptor::<$c>::new_from_slices($key, $iv)
+            ("CBC", true, true) => cbc::Encryptor::<$c>::inner_iv_slice_init(inner(), $iv)
                 .expect("lengths checked")
                 .encrypt_padded_vec::<Pkcs7>($data),
-            ("CBC", true, false) => cbc::Encryptor::<$c>::new_from_slices($key, $iv)
+            ("CBC", true, false) => cbc::Encryptor::<$c>::inner_iv_slice_init(inner(), $iv)
                 .expect("lengths checked")
                 .encrypt_padded_vec::<NoPadding>($data),
-            ("CBC", false, true) => cbc::Decryptor::<$c>::new_from_slices($key, $iv)
+            ("CBC", false, true) => cbc::Decryptor::<$c>::inner_iv_slice_init(inner(), $iv)
                 .expect("lengths checked")
                 .decrypt_padded_vec::<Pkcs7>($data)
                 .map_err(|_| bad_pad())?,
-            ("CBC", false, false) => cbc::Decryptor::<$c>::new_from_slices($key, $iv)
+            ("CBC", false, false) => cbc::Decryptor::<$c>::inner_iv_slice_init(inner(), $iv)
                 .expect("lengths checked")
                 .decrypt_padded_vec::<NoPadding>($data)
                 .map_err(|_| bad_pad())?,
-            (_, true, true) => {
-                ecb::Encryptor::<$c>::new_from_slice($key).expect("lengths checked").encrypt_padded_vec::<Pkcs7>($data)
+            (_, true, true) => ecb::Encryptor::<$c>::inner_init(inner()).encrypt_padded_vec::<Pkcs7>($data),
+            (_, true, false) => ecb::Encryptor::<$c>::inner_init(inner()).encrypt_padded_vec::<NoPadding>($data),
+            (_, false, true) => {
+                ecb::Decryptor::<$c>::inner_init(inner()).decrypt_padded_vec::<Pkcs7>($data).map_err(|_| bad_pad())?
             }
-            (_, true, false) => ecb::Encryptor::<$c>::new_from_slice($key)
-                .expect("lengths checked")
-                .encrypt_padded_vec::<NoPadding>($data),
-            (_, false, true) => ecb::Decryptor::<$c>::new_from_slice($key)
-                .expect("lengths checked")
-                .decrypt_padded_vec::<Pkcs7>($data)
-                .map_err(|_| bad_pad())?,
-            (_, false, false) => ecb::Decryptor::<$c>::new_from_slice($key)
-                .expect("lengths checked")
+            (_, false, false) => ecb::Decryptor::<$c>::inner_init(inner())
                 .decrypt_padded_vec::<NoPadding>($data)
                 .map_err(|_| bad_pad())?,
+        }
+    }};
+}
+
+/// CBC, ECB, CTR, CFB (full-block) or OFB with a concrete block cipher. `$ctr`
+/// is the `ctr` flavour for its block size (a big-endian counter over the
+/// whole block). Lengths must already be checked (`check_block_args`).
+macro_rules! any_mode {
+    ($c:ty, $ctr:ident, $mode:expr, $enc:expr, $key:expr, $iv:expr, $data:expr, $pad:expr) => {{
+        use cipher::{InnerIvInit, KeyInit, StreamCipher};
+        let inner = || <$c as KeyInit>::new_from_slice($key).expect("lengths checked");
+        let mut buf: Vec<u8> = $data;
+        match $mode {
+            "CTR" => {
+                let core =
+                    ctr::CtrCore::<$c, ctr::flavors::$ctr>::inner_iv_slice_init(inner(), $iv).expect("lengths checked");
+                cipher::StreamCipherCoreWrapper::from_core(core).apply_keystream(&mut buf);
+                buf
+            }
+            "OFB" => {
+                let core = ofb::OfbCore::<$c>::inner_iv_slice_init(inner(), $iv).expect("lengths checked");
+                cipher::StreamCipherCoreWrapper::from_core(core).apply_keystream(&mut buf);
+                buf
+            }
+            "CFB" if $enc => {
+                cfb_mode::Encryptor::<$c>::inner_iv_slice_init(inner(), $iv)
+                    .expect("lengths checked")
+                    .encrypt(&mut buf);
+                buf
+            }
+            "CFB" => {
+                cfb_mode::Decryptor::<$c>::inner_iv_slice_init(inner(), $iv)
+                    .expect("lengths checked")
+                    .decrypt(&mut buf);
+                buf
+            }
+            _ => block_mode!($c, $mode, $enc, $key, $iv, &buf, $pad),
         }
     }};
 }
@@ -153,10 +245,10 @@ fn check_block_args(
     iv: &[u8],
     data: &[u8],
 ) -> Result<()> {
-    if mode == "CBC" {
-        check_len("IV", iv.len(), &[block], &format!("{cipher}-CBC"))?;
+    if mode != "ECB" {
+        check_len("IV", iv.len(), &[block], &format!("{cipher}-{mode}"))?;
     }
-    if (!enc || !pad) && !data.len().is_multiple_of(block) {
+    if matches!(mode, "CBC" | "ECB") && (!enc || !pad) && !data.len().is_multiple_of(block) {
         let what = if enc { "without padding, the input" } else { "the ciphertext" };
         return Err(Error::op(format!(
             "{cipher}-{mode}: {what} must be a multiple of {block} bytes, got {}",
@@ -174,62 +266,6 @@ fn aes(v: Value, a: &Args, enc: bool) -> Result<Value> {
     let mode = a.str("mode");
     check_len("key", key.len(), &[16, 24, 32], "AES")?;
     let out = match mode {
-        "CTR" => {
-            use cipher::{KeyIvInit, StreamCipher};
-            check_len("IV", iv.len(), &[16], "AES-CTR")?;
-            let mut buf = data;
-            match key.len() {
-                16 => ctr::Ctr128BE::<Aes128>::new_from_slices(&key, &iv)
-                    .expect("lengths checked")
-                    .apply_keystream(&mut buf),
-                24 => ctr::Ctr128BE::<Aes192>::new_from_slices(&key, &iv)
-                    .expect("lengths checked")
-                    .apply_keystream(&mut buf),
-                _ => ctr::Ctr128BE::<Aes256>::new_from_slices(&key, &iv)
-                    .expect("lengths checked")
-                    .apply_keystream(&mut buf),
-            }
-            buf
-        }
-        "CFB" => {
-            use cipher::KeyIvInit;
-            check_len("IV", iv.len(), &[16], "AES-CFB")?;
-            let mut buf = data;
-            macro_rules! cfb {
-                ($c:ty) => {
-                    if enc {
-                        cfb_mode::Encryptor::<$c>::new_from_slices(&key, &iv)
-                            .expect("lengths checked")
-                            .encrypt(&mut buf)
-                    } else {
-                        cfb_mode::Decryptor::<$c>::new_from_slices(&key, &iv)
-                            .expect("lengths checked")
-                            .decrypt(&mut buf)
-                    }
-                };
-            }
-            match key.len() {
-                16 => cfb!(Aes128),
-                24 => cfb!(Aes192),
-                _ => cfb!(Aes256),
-            }
-            buf
-        }
-        "OFB" => {
-            use cipher::{KeyIvInit, StreamCipher};
-            check_len("IV", iv.len(), &[16], "AES-OFB")?;
-            let mut buf = data;
-            match key.len() {
-                16 => {
-                    ofb::Ofb::<Aes128>::new_from_slices(&key, &iv).expect("lengths checked").apply_keystream(&mut buf)
-                }
-                24 => {
-                    ofb::Ofb::<Aes192>::new_from_slices(&key, &iv).expect("lengths checked").apply_keystream(&mut buf)
-                }
-                _ => ofb::Ofb::<Aes256>::new_from_slices(&key, &iv).expect("lengths checked").apply_keystream(&mut buf),
-            }
-            buf
-        }
         "GCM" => {
             use aes_gcm::aead::{Aead, KeyInit, Payload};
             use aes_gcm::{AesGcm, Nonce, aead::consts::U12};
@@ -253,9 +289,9 @@ fn aes(v: Value, a: &Args, enc: bool) -> Result<Value> {
             let pad = a.str("padding") == "pkcs7";
             check_block_args("AES", mode, enc, pad, 16, &iv, &data)?;
             match key.len() {
-                16 => block_mode!(Aes128, mode, enc, &key, &iv, &data, pad),
-                24 => block_mode!(Aes192, mode, enc, &key, &iv, &data, pad),
-                _ => block_mode!(Aes256, mode, enc, &key, &iv, &data, pad),
+                16 => any_mode!(Aes128, Ctr128BE, mode, enc, &key, &iv, data, pad),
+                24 => any_mode!(Aes192, Ctr128BE, mode, enc, &key, &iv, data, pad),
+                _ => any_mode!(Aes256, Ctr128BE, mode, enc, &key, &iv, data, pad),
             }
         }
     };
@@ -303,6 +339,30 @@ fn des(v: Value, a: &Args, enc: bool) -> Result<Value> {
         _ => block_mode!(TdesEde3, mode, enc, &key, &iv, &data, pad),
     };
     Ok(Value::Bytes(out))
+}
+
+fn blowfish(v: Value, a: &Args, enc: bool) -> Result<Value> {
+    let key = key_bytes(a, "key", "key_format")?;
+    let iv = key_bytes(a, "iv", "iv_format")?;
+    let data = v.into_bytes();
+    let mode = a.str("mode");
+    let pad = a.str("padding") == "pkcs7";
+    if !(4..=56).contains(&key.len()) {
+        return Err(Error::Arg(format!("Blowfish needs a 4- to 56-byte key, got {} bytes", key.len())));
+    }
+    check_block_args("Blowfish", mode, enc, pad, 8, &iv, &data)?;
+    Ok(Value::Bytes(any_mode!(blowfish::Blowfish, Ctr64BE, mode, enc, &key, &iv, data, pad)))
+}
+
+fn sm4(v: Value, a: &Args, enc: bool) -> Result<Value> {
+    let key = key_bytes(a, "key", "key_format")?;
+    let iv = key_bytes(a, "iv", "iv_format")?;
+    let data = v.into_bytes();
+    let mode = a.str("mode");
+    let pad = a.str("padding") == "pkcs7";
+    check_len("key", key.len(), &[16], "SM4")?;
+    check_block_args("SM4", mode, enc, pad, 16, &iv, &data)?;
+    Ok(Value::Bytes(any_mode!(sm4::Sm4, Ctr128BE, mode, enc, &key, &iv, data, pad)))
 }
 
 #[cfg(test)]
@@ -435,5 +495,39 @@ mod tests {
         );
         assert!(err("des_encrypt", "x".into(), &[("key", &"00".repeat(7))]).contains("8, 16, 24-byte key"));
         assert!(err("aes_encrypt", "x".into(), &[("key", "zz")]).contains("not valid hex"));
+    }
+
+    #[test]
+    fn blowfish_and_sm4_vectors() {
+        // Schneier's Blowfish vectors and the SM4 standard's example (GB/T 32907 A.1).
+        for (key, pt, ct) in [
+            ("0000000000000000", "0000000000000000", "4ef997456198dd78"),
+            ("ffffffffffffffff", "ffffffffffffffff", "51866fd5b85ecb8a"),
+        ] {
+            let a = args(&[("key", key), ("mode", "ECB"), ("padding", "none")]);
+            assert_eq!(to_hex(op("blowfish_encrypt", hex(pt), &a)), ct);
+            assert_eq!(to_hex(op("blowfish_decrypt", hex(ct), &a)), pt);
+        }
+        let k = "0123456789abcdeffedcba9876543210";
+        let a = args(&[("key", k), ("mode", "ECB"), ("padding", "none")]);
+        assert_eq!(to_hex(op("sm4_encrypt", hex(k), &a)), "681edf34d206965e86b3e94f536e4246");
+        assert_eq!(to_hex(op("sm4_decrypt", hex("681edf34d206965e86b3e94f536e4246"), &a)), k);
+        // Every mode round-trips, with a key length other than the maximum.
+        let msg = "attack at dawn, bring snacks";
+        for mode in ["CBC", "ECB", "CTR", "CFB", "OFB"] {
+            for (enc, dec, key, iv) in [
+                ("blowfish_encrypt", "blowfish_decrypt", "00112233445566778899aabbccddeeff", "0011223344556677"),
+                ("sm4_encrypt", "sm4_decrypt", k, "00112233445566778899aabbccddeeff"),
+                ("aes_encrypt", "aes_decrypt", k, "00112233445566778899aabbccddeeff"),
+            ] {
+                let a = args(&[("key", key), ("iv", iv), ("mode", mode)]);
+                let ct = op(enc, msg, &a);
+                assert_eq!(op(dec, ct, &a).into_bytes(), msg.as_bytes(), "{enc} {mode}");
+            }
+        }
+        assert!(try_op("blowfish_encrypt", "x", &args(&[("key", "00")])).unwrap_err().to_string().contains("4- to 56"));
+        assert!(
+            try_op("sm4_encrypt", "x", &args(&[("key", k), ("mode", "CTR")])).unwrap_err().to_string().contains("IV")
+        );
     }
 }

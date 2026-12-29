@@ -5,6 +5,7 @@ pub mod asn1;
 pub mod binfmt;
 pub mod bitwise;
 pub mod bson;
+pub mod ciphers;
 pub mod codecs;
 pub mod compress;
 pub mod data;
@@ -50,6 +51,7 @@ pub static ALL: &[&[OpDef]] = &[
     extract::OPS,
     hash::OPS,
     symmetric::OPS,
+    ciphers::OPS,
     kdf::OPS,
     password::OPS,
     x509::OPS,
