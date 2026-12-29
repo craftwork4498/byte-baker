@@ -55,6 +55,20 @@ pub static OPS: &[OpDef] = &[
         output: Kind::Any,
         run: Runner::Sync(key_parse),
     },
+    OpDef {
+        name: "crl_parse",
+        category: Category::Crypto,
+        description: "Read an X.509 certificate revocation list (CRL; PEM, base64 or DER, as served from a CRL \
+                      distribution point) into a map: issuer, this_update and next_update (UTC, ISO 8601), signature \
+                      algorithm, crl_number, authority_key_id, delta_base (for a delta CRL), revoked_count and \
+                      revoked: a list of {serial, date, reason, invalidity_date} with serials written as in \
+                      x509_parse, so `crl_parse | get(\"revoked\") | map(get(\"serial\"))` lists them. The \
+                      signature is not checked. Like `openssl crl -text`.",
+        args: &[],
+        input: Kind::Bytes,
+        output: Kind::Any,
+        run: Runner::Sync(crl_parse),
+    },
 ];
 
 /// Unix seconds as `YYYY-MM-DDTHH:MM:SSZ` (proleptic Gregorian, UTC).
@@ -85,6 +99,106 @@ fn x509_parse(v: Value, _: &Args) -> Result<Value> {
 fn csr_parse(v: Value, _: &Args) -> Result<Value> {
     let ders = read_der(&v.into_bytes(), &|l| l.ends_with("CERTIFICATE REQUEST"), "certificate request")?;
     Ok(one_or_list(ders.iter().map(|(_, d)| csr_to_value(d)).collect::<Result<Vec<_>>>()?))
+}
+
+fn crl_parse(v: Value, _: &Args) -> Result<Value> {
+    let ders = read_der(&v.into_bytes(), &|l| l == "X509 CRL" || l.ends_with("CRL"), "CRL")?;
+    Ok(one_or_list(ders.iter().map(|(_, d)| crl_to_value(d)).collect::<Result<Vec<_>>>()?))
+}
+
+/// Colon-separated hex, as serials and key IDs are usually shown.
+fn colon_hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+}
+
+/// RFC 5280's CRLReason names.
+fn crl_reason(code: u8) -> String {
+    match code {
+        0 => "unspecified",
+        1 => "keyCompromise",
+        2 => "cACompromise",
+        3 => "affiliationChanged",
+        4 => "superseded",
+        5 => "cessationOfOperation",
+        6 => "certificateHold",
+        8 => "removeFromCRL",
+        9 => "privilegeWithdrawn",
+        10 => "aACompromise",
+        n => return format!("reason {n}"),
+    }
+    .into()
+}
+
+/// An integer extension value: an Int when it fits, else hex.
+fn uint_or_hex(b: &[u8]) -> Value {
+    uint_value(b).map(Value::Int).unwrap_or_else(|| Value::Text(colon_hex(b)))
+}
+
+fn crl_to_value(der: &[u8]) -> Result<Value> {
+    use x509_cert::crl::CertificateList;
+    use x509_cert::ext::pkix::{AuthorityKeyIdentifier, BaseCrlNumber, CrlNumber};
+    let crl = CertificateList::<Raw>::from_der(der).map_err(|e| Error::op(format!("not a valid X.509 CRL: {e}")))?;
+    let tbs = &crl.tbs_cert_list;
+    let time = |t: &x509_cert::time::Time| Value::Text(iso_utc(t.to_unix_duration().as_secs() as i64));
+    let mut m = BTreeMap::new();
+    m.insert("version".into(), Value::Int(tbs.version as i64 + 1));
+    m.insert("issuer".into(), Value::Text(name_text(&tbs.issuer)));
+    m.insert("this_update".into(), time(&tbs.this_update));
+    m.insert("next_update".into(), tbs.next_update.as_ref().map(time).unwrap_or(Value::Null));
+    m.insert("signature_algorithm".into(), Value::Text(oid_name(&crl.signature_algorithm.oid)));
+    for e in tbs.crl_extensions.iter().flatten() {
+        match oid_name(&e.extn_id).as_str() {
+            "cRLNumber" => {
+                if let Some(n) = decode_ext::<CrlNumber>(e) {
+                    m.insert("crl_number".into(), uint_or_hex(n.0.as_bytes()));
+                }
+            }
+            "deltaCRLIndicator" => {
+                if let Some(n) = decode_ext::<BaseCrlNumber>(e) {
+                    m.insert("delta_base".into(), uint_or_hex(n.0.as_bytes()));
+                }
+            }
+            "authorityKeyIdentifier" => {
+                if let Some(id) = decode_ext::<AuthorityKeyIdentifier>(e).and_then(|a| a.key_identifier) {
+                    m.insert("authority_key_id".into(), Value::Text(colon_hex(id.as_bytes())));
+                }
+            }
+            _ => {}
+        }
+    }
+    let revoked: Vec<Value> = tbs
+        .revoked_certificates
+        .iter()
+        .flatten()
+        .map(|r| {
+            let mut e = BTreeMap::new();
+            e.insert("serial".into(), Value::Text(colon_hex(r.serial_number.as_bytes())));
+            e.insert("date".into(), time(&r.revocation_date));
+            for x in r.crl_entry_extensions.iter().flatten() {
+                match oid_name(&x.extn_id).as_str() {
+                    // ENUMERATED: 0a 01 nn.
+                    "cRLReason" => {
+                        if let [0x0a, 1, code] = x.extn_value.as_bytes() {
+                            e.insert("reason".into(), Value::Text(crl_reason(*code)));
+                        }
+                    }
+                    "invalidityDate" => {
+                        if let Ok(t) = der::asn1::GeneralizedTime::from_der(x.extn_value.as_bytes()) {
+                            e.insert(
+                                "invalidity_date".into(),
+                                Value::Text(iso_utc(t.to_unix_duration().as_secs() as i64)),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Value::Map(e)
+        })
+        .collect();
+    m.insert("revoked_count".into(), Value::Int(revoked.len() as i64));
+    m.insert("revoked".into(), Value::List(revoked));
+    Ok(Value::Map(m))
 }
 
 /// The SubjectPublicKeyInfo inside a certificate, as DER.
@@ -553,5 +667,27 @@ mod tests {
         assert_eq!(iso_utc(-1), "1969-12-31T23:59:59Z");
         assert_eq!(iso_utc(253_402_300_799), "9999-12-31T23:59:59Z");
         assert_eq!(iso_utc(-2_208_988_800), "1900-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn parses_crls() {
+        // testdata/crl/make_crl.py; the values are those `openssl crl -text` shows.
+        let pem = include_str!("testdata/crl/crl.pem");
+        let v = op("crl_parse", pem, &[]);
+        assert_eq!(
+            json(&v),
+            concat!(
+                r#"{"authority_key_id":"36:86:88:db:f0:97:0c:af:8d:27:8d:9b:50:5d:36:31:13:20:0a:87","crl_number":42,"#,
+                r#""issuer":"C=GB, O=Byte Baker Test, CN=Test CRL CA","next_update":"2026-12-08T09:30:00Z","#,
+                r#""revoked":[{"date":"2026-11-28T09:30:00Z","serial":"10:01"},"#,
+                r#"{"date":"2026-11-29T09:30:00Z","reason":"keyCompromise","serial":"1a:fd:a5:95:67:c3:4f:68:20:8b:46:43:2d:b9:2a:7b:64:23:52:d5"},"#,
+                r#"{"date":"2026-11-30T09:30:00Z","invalidity_date":"2026-11-20T00:00:00Z","reason":"superseded","serial":"07"}],"#,
+                r#""revoked_count":3,"signature_algorithm":"ecdsa-with-SHA256","this_update":"2026-12-01T09:30:00Z","version":2}"#
+            )
+        );
+        let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+        let der = data_encoding::BASE64.decode(b64.as_bytes()).unwrap();
+        assert_eq!(op("crl_parse", Value::Bytes(der), &[]), v);
+        assert!(try_op("crl_parse", CHAIN, &[]).is_err());
     }
 }
