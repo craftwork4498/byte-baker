@@ -20,6 +20,7 @@ pub mod logic;
 pub mod math;
 pub mod net;
 pub mod netaddr;
+pub mod numeric;
 pub mod pgp;
 pub mod pubkey;
 pub mod state;
@@ -36,6 +37,7 @@ use crate::registry::OpDef;
 pub static ALL: &[&[OpDef]] = &[
     encoding::OPS,
     codecs::OPS,
+    numeric::OPS,
     bitwise::OPS,
     text::OPS,
     textfmt::OPS,
