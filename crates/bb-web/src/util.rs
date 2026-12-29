@@ -49,6 +49,16 @@ pub fn now_ms() -> f64 {
     web_sys::window().and_then(|w| w.performance()).map_or_else(js_sys::Date::now, |p| p.now())
 }
 
+/// Set an attribute on `<body>`, for automated tests and benchmarks
+/// (`bench/browser`): `data-bb-run-start` when a run starts, and
+/// `data-bb-run-end`, `data-bb-run-ms` and `data-bb-runs` when its result is
+/// shown, all from `performance.now()`.
+pub fn mark_body(name: &str, value: &str) {
+    if let Some(body) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.body()) {
+        let _ = body.set_attribute(name, value);
+    }
+}
+
 pub fn local_get(key: &str) -> Option<String> {
     web_sys::window()?.local_storage().ok()??.get_item(key).ok()?
 }

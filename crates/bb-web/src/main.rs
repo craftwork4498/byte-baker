@@ -134,6 +134,8 @@ pub struct St {
     /// the input changes.
     pub restore: RwSignal<Option<Input>>,
     run_gen: StoredValue<u64>,
+    /// Runs whose result was shown, for `data-bb-runs`.
+    runs: StoredValue<u64>,
 }
 
 impl St {
@@ -185,6 +187,7 @@ impl St {
         spawn_local(async move {
             let ctx = bb_core::Ctx::new(allow_net);
             let t0 = util::now_ms();
+            util::mark_body("data-bb-run-start", &t0.to_string());
             let file: std::rc::Rc<str> = name.into();
             // Kept across lines (and into the steps after `collect`) by the stateful ops.
             let state = bb_core::State::default();
@@ -288,8 +291,14 @@ impl St {
             };
             let out = Output { result, lines, ms: 0.0, steps: tracer.steps, picked: tracer.picked };
             if st.run_gen.get_value() == generation {
-                st.output.set(Some(Output { ms: util::now_ms() - t0, ..out }));
+                let end = util::now_ms();
+                st.output.set(Some(Output { ms: end - t0, ..out }));
                 st.running.set(false);
+                let runs = st.runs.get_value() + 1;
+                st.runs.set_value(runs);
+                util::mark_body("data-bb-run-end", &end.to_string());
+                util::mark_body("data-bb-run-ms", &(end - t0).to_string());
+                util::mark_body("data-bb-runs", &runs.to_string());
             }
         });
     }
@@ -363,7 +372,19 @@ fn App() -> impl IntoView {
         restore: RwSignal::new(start.restore),
         mobile_view: RwSignal::new(MobileView::Recipe),
         run_gen: StoredValue::new(0),
+        runs: StoredValue::new(0),
     };
+
+    // For automated tests and benchmarks (bench/browser): the bytes the
+    // Output pane's Save button writes for the final output, or empty.
+    let output_bytes = wasm_bindgen::closure::Closure::<dyn Fn() -> js_sys::Uint8Array>::new(move || {
+        let bytes = st.output.with_untracked(|o| {
+            o.as_ref().and_then(|o| o.result.as_ref().ok()).and_then(Option::as_ref).map(panes::render_auto)
+        });
+        js_sys::Uint8Array::from(bytes.unwrap_or_default().as_slice())
+    });
+    let _ = js_sys::Reflect::set(&window(), &"bytebakerOutput".into(), output_bytes.as_ref());
+    output_bytes.forget();
 
     // Persist the recipe and variables.
     Effect::new(move |_| {

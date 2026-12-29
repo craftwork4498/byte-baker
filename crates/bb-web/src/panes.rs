@@ -323,7 +323,7 @@ fn render(v: &Value, mode: View) -> String {
 }
 
 /// What `bytebaker run` would print, except maps and scalars are pretty-printed JSON.
-fn render_auto(v: &Value) -> Vec<u8> {
+pub(crate) fn render_auto(v: &Value) -> Vec<u8> {
     match v {
         Value::List(_) | Value::Text(_) | Value::Bytes(_) => v.render_record(b"\n"),
         other => other.render_json(true).into_bytes(),
