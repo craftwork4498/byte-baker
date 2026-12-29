@@ -62,6 +62,12 @@ records that aren't found.
 {{#include ../../../examples/http-status.bbk}}
 ```
 
+## Email attachments
+
+```bbk
+{{#include ../../../examples/eml-attachments.bbk}}
+```
+
 ## File fingerprints
 
 ```bbk

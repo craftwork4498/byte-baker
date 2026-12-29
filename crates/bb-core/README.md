@@ -6,8 +6,8 @@ CyberChef-style data workbench. It provides:
 - `Value`, the typed data that flows between steps: null, bool, int, float,
   text, bytes, list and map, with safe conversions between them
 - the operation registry (encodings, hashes, ciphers, RSA/ECDSA, X.509 and
-  JWT, compression, text, lists, math, JSON/CSV/CBOR/MessagePack/protobuf, jq
-  filters, DNS and HTTP)
+  JWT, compression, text, lists, math, JSON/YAML/CSV/CBOR/MessagePack/BSON/
+  protobuf, MIME email, jq filters, DNS and HTTP)
 - the recipe language: a parser and printer for `.bbk` files
 - an executor with branching (`if`, `fork`, `map`, `replace`, `filter`, `try`, `where`)
   and per-record variables

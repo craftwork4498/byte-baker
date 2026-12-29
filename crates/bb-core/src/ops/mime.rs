@@ -53,7 +53,7 @@ pub static OPS: &[OpDef] = &[
                       quoted-printable) undone: text for text/* parts, decoded from their charset as \
                       `mime_decode` does, and bytes otherwise. With `flat`, returns a list of every part that \
                       isn't multipart instead, in order, which suits pulling out attachments: \
-                      `mime_parse(flat=true) | filter (get(\"filename\"))`. An attached message \
+                      `mime_parse(flat=true) | filter (get(\"filename\", default=\"\"))`. An attached message \
                       (message/rfc822) is kept as its body; run `mime_parse` on it again. Nesting is limited \
                       to 32 levels.",
         args: &[ArgSpec::bool("flat", false, "Return a list of the leaf parts instead of a tree")],

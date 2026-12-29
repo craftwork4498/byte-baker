@@ -433,6 +433,7 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `awk '!seen[$1]++'` | `bytebaker run -le 'where (fields \| first_time(by="0"))'` |
 | `awk 'BEGIN {print "n"} {print}'` | `bytebaker run -le 'if once { prepend("n\n") }'` |
 | `unzip -Z1 a.zip` / `tar -tzf a.tgz` | `bytebaker run -e 'unzip \| map { get("name") }' a.zip` / `bytebaker run -e 'gunzip \| untar \| map { get("name") }' a.tgz` |
+| `munpack -t msg.eml` (list attachments) | `bytebaker run examples/eml-attachments.bbk msg.eml` |
 | `bzcat a.bz2` / `xzcat a.xz` / `lz4cat a.lz4` | `bytebaker run -e bunzip2 a.bz2` / `bytebaker run -e unxz a.xz` / `bytebaker run -e unlz4 a.lz4` |
 | `tar -tJf a.tar.xz` | `bytebaker run -e 'unxz \| untar \| map { get("name") }' a.tar.xz` |
 | `unzip -p a.zip conf.xml` | `bytebaker run -e 'unzip \| filter (get("name") \| equals("conf.xml")) \| first \| get("data")' a.zip` |
@@ -814,7 +815,7 @@ feature goes in when it fits that, and in the form that fits it best.
   (25 KB gzipped, mostly tables). `diff` is hand-written: the `similar`
   crate cost 90 KB.
 
-**3. Formats and archives**
+**3. Formats and archives** (done 2026-12-29; YAML added 26 KB gzipped to the web app and bzip2, xz and LZ4 80 KB; the hand-written formats were not measured on their own)
 
 - ~~YAML in and out~~ Done (`ops/yaml.rs`): `yaml_parse` builds values
   from `saphyr-parser`'s events (the parser only, not its loader), so alias

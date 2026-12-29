@@ -1,0 +1,14 @@
+#!/usr/bin/env -S bytebaker run
+# Attachments in an email (.eml), with their SHA-256 as sha256sum prints it:
+# bytebaker run examples/eml-attachments.bbk suspicious.eml
+# expect: "Content-Type: multipart/mixed; boundary=b\n\n--b\n\nHi\n--b\nContent-Disposition: attachment; filename=\"a.txt\"\n\nhello\n--b\nContent-Type: application/pdf; name=\"=?UTF-8?B?w6kucGRm?=\"\nContent-Transfer-Encoding: base64\n\nJVBERg==\n--b--\n" => "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  a.txt\n315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027  é.pdf"
+mime_parse(flat=true)
+filter (get("filename", default=""))
+map {
+  fork {
+    branch { get("body") | sha256 }
+    branch { get("filename") }
+  }
+  format("{0}  {1}")
+}
+join("\n")
