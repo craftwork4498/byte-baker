@@ -83,6 +83,11 @@ lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "e
 lz4_flex = { version = "1", default-features = false, features = ["frame"] }
 # scrypt (on the pbkdf2 and salsa20 crates of the same RustCrypto generation).
 scrypt = { version = "0.12", default-features = false }
+# Password hashing: Argon2 and Blowfish's EksBlowfish setup for bcrypt (the
+# hash strings are written here). subtle is already in the tree.
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+blowfish = { version = "0.10", features = ["bcrypt"] }
+subtle = "2.6"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

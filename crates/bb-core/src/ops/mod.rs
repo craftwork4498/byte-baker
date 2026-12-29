@@ -24,6 +24,7 @@ pub mod mime;
 pub mod net;
 pub mod netaddr;
 pub mod numeric;
+pub mod password;
 pub mod pgp;
 pub mod pubkey;
 pub mod state;
@@ -50,6 +51,7 @@ pub static ALL: &[&[OpDef]] = &[
     hash::OPS,
     symmetric::OPS,
     kdf::OPS,
+    password::OPS,
     x509::OPS,
     jwt::OPS,
     pubkey::OPS,
