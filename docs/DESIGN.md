@@ -670,6 +670,13 @@ editing and drag-and-drop share one code path.
 
 Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 
+For automation (the CyberChef benchmarks in `bench/browser`, and any
+browser tests), the app marks `<body>` when a run starts and when its result
+is shown: `data-bb-run-start`, `data-bb-run-end` and `data-bb-run-ms`, all
+from `performance.now()`, and `data-bb-runs`, a count. `window.bytebakerOutput()`
+returns the bytes the Output pane's Save button would write. Neither changes
+what the app does.
+
 ## Testing
 
 - Unit tests for each op, using known vectors (RFC 4648 for base encodings,
@@ -683,6 +690,10 @@ Build: `mise run web` (dev server) and `mise run web:build` (static `dist/`).
 - Executor tests for control-flow semantics.
 - CLI integration tests (`assert_cmd`-style, using `std::process::Command`).
 - Network ops are tested behind `#[ignore]` so CI doesn't depend on the network.
+- Benchmarks: `bench/run.sh` times `bytebaker run` against shell pipelines;
+  `bench/browser/bench.mjs` (Playwright) times shell, `bytebaker run`, the
+  web app and a pinned CyberChef release on the same jobs, and checks that
+  all four give the same output.
 
 ## Roadmap
 

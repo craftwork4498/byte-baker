@@ -1,0 +1,5 @@
+# AES-256-CBC decryption with a known key and IV (openssl enc -K -iv).
+# shell: openssl enc -d -aes-256-cbc -K 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f -iv 0f0e0d0c0b0a09080706050403020100 -in random.aes
+# data: random.aes
+# cyberchef: AES_Decrypt({'option':'Hex','string':'000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'},{'option':'Hex','string':'0f0e0d0c0b0a09080706050403020100'},16,'CBC','Raw','Raw',{'option':'Hex','string':''},{'option':'Hex','string':''},'Off')
+aes_decrypt(key="000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", iv="0f0e0d0c0b0a09080706050403020100")

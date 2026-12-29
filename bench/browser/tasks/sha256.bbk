@@ -1,0 +1,5 @@
+# SHA-256 of a binary file.
+# shell: sha256sum random.bin | cut -d' ' -f1
+# data: random.bin
+# cyberchef: SHA2('256',64,160)
+sha256

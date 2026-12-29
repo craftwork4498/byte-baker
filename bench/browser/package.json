@@ -1,0 +1,12 @@
+{
+  "name": "byte-baker-browser-bench",
+  "private": true,
+  "description": "Benchmarks bytebaker (CLI and web app) against CyberChef; see bench.mjs",
+  "type": "module",
+  "scripts": {
+    "bench": "node bench.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

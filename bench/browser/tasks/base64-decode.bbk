@@ -1,0 +1,5 @@
+# Decode wrapped base64 (as `base64` writes it) back to binary.
+# shell: base64 -d random.b64
+# data: random.b64
+# cyberchef: From_Base64('A-Za-z0-9+/=',true,false)
+from_base64

@@ -1,0 +1,5 @@
+# Decompress a gzipped log.
+# shell: gunzip -c access.log.gz
+# data: access.log.gz
+# cyberchef: Gunzip()
+gunzip

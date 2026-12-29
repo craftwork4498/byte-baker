@@ -41,7 +41,7 @@ checklist, not a spec.
 | `examples/` | sample `.bbk` recipes, included in the book; their `# expect:` lines are run by the tests |
 | `landing/` | the hand-written landing page |
 | `scripts/` | build helpers for the site (`site-url.sh`, `sitemap.sh`) |
-| `bench/` | benchmarks against grep/sed/awk/jq |
+| `bench/` | benchmarks against grep/sed/awk/jq, and against CyberChef in the browser (`bench/browser`, Playwright) |
 
 ## Commands
 
@@ -57,6 +57,8 @@ mise run web:build   # release web build (uses the wasm-release profile)
 mise run docs        # build the book (regenerates the op reference)
 mise run bench       # benchmarks
 mise run bench:docs  # run them all and write docs/book/src/benchmarks.md
+mise run bench:browser  # shell, CLI, web app and CyberChef on the same jobs
+                        # (once first: mise run bench:browser:setup)
 ```
 
 The pre-commit hooks run fmt, both clippies, a check with the minimum Rust

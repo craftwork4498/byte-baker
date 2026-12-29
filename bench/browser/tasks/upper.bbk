@@ -1,0 +1,5 @@
+# Upper-case a whole web server log.
+# shell: tr a-z A-Z < access.log
+# data: access.log
+# cyberchef: To_Upper_case('All')
+upper

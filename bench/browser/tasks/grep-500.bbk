@@ -1,0 +1,6 @@
+# Keep the log lines with status 500.
+# shell: grep ' 500 ' access.log
+# data: access.log
+# cyberchef: Filter('Line feed',' 500 ',false)
+lines
+filter contains(" 500 ")

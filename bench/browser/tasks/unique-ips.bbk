@@ -1,0 +1,8 @@
+# The distinct IPv4 addresses in the log, sorted as text (CyberChef's own
+# IP sort is numeric, so its Sort step is used instead).
+# shell: grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' access.log | LC_ALL=C sort -u
+# data: access.log
+# cyberchef: Extract_IP_addresses(true,false,false,false,false,true)Sort('Line feed',false,'Alphabetical (case sensitive)')
+extract("ipv4")
+unique
+sort

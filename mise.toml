@@ -72,6 +72,22 @@ run = "bash bench/run.sh"
 description = "Run every benchmark and write the results to the book (docs/book/src/benchmarks.md)"
 run = "bash bench/docs.sh"
 
+[tasks."bench:browser:setup"]
+description = "Install Playwright and its Chromium for the CyberChef benchmarks (once)"
+tools = { node = "26" }
+dir = "bench/browser"
+run = ["npm ci --no-audit --no-fund", "npx playwright install chromium"]
+
+[tasks."bench:browser"]
+description = "Benchmark shell, bytebaker run, the web app and CyberChef on the same jobs (args: task names; BENCH_SMOKE=1 checks them on tiny data)"
+tools = { node = "26" }
+run = "node bench/browser/bench.mjs"
+
+[tasks."bench:browser:docs"]
+description = "Run every CyberChef benchmark and write docs/book/src/benchmarks-cyberchef.md"
+tools = { node = "26" }
+run = "node bench/browser/bench.mjs --docs"
+
 [tasks.hooks]
 description = "Install the git pre-commit hooks (prek)"
 run = "prek install"

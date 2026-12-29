@@ -1,0 +1,5 @@
+# Binary to hex, no separators.
+# shell: xxd -p random.bin | tr -d '\n'
+# data: random.bin
+# cyberchef: To_Hex('None',0)
+to_hex

@@ -1,0 +1,5 @@
+# Mask user names with a regex replacement.
+# shell: sed -E 's/user[0-9]+/USER/g' access.log
+# data: access.log
+# cyberchef: Find_/_Replace({'option':'Regex','string':'user[0-9]+'},'USER',true,false,true,false)
+replace("user[0-9]+", with="USER")
