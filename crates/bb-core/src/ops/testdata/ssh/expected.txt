@@ -1,0 +1,24 @@
+id_ed25519.pub 256 SHA256:uBHDtp1CFBEfQER1kGa0bfwzZiuQDwRULLAlZESJ6tY alice@example.com (ED25519) | 256 MD5:c6:a2:2a:c7:39:3f:a6:64:f8:67:9a:c0:90:44:9a:5e alice@example.com (ED25519)
+id_rsa.pub 2048 SHA256:VwnYYlOzquhXAIKNQkAbY9lWGV+5eCEo9chZZWF4ggo rsa key (RSA) | 2048 MD5:b6:81:8d:80:70:d4:53:97:03:4a:ab:22:15:3b:78:72 rsa key (RSA)
+id_ecdsa256.pub 256 SHA256:1map2BmIFUjl4U7C77ScF9vy8LM/40Xw7vuo+Zxb7PM ecdsa 256 (ECDSA) | 256 MD5:24:5b:e0:84:49:d6:3d:4a:08:6c:4d:e1:79:4e:92:a6 ecdsa 256 (ECDSA)
+id_ecdsa384.pub 384 SHA256:mruop9oZmBWP+tSBxR9Soe7zsfZLgPMu4DnvC2cPWsg ecdsa 384 (ECDSA) | 384 MD5:bd:01:82:fe:60:0a:0e:84:9f:41:9e:5d:84:f8:49:52 ecdsa 384 (ECDSA)
+id_ecdsa521.pub 521 SHA256:DRYGVjrJyLGeQC7PH0c7zrK8sY99Jc9jwlwDK4UWRTc ecdsa 521 (ECDSA) | 521 MD5:77:a0:12:1d:aa:8c:19:7a:ba:96:97:20:17:42:6d:49 ecdsa 521 (ECDSA)
+id_ed25519-cert.pub 256 SHA256:uBHDtp1CFBEfQER1kGa0bfwzZiuQDwRULLAlZESJ6tY alice@example.com (ED25519-CERT) | 256 MD5:c6:a2:2a:c7:39:3f:a6:64:f8:67:9a:c0:90:44:9a:5e alice@example.com (ED25519-CERT)
+ca.pub 256 SHA256:spyb9rGAuKW9hfJwNSC1efbssdEq0Tb/XUPVxnienA4 user ca (ED25519) | 256 MD5:15:29:26:e8:10:1c:27:f9:a9:b0:b1:75:64:99:25:57 user ca (ED25519)
+id_ed25519-cert.pub:
+        Type: ssh-ed25519-cert-v01@openssh.com user certificate
+        Public key: ED25519-CERT SHA256:uBHDtp1CFBEfQER1kGa0bfwzZiuQDwRULLAlZESJ6tY
+        Signing CA: ED25519 SHA256:spyb9rGAuKW9hfJwNSC1efbssdEq0Tb/XUPVxnienA4 (using ssh-ed25519)
+        Key ID: "alice-laptop"
+        Serial: 77
+        Valid: from 2026-01-01T00:00:00 to 2027-01-01T00:00:00
+        Principals:
+                alice
+                admin
+        Critical Options: (none)
+        Extensions:
+                permit-X11-forwarding
+                permit-agent-forwarding
+                permit-port-forwarding
+                permit-pty
+                permit-user-rc

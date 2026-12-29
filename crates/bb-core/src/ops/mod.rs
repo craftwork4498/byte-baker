@@ -29,6 +29,7 @@ pub mod numeric;
 pub mod password;
 pub mod pgp;
 pub mod pubkey;
+pub mod ssh;
 pub mod state;
 pub mod symmetric;
 pub mod system;
@@ -59,6 +60,7 @@ pub static ALL: &[&[OpDef]] = &[
     jwt::OPS,
     pubkey::OPS,
     keytools::OPS,
+    ssh::OPS,
     pgp::OPS,
     compress::OPS,
     archive::OPS,
