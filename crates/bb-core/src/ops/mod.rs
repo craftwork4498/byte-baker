@@ -32,6 +32,7 @@ pub mod text;
 pub mod textfmt;
 pub mod time;
 pub mod x509;
+pub mod yaml;
 
 use crate::registry::OpDef;
 
@@ -57,6 +58,7 @@ pub static ALL: &[&[OpDef]] = &[
     formats::OPS,
     mime::OPS,
     binfmt::OPS,
+    yaml::OPS,
     bson::OPS,
     asn1::OPS,
     list::OPS,

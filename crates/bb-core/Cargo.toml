@@ -73,6 +73,9 @@ getrandom = { version = "0.4", features = ["sys_rng"] }
 # Dates and times. The IANA time zone database is bundled so zones and DST
 # rules are the same in the browser and on every OS.
 jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# YAML: the parser only. Values are built from its events here, with a
+# budget on alias expansion, and YAML is written by hand.
+saphyr-parser = "0.5"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

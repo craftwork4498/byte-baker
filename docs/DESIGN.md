@@ -165,7 +165,7 @@ enum Runner {
 | Crypto      | `aes_encrypt`/`aes_decrypt` (AES-128/192/256; CBC, ECB, CTR, CFB, OFB, GCM with the tag appended), `chacha20_poly1305_encrypt`/`_decrypt` (and XChaCha20 with a 24-byte nonce), `des_encrypt`/`des_decrypt` (DES and 3DES; CBC, ECB), `jwt_decode`, `jwt_sign` (HS256/384/512), `jwt_verify` (HS*, RS*, PS*, ES256/384; key as PEM, DER, certificate, JWK or JWKS picked by `kid`), `x509_parse` (PEM, bundle, base64 or DER → subject, issuer, validity, key with SPKI SHA-256, SANs, usages, fingerprints), `csr_parse` (PKCS#10), `key_parse` (SPKI, PKCS#8, PKCS#1, SEC1; describes the key, never prints it). Keys, IVs and secrets as text, hex or base64. Added after the MVP (`ops/pubkey.rs`, `ops/pgp.rs`): `rsa_encrypt`/`rsa_decrypt` (OAEP or PKCS#1 v1.5), `rsa_sign`/`rsa_verify` (PKCS#1 v1.5 or PSS), `ecdsa_sign`/`ecdsa_verify` (P-256/P-384, RFC 6979, DER or raw), `pgp_armour`/`pgp_dearmour`, `to_pem`/`from_pem` (any label; one block or all) |
 | Bitwise     | `xor`, `bitwise` (and/or/xor/add/sub with a repeating key), `invert_bits`, `bit_shift`, `rotate_bits` (per byte or carried through), `xor_brute_force` (1–2 byte keys, crib, English scoring) |
 | Compression | `gzip`, `gunzip`, `zlib_deflate`, `zlib_inflate`, `raw_deflate`, `raw_inflate`; `unzip`/`zip` and `untar`/`tar` (`ops/archive.rs`: lists of `{name, type, data, size, modified, mode, link}` entries) |
-| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `protobuf_decode` (schemaless), `protobuf_encode`, `asn1_parse` (DER tree, like `openssl asn1parse`), `oid_encode`/`oid_decode` (dotted or named OID ⇄ DER bytes), `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `mime_parse` (email and MIME messages → headers, parts, decoded bodies and file names), `bson_decode`/`bson_encode` (`ops/bson.rs`; MongoDB Extended JSON wrappers for ObjectId, dates, Decimal128…), `pack`/`unpack` (Python `struct` formats: integers, half/single/double floats, byte strings), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
+| Data        | `json_parse`, `json_stringify`, `jq` (jq-style filter), `csv_parse`/`csv_format` (RFC 4180), `yaml_parse`/`yaml_format` (YAML 1.2 core schema; `ops/yaml.rs`), `protobuf_decode` (schemaless), `protobuf_encode`, `asn1_parse` (DER tree, like `openssl asn1parse`), `oid_encode`/`oid_decode` (dotted or named OID ⇄ DER bytes), `cbor_decode`/`cbor_encode`, `msgpack_decode`/`msgpack_encode` (`ops/binfmt.rs`), `mime_parse` (email and MIME messages → headers, parts, decoded bodies and file names), `bson_decode`/`bson_encode` (`ops/bson.rs`; MongoDB Extended JSON wrappers for ObjectId, dates, Decimal128…), `pack`/`unpack` (Python `struct` formats: integers, half/single/double floats, byte strings), `get` (path such as `a.b.0`), `keys`, `values`, `to_text`, `to_bytes`, `to_number`, `const`, `entropy`, `save` / `load` (variables) |
 | List        | `first`, `last`, `nth`, `slice`, `count`, `unique`, `sort` (numeric, by key), `flatten`, `frequencies` (uniq -c), `group_by`, `union`, `intersection`, `difference`, `symmetric_difference` (on a list of lists, e.g. from `fork`) |
 | Math        | `math` (+ - * / % pow min max), `round`, `sum`, `min`, `max`, `mean`, `median`, `stddev`, `variance`, `luhn` |
 | Time        | `date_parse` (text or number → map: ISO 8601, RFC 2822, logs, Unix s/ms/µs/ns, FILETIME, WebKit, Cocoa, strftime), `date_format` (same formats out, converting zones), `date_add` (calendar-aware durations), `date_diff` (of a list of two dates) |
@@ -437,6 +437,7 @@ results gathered by `collect`, which are held until the end). If stdout is close
 | `comm -12 <(sort a) <(sort b)` | `bytebaker run -s -e 'map { lines } \| intersection' a b` |
 | `date -u -d @1718798400 +%F` | `echo 1718798400 \| bytebaker run -le 'date_format("%F")'` |
 | `TZ=Asia/Tokyo date -d "$t"` | `bytebaker run -le 'date_format(tz="Asia/Tokyo")'` |
+| `yq -o json . a.yaml` / `yq -P . a.json` | `bytebaker run -e 'yaml_parse \| json_stringify(pretty=true)' a.yaml` / `bytebaker run -e 'json_parse \| yaml_format' a.json` |
 | `jq -r 'select(.ok) \| .name'` | `bytebaker run -le 'where jq(".ok") \| jq(".name")'` |
 | `xargs -P8 -n1 dig +short` | `bytebaker run -j8 --allow-exec -le 'exec("dig +short {}")'` |
 <!-- ANCHOR_END: shell_idioms -->
@@ -813,7 +814,14 @@ feature goes in when it fits that, and in the form that fits it best.
 
 **3. Formats and archives**
 
-- YAML in and out.
+- ~~YAML in and out~~ Done (`ops/yaml.rs`): `yaml_parse` builds values
+  from `saphyr-parser`'s events (the parser only, not its loader), so alias
+  expansion has a budget (a million values, against "billion laughs") and
+  nesting a limit; scalars follow the YAML 1.2 core schema, `<<` merge keys
+  work, `!!binary` gives bytes and other tags give {tag, value}.
+  `yaml_format` is hand-written: block style, `|` blocks for multi-line
+  text, and quoting that YAML 1.1 readers also get right. Checked both
+  ways against PyYAML (`testdata/yaml/`). Wasm: +25.5 KB gzipped.
 - ~~MIME~~ Done (`ops/mime.rs`): `mime_decode`/`mime_encode` for RFC 2047
   encoded words, and `mime_parse` for whole messages: headers (unfolded,
   decoded, lists when repeated), a tree of parts with transfer encodings
@@ -915,7 +923,7 @@ the "Not planned" list covers the rest.
 
 | CyberChef category | Missing here |
 |---|---|
-| Data format | BCD, Base92, Bech32, Modhex, Braille, COBS; Show Base64 offsets; Text-Integer conversion; Normalise Unicode; Escape Smart Characters; AMF; Hex Content; Change IP format; Text Encoding Brute Force; Parse TLV; YAML⇄JSON; Avro; Caret/M-decode; Rison |
+| Data format | BCD, Base92, Bech32, Modhex, Braille, COBS; Show Base64 offsets; Text-Integer conversion; Normalise Unicode; Escape Smart Characters; AMF; Hex Content; Change IP format; Text Encoding Brute Force; Parse TLV; Avro; Caret/M-decode; Rison |
 | Encryption / Encoding | Blowfish, RC2, RC4 (+Drop), Salsa20, XSalsa20, Rabbit, SM4, RC6, Ascon, PRESENT, Twofish, GOST (cipher, sign, key wrap), TEA/XTEA/XXTEA, Fernet, LS47, CipherSaber2, AES Key Wrap; ROR13, ROT8000, ROT brute force; classical ciphers (Vigenère, Bacon, Bifid, Caesar Box, Affine, A1Z26, Rail Fence, Atbash, Cetacean, Substitute); PBKDF2, EVP, HKDF, Bcrypt, Scrypt; Citrix CTX1; PRNG and prime generators; Enigma, Bombe, Typex, Lorenz, Colossus, SIGABA; Flask session decode/sign/verify |
 | Public Key | X.509 CRL; PEM⇄JWK; PGP key generation, encrypt, decrypt, sign, verify, key parse; RSA/ECDSA key generation; ECDSA signature conversion; SSH host key parse; public key from certificate / private key; SM2 |
 | Arithmetic / Logic | Cartesian product, power set; Extended GCD, modular exponentiation and inverse |
@@ -939,7 +947,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bytebaker` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, MIME, early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, MIME, YAML, early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
 
 Known gaps:
 - MIME text is decoded from UTF-8, US-ASCII, UTF-16 and ISO-8859-1 (read
@@ -947,10 +955,10 @@ Known gaps:
   KOI8-R, Shift_JIS, GB2312...) are read as UTF-8 with U+FFFD for bytes
   that don't fit: a full set of tables (encoding_rs) would cost hundreds
   of KB of wasm. The same limits apply to `decode_text`.
-- Maps are sorted by key, so `bson_decode` (like `cbor_decode` and
-  `json_parse`) loses the order of a document's fields, and `bson_encode`
-  writes them sorted. MongoDB commands whose first key matters can't be
-  built this way.
+- Maps are sorted by key, so `bson_decode` and `yaml_parse` (like `cbor_decode`
+  and `json_parse`) lose the order of a document's fields, and `bson_encode`
+  and `yaml_format` write them sorted. MongoDB commands whose first key
+  matters can't be built this way, and YAML comments are dropped too.
 - `extract("domain")` finds only ASCII host names (including punycode), and
   file names that end in a top-level domain (`run.sh`, `.env.local`) look like
   hosts. Private names are found only under the endings listed in
@@ -970,7 +978,7 @@ Known gaps:
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
   list ops, or `collect`, instead).
-- The release wasm is about 3.48 MB, 1.36 MB gzipped. The web build uses its
+- The release wasm is about 3.66 MB, 1.43 MB gzipped. The web build uses its
   own `wasm-release` profile (opt-level `z` for every crate, not just bb-web;
   native code at `z` runs about 1.5x slower than at 3, which matters little
   for browser-sized inputs) plus `wasm-opt -Oz`; that took it from 3.9 MB
@@ -985,4 +993,4 @@ Known gaps:
   wasm would help, but `leptos_config` depends on regex with default
   features, and features are unified. Moving from x509-parser to `x509-cert`
   saved 14 KB gzipped. Dates (`jiff` and the time zone database) added
-  180 KB gzipped. Zip and tar added 12 KB.
+  180 KB gzipped. Zip and tar added 12 KB, YAML 26 KB.
