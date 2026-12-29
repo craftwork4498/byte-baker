@@ -119,7 +119,7 @@ impl PublicKey {
         Err(Error::Arg("unsupported public key: expected RSA, P-256 or P-384".into()))
     }
 
-    fn from_jwk(j: &serde_json::Value, kid: Option<&str>) -> Result<PublicKey> {
+    pub(super) fn from_jwk(j: &serde_json::Value, kid: Option<&str>) -> Result<PublicKey> {
         if let Some(keys) = j.get("keys").and_then(|k| k.as_array()) {
             let key = match kid {
                 Some(kid) => keys.iter().find(|k| k.get("kid").and_then(|v| v.as_str()) == Some(kid)),
@@ -186,6 +186,11 @@ impl PrivateKey {
                 "encrypted private keys aren't supported; decrypt it first (openssl pkey -in key.pem)".into(),
             ));
         }
+        Self::from_der(der)
+    }
+
+    /// From PKCS#8, PKCS#1 (RSA) or SEC1 (EC) DER.
+    pub(super) fn from_der(der: &[u8]) -> Result<PrivateKey> {
         use p256::pkcs8::DecodePrivateKey;
         use rsa::pkcs1::DecodeRsaPrivateKey;
         if let Ok(k) = rsa::PrivateKey::from_pkcs8_der(der).or_else(|_| rsa::PrivateKey::from_pkcs1_der(der)) {
@@ -218,6 +223,17 @@ impl PrivateKey {
 }
 
 impl PublicKey {
+    /// As SubjectPublicKeyInfo DER.
+    pub(super) fn to_spki_der(&self) -> Result<Vec<u8>> {
+        use p256::pkcs8::EncodePublicKey;
+        let doc = match self {
+            PublicKey::Rsa(k) => k.to_public_key_der(),
+            PublicKey::P256(k) => k.to_public_key_der(),
+            PublicKey::P384(k) => k.to_public_key_der(),
+        };
+        doc.map(|d| d.as_bytes().to_vec()).map_err(|e| Error::op(format!("can't encode the public key: {e}")))
+    }
+
     pub(super) fn describe(&self) -> &'static str {
         match self {
             PublicKey::Rsa(_) => "an RSA key",

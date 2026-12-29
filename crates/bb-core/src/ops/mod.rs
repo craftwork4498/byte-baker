@@ -18,6 +18,7 @@ pub mod hash;
 pub mod jwt;
 pub mod kdf;
 pub mod keys;
+pub mod keytools;
 pub mod list;
 pub mod logic;
 pub mod math;
@@ -57,6 +58,7 @@ pub static ALL: &[&[OpDef]] = &[
     x509::OPS,
     jwt::OPS,
     pubkey::OPS,
+    keytools::OPS,
     pgp::OPS,
     compress::OPS,
     archive::OPS,

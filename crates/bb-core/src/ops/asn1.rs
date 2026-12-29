@@ -475,14 +475,19 @@ fn to_pem(v: Value, a: &Args) -> Result<Value> {
     if label.is_empty() || label.contains(['\n', '\r']) || label.contains("-----") {
         return Err(Error::Arg("the label must be one line, not empty, and without -----".into()));
     }
-    let b64 = data_encoding::BASE64.encode(&v.into_bytes());
+    Ok(Value::Text(pem_encode(label, &v.into_bytes())))
+}
+
+/// `der` as a PEM block with 64-character lines.
+pub(super) fn pem_encode(label: &str, der: &[u8]) -> String {
+    let b64 = data_encoding::BASE64.encode(der);
     let mut out = format!("-----BEGIN {label}-----\n");
     for chunk in b64.as_bytes().chunks(64) {
         out.push_str(std::str::from_utf8(chunk).expect("base64 is ASCII"));
         out.push('\n');
     }
     out.push_str(&format!("-----END {label}-----\n"));
-    Ok(Value::Text(out))
+    out
 }
 
 fn from_pem(v: Value, a: &Args) -> Result<Value> {
