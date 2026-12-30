@@ -90,3 +90,7 @@ a `.bbk` file, use [`bytebaker share`](cli.md#share-links).
 Differences from the CLI: the browser applies CORS to `http_*` operations,
 `exec` and the system DNS resolver aren't available, and per-line mode runs
 lines one at a time rather than in parallel.
+
+**Licences** in the header opens the licences of the open-source crates the
+app is built from. The CLI's release archives include the same page as
+`THIRD-PARTY-LICENSES.html`.

@@ -474,6 +474,9 @@ fn App() -> impl IntoView {
                 // The book is deployed next to the app (see .github/workflows/pages.yml).
                 <a class="nav-link" href="../book/" target="_blank" rel="noopener"
                     title="Docs: recipe language, CLI and operation reference">"Docs ↗"</a>
+                // Written by `mise run licenses` and copied in by trunk (index.html).
+                <a class="nav-link" href="licenses.html" target="_blank" rel="noopener"
+                    title="The open-source crates Byte Baker is built from, and their licences">"Licences"</a>
                 <label title="Allow dns_lookup / http_* operations">
                     <input type="checkbox" prop:checked=move || st.allow_net.get()
                         on:change=move |ev| st.allow_net.set(event_target_checked(&ev)) />

@@ -50,7 +50,9 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
 3. creates a GitHub release, then builds `bytebaker` for Linux (x86-64 and
    arm64, statically linked with musl), macOS (arm64 and x86-64) and Windows
    (x86-64), and attaches the archives and a `SHA256SUMS` file
-   (`binaries.yml`)
+   (`binaries.yml`). Each archive holds the binary, the README, both licences
+   and `THIRD-PARTY-LICENSES.html`, the notices for the crates it is built
+   from
 4. deploys the landing page (`landing/`), the web UI (at `/app/`) and this
    book (at `/book/`) to GitHub Pages (`pages.yml`), so the site
    always matches the released `bytebaker`. A recipe built in the web UI then never

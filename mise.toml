@@ -7,6 +7,8 @@ prek = "0.6"
 hyperfine = "2"
 jq = "1.8"
 github-cli = "latest"
+# Third-party licence notices for the web app and the CLI (about.toml).
+"github:EmbarkStudios/cargo-about" = "0.9"
 
 [env]
 RUST_BACKTRACE = "1"
@@ -96,13 +98,24 @@ run = "prek install"
 description = "Run every pre-commit hook on all files"
 run = "prek run --all-files"
 
+[tasks.licenses]
+description = "Write the third-party licence notices (about.toml) to crates/bb-web/licenses.html; fails on a licence about.toml doesn't accept"
+sources = ["Cargo.lock", "about.toml", "about.hbs"]
+outputs = ["crates/bb-web/licenses.html"]
+run = [
+  "cargo fetch --locked --quiet",
+  "cargo about generate --workspace --offline --locked --fail -o crates/bb-web/licenses.html about.hbs",
+]
+
 [tasks.web]
 description = "Serve the web UI with hot reload"
+depends = ["licenses"]
 dir = "crates/bb-web"
 run = "trunk serve --open"
 
 [tasks."web:build"]
 description = "Build the static web UI into crates/bb-web/dist"
+depends = ["licenses"]
 dir = "crates/bb-web"
 run = "trunk build --release"
 

@@ -1,5 +1,6 @@
 /target
 /crates/bb-web/dist
+/crates/bb-web/licenses.html
 /docs/book/book
 /docs/book/src/ops
 /_site

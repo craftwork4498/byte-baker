@@ -41,6 +41,7 @@ checklist, not a spec.
 | `examples/` | sample `.bbk` recipes, included in the book; their `# expect:` lines are run by the tests |
 | `landing/` | the hand-written landing page |
 | `scripts/` | build helpers for the site (`site-url.sh`, `sitemap.sh`) |
+| `about.toml`, `about.hbs` | the accepted licences and the template for the third-party licence page (cargo-about) |
 | `bench/` | benchmarks against grep/sed/awk/jq, and against CyberChef in the browser (`bench/browser`, Playwright) |
 
 ## Commands
@@ -54,6 +55,7 @@ mise run lint:msrv   # cargo check with the minimum Rust version (rust-version)
 mise run check       # every pre-commit hook on all files
 mise run web         # web app dev server
 mise run web:build   # release web build (uses the wasm-release profile)
+mise run licenses    # third-party licence page; fails on an unlisted licence
 mise run docs        # build the book (regenerates the op reference)
 mise run bench       # benchmarks
 mise run bench:docs  # run them all and write docs/book/src/benchmarks.md
@@ -86,6 +88,9 @@ language features such as `if let` guards on match arms (Rust 1.95).
 4. Check it builds for wasm and, for a new dependency, note the change in the
    gzipped wasm size in the commit message (`mise run web:build`). Pure-Rust,
    wasm-compatible dependencies only; prefer crates already in the tree.
+   A dependency under a licence `about.toml` doesn't list fails the build
+   (`mise run licenses`): permissive ones can be added there after reading
+   what they ask; copyleft needs the maintainer's decision first.
 5. Update the docs (below).
 
 ## Keep the docs up to date

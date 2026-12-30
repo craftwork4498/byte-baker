@@ -73,6 +73,16 @@ read files from elsewhere in the repo. The minimum Rust version is 1.88 (`if
 let` chains, and the floor several dependencies declare); a CI job builds the
 published crates with exactly that toolchain.
 
+Third-party licence notices: `mise run licenses` runs cargo-about over the
+whole workspace for every release target plus wasm (`about.toml`,
+`about.hbs`) and writes `crates/bb-web/licenses.html`. Trunk copies it into
+the web build (linked from the app's header and the landing page's footer),
+and `binaries.yml` puts it in every CLI archive as
+`THIRD-PARTY-LICENSES.html`. `about.toml` lists the licences we accept, all
+permissive; a dependency under any other licence fails the web build, and so
+CI's site job, until someone decides and adds it. The page also carries the
+notice for the landing page's highlight.js, written by hand in `about.hbs`.
+
 `bb-core` has no platform-specific code except under `cfg(target_arch = "wasm32")`
 in the network ops.
 
@@ -987,7 +997,7 @@ the "Not planned" list covers the rest.
 | Other | index of coincidence, chi-square, P-list viewer, disassembly, random integers, De Bruijn sequence, UUID generate/analyse, TOTP/HOTP, QR codes, haversine, HTML to text, lorem ipsum, novelties |
 | Flow control | Subsection (planned as a `replace` block); Register, Label/Jump, Merge (covered by variables and block structure); Comment (DSL comments) |
 
-## Implementation status (2026-12-29)
+## Implementation status (2026-12-30)
 
 Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bytebaker run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and recipe variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
@@ -995,9 +1005,12 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bytebaker` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, MIME, YAML, bzip2, xz, LZMA and LZ4, key derivation (PBKDF2, HKDF, scrypt, EVP_BytesToKey), password hashing (Argon2, bcrypt, scrypt, PBKDF2, crypt(3)), more ciphers (Blowfish, SM4, RC4, Salsa20/XSalsa20, AES key wrap, Fernet), key tools (generation, public keys, JWK, ECDSA signature forms), SSH keys and X.509 CRLs, early exit (`stop`, `-m`), Magic (chains of decoders), and state across records (the State ops).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, MIME, YAML, bzip2, xz, LZMA and LZ4, key derivation (PBKDF2, HKDF, scrypt, EVP_BytesToKey), password hashing (Argon2, bcrypt, scrypt, PBKDF2, crypt(3)), more ciphers (Blowfish, SM4, RC4, Salsa20/XSalsa20, AES key wrap, Fernet), key tools (generation, public keys, JWK, ECDSA signature forms), SSH keys and X.509 CRLs, early exit (`stop`, `-m`), Magic (chains of decoders), state across records (the State ops), and third-party licence notices in the web app and the CLI archives (cargo-about).
 
 Known gaps:
+- The third-party licence page covers the Rust crates and the landing page's
+  highlight.js. The book relies on the notices mdbook ships with it (its
+  fonts' licence files); they aren't repeated on the page.
 - MIME text is decoded from UTF-8, US-ASCII, UTF-16 and ISO-8859-1 (read
   as Windows-1252, as browsers do). Other character sets (ISO-8859-2,
   KOI8-R, Shift_JIS, GB2312...) are read as UTF-8 with U+FFFD for bytes

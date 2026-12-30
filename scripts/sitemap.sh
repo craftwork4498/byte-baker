@@ -12,9 +12,11 @@ base=$(sed -n 's/.*rel="canonical" href="\([^"]*\)".*/\1/p' "$site/index.html")
   echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
   # Left out: mdbook's print, contents and error pages, and introduction.html,
   # which is the same page as the book's index.
+  # Also the third-party licence page: boilerplate, not worth indexing.
   (cd "$site" && find . -name '*.html' \
     ! -path './book/404.html' ! -path './book/print.html' \
-    ! -path './book/toc.html' ! -path './book/introduction.html') |
+    ! -path './book/toc.html' ! -path './book/introduction.html' \
+    ! -path './app/licenses.html') |
     sed -e 's|^\./||' -e 's|index\.html$||' | LC_ALL=C sort |
     while IFS= read -r page; do
       echo "  <url><loc>$base$page</loc></url>"

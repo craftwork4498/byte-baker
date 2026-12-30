@@ -1,0 +1,38 @@
+# cargo-about: the third-party licence notices shipped with the web app
+# (crates/bb-web/dist/licenses.html) and the CLI release archives
+# (THIRD-PARTY-LICENSES.html). `mise run licenses` writes them; CI fails
+# if a dependency's licence isn't listed here.
+#
+# Only permissive licences. Add one only after reading what it asks for;
+# copyleft (GPL, LGPL, MPL...) needs a decision first.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "bzip2-1.0.6",
+    "CC0-1.0",
+    # The root certificates the CLI's TLS bundles (webpki-root-certs).
+    "CDLA-Permissive-2.0",
+    # rustls, aws-lc and friends (the CLI's TLS).
+    "ISC",
+    "MIT-0",
+    "0BSD",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# What we ship: the CLI for its release targets, the web app as wasm.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+]
+# Build scripts, proc macros' build-time helpers and test-only crates
+# aren't in what we ship.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
