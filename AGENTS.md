@@ -50,6 +50,7 @@ The toolchain is managed with mise (see `mise.toml`):
 
 ```sh
 mise run test        # all native tests
+mise run test:wasm   # bb-core tests that also run on wasm32, in Node
 mise run lint        # fmt + clippy, native and wasm (-D warnings)
 mise run lint:msrv   # cargo check with the minimum Rust version (rust-version)
 mise run check       # every pre-commit hook on all files

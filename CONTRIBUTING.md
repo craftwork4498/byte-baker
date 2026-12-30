@@ -14,6 +14,7 @@ mise run hooks       # install git pre-commit hooks (prek): fmt, clippy, MSRV, t
 
 ```sh
 mise run test        # all native tests
+mise run test:wasm   # bb-core tests that also run on wasm32, in Node
 mise run lint        # fmt + clippy (native and wasm)
 mise run lint:msrv   # cargo check with the minimum Rust version
 mise run check       # run every hook on all files
