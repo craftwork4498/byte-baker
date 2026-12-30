@@ -31,6 +31,7 @@
   - [Network](ops/network.md)
   - [System](ops/system.md)
 - [Benchmarks](benchmarks.md)
+- [Benchmarks against CyberChef](benchmarks-cyberchef.md)
 
 # Development
 
