@@ -50,7 +50,8 @@ The three published crates (package names above; library names stay `bb_core`,
 other with `=version`. A tag push runs `.github/workflows/release.yml`, which
 publishes them in dependency order using crates.io Trusted Publishing, then
 creates a GitHub release with binaries for Linux (static musl), macOS and
-Windows (`binaries.yml`), and deploys GitHub Pages (`pages.yml`: the landing
+Windows (`binaries.yml`, which builds and attaches each target on its own
+in `binary.yml`, so a missing macOS runner doesn't hold up the rest), and deploys GitHub Pages (`pages.yml`: the landing
 page from `landing/` at `/`, the web UI at `/app/`, the book at `/book/`,
 built by `mise run site`, which also writes `/sitemap.xml` from the pages
 it finds; `SITE_URL` changes the address the site states, for forks and

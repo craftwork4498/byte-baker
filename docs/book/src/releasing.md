@@ -49,7 +49,7 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
    is already on crates.io
 3. creates a GitHub release, then builds `bytebaker` for Linux (x86-64 and
    arm64, statically linked with musl), macOS (arm64 and x86-64) and Windows
-   (x86-64), and attaches the archives and a `SHA256SUMS` file
+   (x86-64), and attaches each archive with its checksum (`.sha256`)
    (`binaries.yml`). Each archive holds the binary, the README, both licences
    and `THIRD-PARTY-LICENSES.html`, the notices for the crates it is built
    from
@@ -58,8 +58,13 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
    always matches the released `bytebaker`. A recipe built in the web UI then never
    uses an operation that the `bytebaker` on crates.io doesn't have.
 
+Each archive is attached as soon as it is built. GitHub sometimes has no
+macOS runner free, and the run then ends as failed, but everything else is
+already released. Choose **Re-run failed jobs** later to add the missing ones.
+
 To try the binary builds without releasing, run the **Binaries** workflow by
-hand: the archives are kept as workflow artifacts.
+hand: the archives are kept as workflow artifacts. Tick "upload" (with the
+release's tag as the ref) to attach them to an existing release instead.
 
 CI builds the site on every push to `main` and every pull request, but
 doesn't deploy it. To redeploy without a release (say, after fixing a typo in
