@@ -99,3 +99,8 @@ tokio = { version = "1", features = ["net", "process", "io-util"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
+
+# For `mise run test:wasm`. Tests need a randomness backend too, as bb-web does.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+getrandom = { version = "0.4", features = ["wasm_js"] }

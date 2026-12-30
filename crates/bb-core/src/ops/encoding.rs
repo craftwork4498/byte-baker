@@ -182,7 +182,11 @@ fn to_hex(v: Value, a: &Args) -> Result<Value> {
     let enc = if a.str("case") == "upper" { &HEXUPPER } else { &HEXLOWER };
     let delim = a.str("delimiter");
     if delim.is_empty() {
-        return Ok(enc.encode(&b).into());
+        let mut output = String::new();
+        for chunk in b.chunks(usize::MAX / 512) {
+            enc.encode_append(chunk, &mut output);
+        }
+        return Ok(output.into());
     }
     let parts: Vec<String> = b.chunks(1).map(|c| enc.encode(c)).collect();
     Ok(parts.join(delim).into())
@@ -223,7 +227,13 @@ fn to_base64(v: Value, a: &Args) -> Result<Value> {
         (_, true) => &BASE64,
         (_, false) => &BASE64_NOPAD,
     };
-    Ok(enc.encode(&v.into_bytes()).into())
+    let b = v.into_bytes();
+    let mut output = String::new();
+    let align = enc.encode_align();
+    for chunk in b.chunks(usize::MAX / 512 / align * align) {
+        enc.encode_append(chunk, &mut output);
+    }
+    Ok(output.into())
 }
 
 fn from_base64(v: Value, a: &Args) -> Result<Value> {
@@ -339,7 +349,13 @@ fn decode_base64(input: &[u8], table: &[u8; 256]) -> std::result::Result<Vec<u8>
 
 fn to_base32(v: Value, a: &Args) -> Result<Value> {
     let enc = if a.bool("padding") { &BASE32 } else { &BASE32_NOPAD };
-    Ok(enc.encode(&v.into_bytes()).into())
+    let b = v.into_bytes();
+    let mut output = String::new();
+    let align = enc.encode_align();
+    for chunk in b.chunks(usize::MAX / 512 / align * align) {
+        enc.encode_append(chunk, &mut output);
+    }
+    Ok(output.into())
 }
 
 fn from_base32(v: Value, _: &Args) -> Result<Value> {
@@ -478,8 +494,12 @@ fn encode_text(v: Value, a: &Args) -> Result<Value> {
 mod tests {
     use super::super::test_util::op;
     use super::{B64_AUTO, B64_STANDARD, B64_URL, decode_base64};
-    use crate::Value;
+    use crate::{Ctx, Node, Recipe, Value, run};
     use data_encoding::{BASE64, BASE64_NOPAD, BASE64URL_NOPAD};
+    use futures::FutureExt;
+    // Run these tests on wasm32 as well (`mise run test:wasm`).
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn hex() {
@@ -487,6 +507,37 @@ mod tests {
         assert_eq!(op("to_hex", "hi", &[("delimiter", ":".into()), ("case", "upper".into())]), Value::from("68:69"));
         assert_eq!(op("from_hex", "0x68 0x69", &[]), Value::Bytes(b"hi".to_vec()));
         assert_eq!(op("from_hex", "de:ad:BE:EF", &[]), Value::Bytes(vec![0xde, 0xad, 0xbe, 0xef]));
+    }
+
+    /// More than data_encoding takes in one call on wasm32 (`usize::MAX / 512`,
+    /// 8,388,607 bytes), and a multiple of 3 and 5 so nothing is padded.
+    const LARGE: usize = 15 * 600_000;
+
+    /// Encodes `LARGE` bytes of "a" and checks for `unit` repeated `count` times.
+    /// It polls the recipe itself rather than using `op`: a wasm panic doesn't
+    /// unwind, so one inside `block_on` makes every later `block_on` fail too.
+    #[track_caller]
+    fn check_large(name: &str, unit: &str, count: usize) {
+        let recipe = Recipe { steps: vec![Node::op_with(name, std::iter::empty::<(&'static str, Value)>())] };
+        let out = run(&recipe, "a".repeat(LARGE).into(), &Ctx::new(false)).now_or_never().expect("op should not wait");
+        let got = out.unwrap().unwrap().into_text().unwrap();
+        // Not assert_eq!, which would print megabytes.
+        assert!(got == unit.repeat(count), "wrong {name} output ({} bytes, want {})", got.len(), unit.len() * count);
+    }
+
+    #[test]
+    fn hex_large_input() {
+        check_large("to_hex", "61", LARGE);
+    }
+
+    #[test]
+    fn base64_large_input() {
+        check_large("to_base64", "YWFh", LARGE / 3);
+    }
+
+    #[test]
+    fn base32_large_input() {
+        check_large("to_base32", "MFQWCYLB", LARGE / 5);
     }
 
     #[test]

@@ -21,6 +21,13 @@ run = "cargo build --workspace --exclude bb-web"
 description = "Run all tests"
 run = "cargo test --workspace"
 
+[tasks."test:wasm"]
+description = "Run bb-core's wasm32 tests in Node (modules that alias `test` to wasm_bindgen_test; args: a test name filter)"
+# The wasm-bindgen version must match the one in Cargo.lock.
+tools = { node = "26", "github:wasm-bindgen/wasm-bindgen" = "0.2.130" }
+env = { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER = "wasm-bindgen-test-runner" }
+run = "cargo test -p byte-baker-core --lib --target wasm32-unknown-unknown --"
+
 [tasks.lint]
 description = "fmt check + clippy (native and wasm)"
 depends = ["lint:fmt", "lint:clippy", "lint:wasm"]
