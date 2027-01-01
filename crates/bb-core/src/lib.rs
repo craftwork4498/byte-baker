@@ -1,7 +1,7 @@
 //! Byte Baker core engine.
 //!
 //! - [`Value`]: the data types passed between operations
-//! - [`registry`]: operation metadata and lookup
+//! - [`mod@registry`]: operation metadata and lookup, and [`register`] to add your own operations
 //! - [`ast`]: the recipe tree (steps, if/fork/map/filter/try)
 //! - [`dsl`]: parsing and printing the `.bbk` recipe language
 //! - [`exec`]: running a recipe against a value
@@ -9,6 +9,14 @@
 //! - [`detect`]: guessing how a value is encoded (suggested decoding steps)
 //! - [`library`]: the saved-recipe library and its JSON bundle format
 //! - [`share`]: links that open a recipe in the web app
+//!
+//! # Features
+//!
+//! Both are on by default. Without them the operations aren't in the registry,
+//! so recipes that use them don't parse.
+//!
+//! - `net`: `dns_lookup`, `http_get` and `http_request`. Brings in reqwest (and tokio, except on wasm).
+//! - `exec`: the `exec` operation. Brings in tokio, except on wasm.
 //!
 //! # Example
 //!
@@ -46,5 +54,5 @@ pub use ast::{BUILTIN_VARS, Cond, Node, NodePath, PathSeg, Recipe};
 pub use detect::{Chain, Guess, detect, magic};
 pub use error::{Error, ExecError, Result};
 pub use exec::{Ctx, Env, Options, Outcome, Plan, Prefilter, RecordMeta, State, run, run_traced, run_with};
-pub use registry::{ArgSpec, Args, Category, OpDef, Registry, registry, search_matches};
+pub use registry::{ArgSpec, Args, Category, OpDef, RegisterError, Registry, register, registry, search_matches};
 pub use value::{Kind, Value};

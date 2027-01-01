@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{PoisonError, RwLock};
 
 use futures::future::LocalBoxFuture;
 use serde::Serialize;
 
+use crate::dsl::KEYWORDS;
 use crate::error::{Error, Result};
 use crate::exec::{Ctx, Env};
 use crate::value::{Kind, Value};
@@ -267,20 +268,34 @@ impl Args {
 }
 
 /// Lookup table of all operations.
+#[derive(Clone)]
 pub struct Registry {
     ops: BTreeMap<&'static str, &'static OpDef>,
 }
 
 impl Registry {
     fn build() -> Self {
-        let mut ops = BTreeMap::new();
+        let mut reg = Registry { ops: BTreeMap::new() };
         for group in crate::ops::ALL {
-            for op in group.iter() {
-                let prev = ops.insert(op.name, op);
-                assert!(prev.is_none(), "duplicate op name {}", op.name);
+            reg.add(group).unwrap_or_else(|e| panic!("{e}"));
+        }
+        reg
+    }
+
+    fn add(&mut self, ops: &'static [OpDef]) -> Result<(), RegisterError> {
+        for op in ops {
+            let mut chars = op.name.chars();
+            let word = chars.next().is_some_and(|c| c.is_ascii_lowercase())
+                && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            if !word || KEYWORDS.contains(&op.name) {
+                return Err(RegisterError::Name(op.name));
+            }
+            match self.ops.insert(op.name, op) {
+                Some(prev) if !std::ptr::eq(prev, op) => return Err(RegisterError::Taken(op.name)),
+                _ => {}
             }
         }
-        Registry { ops }
+        Ok(())
     }
 
     pub fn get(&self, name: &str) -> Option<&'static OpDef> {
@@ -317,15 +332,135 @@ pub fn search_matches(query: &str, name: &str, description: &str, category: &str
     query.split(is_sep).filter(|w| !w.is_empty()).all(|w| haystack.contains(w))
 }
 
-/// The global operation registry.
+/// The global registry. Replaced, never changed, when ops are added.
+static REGISTRY: RwLock<Option<&'static Registry>> = RwLock::new(None);
+
+/// The global operation registry: the built-in operations and those added
+/// with [`register`].
 pub fn registry() -> &'static Registry {
-    static R: OnceLock<Registry> = OnceLock::new();
-    R.get_or_init(Registry::build)
+    if let Some(reg) = *REGISTRY.read().unwrap_or_else(PoisonError::into_inner) {
+        return reg;
+    }
+    let mut slot = REGISTRY.write().unwrap_or_else(PoisonError::into_inner);
+    slot.get_or_insert_with(|| Box::leak(Box::new(Registry::build())))
+}
+
+/// Why [`register`] refused an operation.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RegisterError {
+    /// There is another operation with this name.
+    #[error("there is already an operation called `{0}`")]
+    Taken(&'static str),
+    /// Recipes couldn't call it: names are lower-case ASCII letters, digits and
+    /// `_`, start with a letter, and aren't keywords.
+    #[error("`{0}` can't be the name of an operation")]
+    Name(&'static str),
+}
+
+/// Add operations to the global registry, for programs that embed this
+/// crate. They then work like the built-in ones: recipes can call them, and
+/// [`registry`] lists them with their arguments and descriptions.
+///
+/// Call it once at start-up, before parsing recipes that use them. Adding the
+/// same operations again does nothing. On an error none of `ops` are added.
+///
+/// ```
+/// use bb_core::registry::{ArgSpec, Args, Category, OpDef, Runner};
+/// use bb_core::{Ctx, Kind, Result, Value, dsl, register, run};
+///
+/// fn greet(v: Value, args: &Args) -> Result<Value> {
+///     Ok(format!("{}, {}!", args.str("greeting"), v.into_text()?).into())
+/// }
+///
+/// static OPS: &[OpDef] = &[OpDef {
+///     name: "greet",
+///     category: Category::Text,
+///     description: "Greet someone by name.",
+///     args: &[ArgSpec::text("greeting", "Hello", "What to say")],
+///     input: Kind::Text,
+///     output: Kind::Text,
+///     run: Runner::Sync(greet),
+/// }];
+///
+/// register(OPS).unwrap();
+/// let recipe = dsl::parse("trim | greet(\"Hi\")").unwrap();
+/// let out = futures::executor::block_on(run(&recipe, " Ada ".into(), &Ctx::new(false)));
+/// assert_eq!(out.unwrap(), Some(Value::from("Hi, Ada!")));
+/// ```
+pub fn register(ops: &'static [OpDef]) -> Result<(), RegisterError> {
+    let mut slot = REGISTRY.write().unwrap_or_else(PoisonError::into_inner);
+    let current = slot.get_or_insert_with(|| Box::leak(Box::new(Registry::build())));
+    if ops.iter().all(|op| current.get(op.name).is_some_and(|known| std::ptr::eq(known, op))) {
+        return Ok(());
+    }
+    let mut next = current.clone();
+    next.add(ops)?;
+    // The old one stays allocated: others may hold it, and programs register
+    // a handful of times at most.
+    *slot = Some(Box::leak(Box::new(next)));
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::search_matches;
+    use super::*;
+    // These tests run on wasm32 too (`mise run test:wasm`).
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    fn shout(v: Value, args: &Args) -> Result<Value> {
+        Ok(format!("{}{}", v.into_text()?.to_uppercase(), args.str("mark")).into())
+    }
+
+    const MARK: &[ArgSpec] = &[ArgSpec::text("mark", "!", "What to end with")];
+
+    const fn extra(name: &'static str) -> OpDef {
+        OpDef {
+            name,
+            category: Category::Text,
+            description: "Shout it.",
+            args: MARK,
+            input: Kind::Text,
+            output: Kind::Text,
+            run: Runner::Sync(shout),
+        }
+    }
+
+    #[test]
+    fn registered_ops_work_like_built_in_ones() {
+        static OPS: &[OpDef] = &[extra("test_shout")];
+        let before = registry();
+        assert!(crate::dsl::parse("test_shout").is_err());
+        register(OPS).unwrap();
+        let added = registry();
+        register(OPS).unwrap();
+        assert!(added.get("test_shout").is_some() && registry().get("upper").is_some());
+        assert!(before.get("test_shout").is_none());
+        assert_eq!(find("shout it"), ["test_shout"]);
+
+        let recipe = crate::dsl::parse("trim | test_shout(mark=\"?\")").unwrap();
+        assert_eq!(crate::dsl::print(&recipe), "trim\ntest_shout(mark=\"?\")\n");
+        let run = |r| futures::executor::block_on(crate::run(r, " hey ".into(), &Ctx::new(false)));
+        assert_eq!(run(&recipe).unwrap(), Some("HEY?".into()));
+        assert!(crate::dsl::parse("test_shout(volume=11)").is_err());
+    }
+
+    #[test]
+    fn bad_registrations_add_nothing() {
+        static TAKEN: &[OpDef] = &[extra("test_first"), extra("upper")];
+        static TWICE: &[OpDef] = &[extra("test_twice"), extra("test_twice")];
+        static KEYWORD: &[OpDef] = &[extra("if")];
+        static SPACED: &[OpDef] = &[extra("test shout")];
+        static EMPTY: &[OpDef] = &[extra("")];
+        assert_eq!(register(TAKEN), Err(RegisterError::Taken("upper")));
+        assert_eq!(register(TWICE), Err(RegisterError::Taken("test_twice")));
+        assert_eq!(register(KEYWORD), Err(RegisterError::Name("if")));
+        assert_eq!(register(SPACED), Err(RegisterError::Name("test shout")));
+        assert_eq!(register(EMPTY), Err(RegisterError::Name("")));
+        for name in ["test_first", "test_twice", "if"] {
+            assert!(registry().get(name).is_none(), "{name}");
+        }
+    }
 
     fn find(query: &str) -> Vec<&'static str> {
         let reg = super::registry();

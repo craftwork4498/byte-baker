@@ -148,6 +148,13 @@ enum Runner {
 - Ops are registered in a static `Registry` (a `BTreeMap` keyed by name). The UI
   palette and `bytebaker ops` are both generated from this metadata, so docs and UI never
   drift.
+- **Embedding.** Programs that use `bb-core` as a library add their own ops with
+  `register(&'static [OpDef])`. It swaps in a new global registry, so parsing,
+  printing, plans and palettes need nothing else; a name that is taken, a
+  keyword or not a plain word is refused. The `net` and `exec` cargo features
+  (on by default) hold the ops that reach outside the process. Without them
+  there is no reqwest or tokio in the build, and recipes that use those ops
+  don't parse.
 - `Args` holds named `Value`s, already checked and filled with defaults before the
   op runs. Ops read them with typed helpers (`args.str("delimiter")`).
 - Async exists for network ops. Futures are `!Send` (`LocalBoxFuture`) because
@@ -998,7 +1005,7 @@ the "Not planned" list covers the rest.
 | Other | index of coincidence, chi-square, P-list viewer, disassembly, random integers, De Bruijn sequence, UUID generate/analyse, TOTP/HOTP, QR codes, haversine, HTML to text, lorem ipsum, novelties |
 | Flow control | Subsection (planned as a `replace` block); Register, Label/Jump, Merge (covered by variables and block structure); Comment (DSL comments) |
 
-## Implementation status (2026-12-30)
+## Implementation status (2027-01-01)
 
 Done: everything in the MVP sections above, plus the shell-pipeline features (where/skip, variables, streaming records, -0, --slurp, --files-from, --in-place, exec, fields/math/frequencies/group_by), multi-core `bytebaker run` for sync recipes (`-t`, with mimalloc), `collect` and `aggregate` for streaming aggregation, CyberChef "group 1" ops (more encodings, hashes and checksums, a Bitwise category, list set ops, median/stddev/luhn; checked against Python, OpenSSL, `hexdump` and `xxd`), and a `jq` operation (`bb_core::jq`: a lexer, parser and eager evaluator for most of jq's language, with filters cached per thread and recipe variables visible as `$name`). That covers the workspace,
 `Value` and coercions, the registry with all listed ops (plus `slice`, `keys`,
@@ -1006,7 +1013,7 @@ Done: everything in the MVP sections above, plus the shell-pipeline features (wh
 path-addressed editing, the DSL parser and printer (with round-trip tests),
 the executor, the `bytebaker` CLI (`run`/`check`/`ops`/`build`), `bb-macros`, crates.io packaging and a tag-triggered release workflow, and the Leptos UI (palette,
 nested drag-and-drop editor, live run, error highlighting, an editable script
-tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, MIME, YAML, bzip2, xz, LZMA and LZ4, key derivation (PBKDF2, HKDF, scrypt, EVP_BytesToKey), password hashing (Argon2, bcrypt, scrypt, PBKDF2, crypt(3)), more ciphers (Blowfish, SM4, RC4, Salsa20/XSalsa20, AES key wrap, Fernet), key tools (generation, public keys, JWK, ECDSA signature forms), SSH keys and X.509 CRLs, early exit (`stop`, `-m`), Magic (chains of decoders), state across records (the State ops), and third-party licence notices in the web app and the CLI archives (cargo-about).
+tab, a variables pane, persistence in the URL and localStorage, compressed share links, per-step previews, a saved-recipes library, file drop), CSV, protobuf, and a Crypto category (AES, DES, ChaCha20, JWT with HMAC/RSA/ECDSA verification, X.509, CSR and key parsing, RSA encryption and PKCS#1/PSS signatures, deterministic ECDSA on P-256/P-384, PGP armour; checked against OpenSSL, gpg and published vectors), CBOR and MessagePack (hand-written; RFC 8949 appendix A and Python's msgpack), dates and time zones, extractors, network values, text tools and diff, `replace` with a block (roadmap phase 2; checked against Python, GNU `diff` and `strings`), zip and tar archives, CLI saved recipes (`run @name`, `recipes`) and share links (`share`), recipe tests (`check --test`), integers in any radix, `struct`-style packing and varints, PEM and OIDs, BSON, MIME, YAML, bzip2, xz, LZMA and LZ4, key derivation (PBKDF2, HKDF, scrypt, EVP_BytesToKey), password hashing (Argon2, bcrypt, scrypt, PBKDF2, crypt(3)), more ciphers (Blowfish, SM4, RC4, Salsa20/XSalsa20, AES key wrap, Fernet), key tools (generation, public keys, JWK, ECDSA signature forms), SSH keys and X.509 CRLs, early exit (`stop`, `-m`), Magic (chains of decoders), state across records (the State ops), third-party licence notices in the web app and the CLI archives (cargo-about), and `register` with the `net`/`exec` features for programs that embed `bb-core`.
 
 Known gaps:
 - The third-party licence page covers the Rust crates and the landing page's

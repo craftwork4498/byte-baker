@@ -38,6 +38,20 @@ assert_eq!(bb_core::jq::run("add | length", doc, None).unwrap(), [Value::Int(3)]
 
 The library is imported as `bb_core`.
 
+## Embedding it
+
+`register` adds your own operations beside the built-in ones: recipes can call
+them, and the registry lists them with their arguments and descriptions, for
+help and palettes.
+
+Two features, both on by default, bring in the operations that reach outside the
+process. Leave them out with `default-features = false`:
+
+| Feature | Operations | Dependencies |
+|---------|------------|--------------|
+| `net` | `dns_lookup`, `http_get`, `http_request` | reqwest, and tokio except on wasm |
+| `exec` | `exec` | tokio, except on wasm |
+
 ## Documentation
 
 - [Book](https://craftwork4498.github.io/byte-baker/book/): the recipe

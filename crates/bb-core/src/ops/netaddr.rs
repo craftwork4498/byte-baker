@@ -368,7 +368,7 @@ fn ip_map(ip: IpAddr) -> Value {
         ("integer", big(n)),
         ("hex", if v6 { format!("{n:032x}") } else { format!("{n:08x}") }.into()),
         ("binary", if v6 { format!("{n:0128b}") } else { format!("{n:032b}") }.into()),
-        ("reverse", super::net::ptr_name(&ip.to_string()).into()),
+        ("reverse", ptr_name(&ip.to_string()).into()),
         ("ipv4", inner.map_or(Value::Null, |i| i.to_string().into())),
     ])
 }
@@ -461,6 +461,23 @@ fn mac_format(v: Value, a: &Args) -> Result<Value> {
     .into())
 }
 
+/// The name a reverse DNS lookup asks for; anything but an IP address as it is.
+pub(super) fn ptr_name(input: &str) -> String {
+    match input.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            let o = ip.octets();
+            format!("{}.{}.{}.{}.in-addr.arpa", o[3], o[2], o[1], o[0])
+        }
+        Ok(std::net::IpAddr::V6(ip)) => {
+            let hex = data_encoding::HEXLOWER.encode(&ip.octets());
+            let mut parts: Vec<String> = hex.chars().rev().map(String::from).collect();
+            parts.push("ip6.arpa".into());
+            parts.join(".")
+        }
+        Err(_) => input.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +485,13 @@ mod tests {
 
     fn get(name: &str, input: &str, key: &str) -> Value {
         op(name, input, &[]).into_map().unwrap()[key].clone()
+    }
+
+    #[test]
+    fn ptr_names() {
+        assert_eq!(ptr_name("1.2.3.4"), "4.3.2.1.in-addr.arpa");
+        assert!(ptr_name("::1").starts_with("1.0.0.0."));
+        assert_eq!(ptr_name("example.com"), "example.com");
     }
 
     #[test]

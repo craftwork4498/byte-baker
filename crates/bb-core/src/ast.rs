@@ -489,6 +489,7 @@ mod tests {
         assert_eq!(free, ["n", "prefix", "want"]);
     }
 
+    #[cfg(feature = "net")]
     #[test]
     fn op_names_include_nested_and_skip_disabled() {
         let mut r =

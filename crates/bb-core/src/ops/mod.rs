@@ -23,6 +23,7 @@ pub mod list;
 pub mod logic;
 pub mod math;
 pub mod mime;
+#[cfg(feature = "net")]
 pub mod net;
 pub mod netaddr;
 pub mod numeric;
@@ -32,6 +33,7 @@ pub mod pubkey;
 pub mod ssh;
 pub mod state;
 pub mod symmetric;
+#[cfg(feature = "exec")]
 pub mod system;
 pub mod text;
 pub mod textfmt;
@@ -76,8 +78,10 @@ pub static ALL: &[&[OpDef]] = &[
     time::OPS,
     logic::OPS,
     state::OPS,
+    #[cfg(feature = "net")]
     net::OPS,
     netaddr::OPS,
+    #[cfg(feature = "exec")]
     system::OPS,
 ];
 

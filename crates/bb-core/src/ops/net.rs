@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use futures::future::LocalBoxFuture;
 
+use super::netaddr::ptr_name;
 use super::prelude::*;
 use crate::exec::Ctx;
 
@@ -68,22 +69,6 @@ fn net_err(e: reqwest::Error) -> Error {
         msg.push_str(" (in the browser this is often a CORS restriction; try the CLI)");
     }
     Error::Net(msg)
-}
-
-pub(super) fn ptr_name(input: &str) -> String {
-    match input.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => {
-            let o = ip.octets();
-            format!("{}.{}.{}.{}.in-addr.arpa", o[3], o[2], o[1], o[0])
-        }
-        Ok(std::net::IpAddr::V6(ip)) => {
-            let hex = data_encoding::HEXLOWER.encode(&ip.octets());
-            let mut parts: Vec<String> = hex.chars().rev().map(String::from).collect();
-            parts.push("ip6.arpa".into());
-            parts.join(".")
-        }
-        Err(_) => input.to_string(),
-    }
 }
 
 fn dns_lookup(v: Value, a: Args, ctx: Ctx) -> LocalBoxFuture<'static, Result<Value>> {
@@ -265,13 +250,6 @@ fn http_get(v: Value, a: Args, ctx: Ctx) -> LocalBoxFuture<'static, Result<Value
 mod tests {
     use super::*;
     use crate::{Node, Recipe, run};
-
-    #[test]
-    fn ptr_names() {
-        assert_eq!(ptr_name("1.2.3.4"), "4.3.2.1.in-addr.arpa");
-        assert!(ptr_name("::1").starts_with("1.0.0.0."));
-        assert_eq!(ptr_name("example.com"), "example.com");
-    }
 
     #[test]
     fn net_disabled() {

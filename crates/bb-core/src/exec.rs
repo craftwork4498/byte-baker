@@ -47,6 +47,7 @@ struct CtxInner {
     opts: Options,
     /// Built on first use: creating a client loads TLS roots, which recipes
     /// without network steps (and each worker thread) shouldn't pay for.
+    #[cfg(feature = "net")]
     http: std::cell::OnceCell<reqwest::Client>,
 }
 
@@ -62,7 +63,11 @@ impl Ctx {
     }
 
     pub fn with_options(opts: Options) -> Self {
-        Ctx(Rc::new(CtxInner { opts, http: std::cell::OnceCell::new() }))
+        Ctx(Rc::new(CtxInner {
+            opts,
+            #[cfg(feature = "net")]
+            http: std::cell::OnceCell::new(),
+        }))
     }
 
     pub fn allow_net(&self) -> bool {
@@ -77,6 +82,7 @@ impl Ctx {
     pub fn map_jobs(&self) -> usize {
         self.0.opts.map_jobs.max(1)
     }
+    #[cfg(feature = "net")]
     pub fn http(&self) -> &reqwest::Client {
         self.0.http.get_or_init(reqwest::Client::new)
     }

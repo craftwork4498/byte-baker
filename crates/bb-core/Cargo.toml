@@ -14,6 +14,13 @@ categories = ["encoding", "parser-implementations", "text-processing"]
 [lib]
 name = "bb_core"
 
+[features]
+default = ["net", "exec"]
+# The operations that use the network: dns_lookup, http_get and http_request.
+net = ["dep:reqwest", "dep:tokio"]
+# The `exec` operation, which runs local programs.
+exec = ["dep:tokio"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -46,7 +53,7 @@ sm3 = "0.5"
 hmac = "0.13"
 crc = "3.4"
 adler2 = "2"
-reqwest = { version = "0.13", default-features = false }
+reqwest = { version = "0.13", default-features = false, optional = true }
 aes = "0.9"
 des = "0.9"
 cbc = "0.2"
@@ -94,8 +101,9 @@ sm4 = "0.6"
 aes-kw = { version = "0.3", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
-tokio = { version = "1", features = ["net", "process", "io-util"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+# (Named here, not in [features]: there they would reach the wasm tests too.)
+tokio = { version = "1", features = ["net", "process", "io-util"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
