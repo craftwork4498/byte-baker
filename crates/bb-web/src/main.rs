@@ -133,7 +133,16 @@ pub struct St {
     /// The last input from another tab or visit, offered by a button until
     /// the input changes.
     pub restore: RwSignal<Option<Input>>,
+    /// Bumped to rebuild the recipe editor's cards. An effect bumps it when
+    /// the recipe changes, unless it still matches `shown`.
+    pub tree_rev: RwSignal<u64>,
+    /// The recipe as the cards show it. Argument editors update it along
+    /// with the recipe ([`St::edit_live`]), so typing doesn't rebuild the
+    /// card, and the field keeps its focus.
+    pub shown: StoredValue<Recipe>,
     run_gen: StoredValue<u64>,
+    /// Debounces updating the address bar (Safari limits replaceState calls).
+    url_gen: StoredValue<u64>,
     /// Runs whose result was shown, for `data-bb-runs`.
     runs: StoredValue<u64>,
 }
@@ -144,6 +153,13 @@ impl St {
     }
 
     pub fn edit(&self, f: impl FnOnce(&mut Recipe)) {
+        self.recipe.update(f);
+    }
+
+    /// An edit the cards already show, such as a keystroke in an argument
+    /// field: the recipe changes (and runs) without rebuilding the editor.
+    pub fn edit_live(&self, f: impl Fn(&mut Recipe)) {
+        self.shown.update_value(&f);
         self.recipe.update(f);
     }
 
@@ -371,9 +387,23 @@ fn App() -> impl IntoView {
         show_previews: RwSignal::new(util::local_get(PREVIEWS_KEY).as_deref() != Some("0")),
         restore: RwSignal::new(start.restore),
         mobile_view: RwSignal::new(MobileView::Recipe),
+        tree_rev: RwSignal::new(0),
+        shown: StoredValue::new(Recipe::default()),
         run_gen: StoredValue::new(0),
+        url_gen: StoredValue::new(0),
         runs: StoredValue::new(0),
     };
+    st.shown.set_value(st.recipe.get_untracked());
+
+    // Rebuild the recipe editor when the recipe changes in a way it doesn't
+    // show yet: anything but typing in an argument field (see `edit_live`).
+    Effect::new(move |_| {
+        let changed = st.recipe.with(|r| st.shown.with_value(|s| s != r));
+        if changed {
+            st.shown.set_value(st.recipe.get_untracked());
+            st.tree_rev.update(|n| *n += 1);
+        }
+    });
 
     // For automated tests and benchmarks (bench/browser): the bytes the
     // Output pane's Save button writes for the final output, or empty.
@@ -392,7 +422,19 @@ fn App() -> impl IntoView {
         util::local_set(STORAGE_KEY, &src);
         util::session_set(TAB_RECIPE_KEY, &src);
         st.vars.with(vars::Vars::save);
-        util::set_url_hash(&src, st.per_line.get(), &st.vars.with(vars::Vars::pairs));
+        let (per_line, vars) = (st.per_line.get(), st.vars.with(vars::Vars::pairs));
+        // Typing in an argument changes the recipe on every key, and Safari
+        // ignores replaceState after 100 calls in 30 seconds.
+        let generation = st.url_gen.get_value() + 1;
+        st.url_gen.set_value(generation);
+        set_timeout(
+            move || {
+                if st.url_gen.get_value() == generation {
+                    util::set_url_hash(&src, per_line, &vars);
+                }
+            },
+            Duration::from_millis(300),
+        );
     });
 
     // Persist the input for this tab, when it's small enough. A bigger one

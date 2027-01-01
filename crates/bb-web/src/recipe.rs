@@ -11,9 +11,11 @@ use crate::{Drag, St};
 pub fn recipe_view(st: St) -> impl IntoView {
     view! {
         <div class="recipe">
+            // Rebuilt on `tree_rev`, not on every recipe change: typing in an
+            // argument field mustn't replace the field (see `St::edit_live`).
             {move || {
-                let r = st.recipe.get();
-                node_list(st, &r.steps, NodePath::root(), "Drag operations here to start a recipe")
+                st.tree_rev.track();
+                st.shown.with_value(|r| node_list(st, &r.steps, NodePath::root(), "Drag operations here to start a recipe"))
             }}
         </div>
     }
@@ -305,12 +307,14 @@ fn fork_body(st: St, branches: &[Vec<Node>], path: NodePath) -> AnyView {
     parts.into_any()
 }
 
+/// Set (or, with None or the default, remove) an argument. The editor
+/// already shows the new value, so this doesn't rebuild it.
 fn set_arg(st: St, path: &NodePath, def: &'static OpDef, name: &'static str, v: Option<Value>) {
-    st.edit(|r| {
+    st.edit_live(|r| {
         if let Some(c) = r.node_mut(path).and_then(Node::call_mut) {
-            match v {
-                Some(v) if !def.is_default(name, &v) => {
-                    c.args.insert(name.to_string(), v);
+            match &v {
+                Some(v) if !def.is_default(name, v) => {
+                    c.args.insert(name.to_string(), v.clone());
                 }
                 _ => {
                     c.args.remove(name);
@@ -337,7 +341,14 @@ fn op_args(
         .filter(|spec| spec.name != hide)
         .map(|spec| {
             let cur = args.get(spec.name).cloned().or_else(|| spec.default.to_value()).unwrap_or(Value::Null);
-            let required = spec.default == Dflt::Required && !args.contains_key(spec.name);
+            // Reactive: typing doesn't rebuild the card (see `St::edit_live`).
+            let needed = spec.default == Dflt::Required;
+            let p = path.clone();
+            let name = spec.name;
+            let required = move || {
+                needed
+                    && !st.recipe.with(|r| r.node(&p).and_then(Node::call).is_some_and(|c| c.args.contains_key(name)))
+            };
             view! {
                 <label class="arg" class:required=required title=spec.help>
                     <span class="arg-name">{spec.name}</span>
@@ -377,7 +388,7 @@ fn arg_editor(st: St, def: &'static OpDef, spec: &'static ArgSpec, cur: Value, p
             let int = matches!(spec.kind, ArgKind::Int);
             view! {
                 <input type="number" step=if int { "1" } else { "any" } prop:value=shown
-                    on:change=move |ev| {
+                    on:input=move |ev| {
                         let s = event_target_value(&ev);
                         let v = if int { s.trim().parse::<i64>().ok().map(Value::Int) }
                                 else { s.trim().parse::<f64>().ok().map(Value::Float) };
@@ -400,13 +411,13 @@ fn arg_editor(st: St, def: &'static OpDef, spec: &'static ArgSpec, cur: Value, p
             if matches!(name, "headers" | "body_text") {
                 view! {
                     <textarea rows="2" prop:value=shown
-                        on:change=move |ev| commit(event_target_value(&ev), true)></textarea>
+                        on:input=move |ev| commit(event_target_value(&ev), true)></textarea>
                 }
                 .into_any()
             } else {
                 view! {
                     <input type="text" prop:value=escape_arg(&shown) placeholder=spec.help
-                        on:change=move |ev| commit(event_target_value(&ev), false) />
+                        on:input=move |ev| commit(event_target_value(&ev), false) />
                 }
                 .into_any()
             }

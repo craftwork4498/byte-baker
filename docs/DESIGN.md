@@ -572,7 +572,13 @@ CyberChef-style three-column layout:
    including inside If/Fork/Map bodies and conditions. Cards can be reordered by
    drag, disabled, and deleted, and their arguments edited inline with widgets
    generated from the `ArgSpec` (text, number, checkbox, select). The failing
-   step is highlighted.
+   step is highlighted. Arguments apply on every keystroke. The cards are
+   rebuilt on `St::tree_rev`, which an effect bumps only when the recipe
+   differs from `St::shown`, the copy the cards display. Argument editors
+   change both (`St::edit_live`), so typing doesn't replace the field being
+   typed in, while a script edit, drop or load still rebuilds everything.
+   The address bar follows the recipe after 300 ms, because Safari ignores
+   `replaceState` after 100 calls in 30 seconds.
 3. **Input / Output.** The input is a textarea, or a file dropped onto the pane
    (kept as bytes). The output shows the rendered value with its type and size,
    plus a toggle between text and hexdump. Output updates automatically
@@ -941,8 +947,8 @@ feature goes in when it fits that, and in the form that fits it best.
 **Product features, alongside the phases**
 
 - Keep comments in the AST so `check --write` and the web UI preserve them.
-- Web UI: commit text arguments on every keystroke; run per-line mode in Web
-  Workers.
+- ~~Web UI: commit text arguments on every keystroke~~ Done (`St::edit_live`).
+- Web UI: run per-line mode in Web Workers.
 - ~~`bytebaker share RECIPE`~~ Done: prints the link the Share button would
   (`bb_core::share` holds the format). `--url` or `BYTEBAKER_APP_URL` points
   it at a mirror, and `SITE_URL` at build time sets the default. An example
@@ -1049,8 +1055,6 @@ Known gaps:
   crate's date type starts at the Unix epoch. (x509-parser accepted them.)
 - `bytebaker check --write` keeps only the leading `#` header. Comments inside the
   recipe are dropped because the AST doesn't store them.
-- The UI rebuilds the recipe DOM on every edit. Text arguments therefore
-  commit on `change` (blur or Enter) rather than on every keystroke.
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
   list ops, or `collect`, instead).
