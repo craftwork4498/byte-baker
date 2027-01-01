@@ -105,8 +105,11 @@ pub struct RecipesArgs {
     /// Print this saved recipe instead of listing them all.
     name: Option<String>,
     /// Print the recipes directory and exit.
-    #[arg(long, conflicts_with_all = ["name", "import"])]
+    #[arg(long, conflicts_with_all = ["name", "import", "names"])]
     dir: bool,
+    /// Print just the names (`@name`), one per line, for scripts and shell completion.
+    #[arg(long, conflicts_with_all = ["name", "import"])]
+    names: bool,
     /// Copy `.bbk` files, or a library export from the web UI (JSON), into the
     /// recipes directory.
     #[arg(long, num_args = 1.., value_name = "FILE", conflicts_with = "name")]
@@ -124,6 +127,7 @@ header lines apply as defaults. Downloads from the web UI's Saved tab work as th
 Examples:
   bytebaker recipes                         list saved recipes
   bytebaker recipes decode                  print one
+  bytebaker recipes --names                 just the names, for scripts
   bytebaker recipes --import ~/Downloads/byte-baker-recipes.json
   bytebaker run @decode --lines input.txt"#;
 
@@ -131,6 +135,10 @@ pub fn cmd_recipes(a: RecipesArgs) -> Result<ExitCode> {
     let dir = recipes_dir()?;
     if a.dir {
         return crate::emit(&format!("{}\n", dir.display()));
+    }
+    if a.names {
+        let names: String = list_in(&dir)?.iter().map(|p| format!("@{}\n", stem(p))).collect();
+        return crate::emit(&names);
     }
     if let Some(name) = &a.name {
         let path = resolve_in(&dir, name.strip_prefix('@').unwrap_or(name))?;

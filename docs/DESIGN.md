@@ -385,9 +385,9 @@ bytebaker run -e '<dsl>' [INPUT...]     # inline recipe
 bytebaker check <RECIPE>...             # parse + validate, print canonical form with --fmt, run tests with --test
 bytebaker ops [--json] [NAME]           # list / describe operations
 bytebaker build <RECIPE>                # compile into a standalone program
-bytebaker recipes [NAME] [--import F]   # list, print or import saved recipes
+bytebaker recipes [NAME] [--import F]   # list, print or import saved recipes (--names: names only)
 bytebaker share <RECIPE>                # print a web app link (--input, -v, --url)
-bytebaker completions <SHELL>           # print shell completions (clap_complete)
+bytebaker completions <SHELL>           # print shell completions (clap_complete; @saved names in bash/zsh/fish)
 ```
 
 `run` options:
@@ -948,7 +948,10 @@ feature goes in when it fits that, and in the form that fits it best.
   it at a mirror, and `SITE_URL` at build time sets the default. An example
   input (`# input: TEXT` in the header) goes in the link.
 - ~~Shell completions~~ Done: `bytebaker completions SHELL` (`clap_complete`).
-  Still to do: complete `@saved` recipe names.
+  In bash, zsh and fish they complete `@saved` names after `run`, `check`
+  and `share`, by calling `bytebaker recipes --names` (`bb-cli/src/complete.rs`
+  wraps clap's script; clap's dynamic completion is still unstable). Not in
+  Elvish or PowerShell.
 - ~~Recipe tests~~ Done: `# expect: INPUT => OUTPUT` header lines checked by
   `bytebaker check --test`. Expecting an error or bytes that aren't text would
   need more syntax; add it if someone asks.

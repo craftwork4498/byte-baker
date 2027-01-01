@@ -25,7 +25,11 @@ bytebaker completions zsh > "${fpath[1]}/_bytebaker"
 bytebaker completions fish > ~/.config/fish/completions/bytebaker.fish
 ```
 
-They complete commands and flags, not `@saved` recipe names yet.
+They complete commands and flags. In bash, zsh and fish they also complete
+saved recipe names after `run`, `check` and `share`: type `@` and press Tab.
+The names are read when you press Tab (from `bytebaker recipes --names`), so
+new recipes complete without regenerating the script. Elvish and PowerShell
+don't complete names.
 
 ## Records
 
@@ -119,6 +123,7 @@ run them by name:
 bytebaker recipes                 # list them
 bytebaker run @decode input.txt   # run decode.bbk
 bytebaker recipes decode          # print it
+bytebaker recipes --names         # just the names, one per line
 ```
 
 Flags on a saved recipe's `#!/usr/bin/env -S bytebaker run ...` line (such as

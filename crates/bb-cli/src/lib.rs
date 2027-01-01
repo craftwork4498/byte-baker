@@ -16,6 +16,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod build;
 mod check;
+mod complete;
 mod docs;
 mod embed;
 mod run;
@@ -25,7 +26,6 @@ mod share;
 pub use embed::{Embedded, run_embedded};
 
 use std::fmt::Write as _;
-use std::io;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -33,8 +33,8 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use bb_core::registry::{ArgKind, Dflt};
 use bb_core::{Category, Recipe, Value, dsl, registry};
-use clap::{CommandFactory, Parser, Subcommand};
-use clap_complete::{Shell, aot::generate};
+use clap::{Parser, Subcommand};
+use clap_complete::Shell;
 
 #[derive(Parser)]
 #[command(name = "bytebaker", version, about = "Byte Baker: run data-processing recipes")]
@@ -71,7 +71,7 @@ pub(crate) enum Cmd {
     /// Print a link that opens a recipe in the web app.
     #[command(after_help = share::SHARE_HELP)]
     Share(share::ShareArgs),
-    /// Generate shell completions
+    /// Print a shell completion script (with saved recipe names in bash, zsh and fish).
     Completions {
         #[arg(value_enum)]
         shell: Shell,
@@ -122,12 +122,7 @@ pub fn main() -> ExitCode {
         Cmd::Ops { markdown: Some(dir), .. } => docs::write_markdown(&dir).map(|()| ExitCode::SUCCESS),
         Cmd::Ops { name, json, .. } => cmd_ops(name.as_deref(), json),
         Cmd::Build(a) => build::cmd_build(a),
-        Cmd::Completions { shell } => {
-            let mut cmd = Cli::command();
-            let bin_name = cmd.get_name().to_string();
-            generate(shell, &mut cmd, bin_name, &mut io::stdout());
-            Ok(ExitCode::SUCCESS)
-        }
+        Cmd::Completions { shell } => emit(&complete::script(shell)),
     };
     match res {
         Ok(code) => code,
