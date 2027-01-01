@@ -33,8 +33,27 @@ impl fmt::Display for Diagnostic {
 impl std::error::Error for Diagnostic {}
 
 /// Parse DSL source against the global registry.
+///
+/// Comments become [`Node::Comment`](crate::Node::Comment) steps, except
+/// the header ([`header`]) and comments where a step can't go (inside an
+/// argument list, between `fork` branches, before `elif`/`else`/`catch`).
 pub fn parse(src: &str) -> Result<Recipe, Diagnostic> {
     parse::parse(src, registry())
+}
+
+/// The recipe's header: its leading `#` lines (shebang, description,
+/// `# expect:`, `# var`, `# input:`), up to the first line that isn't a
+/// comment. It describes the file rather than being part of the recipe, so
+/// [`parse`] leaves it out, and `bytebaker check --write` keeps it as it is.
+pub fn header(src: &str) -> &str {
+    let mut end = 0;
+    for line in src.split_inclusive('\n') {
+        if !line.starts_with('#') {
+            break;
+        }
+        end += line.len();
+    }
+    &src[..end]
 }
 
 /// Flags from a `#!/usr/bin/env -S bytebaker run <flags>` first line, e.g.
@@ -123,6 +142,56 @@ mod tests {
         // positional for required first arg, defaults dropped
         assert_eq!(roundtrip("contains(\"PK\", ignore_case=false)"), "contains(\"PK\")\n");
         assert_eq!(roundtrip("matches(\"\\\\d+\")"), "matches(r\"\\d+\")\n");
+    }
+
+    #[test]
+    fn comments_are_kept() {
+        let src = "#!/usr/bin/env -S bytebaker run\n# Header: not a step.\n\n# Trim first.\ntrim   # both ends\n#tight\nmap {  # each\n  upper\n}\nwhere (\n  # a note\n  contains(\"A\")\n)\n";
+        let r = parse(src).unwrap();
+        assert_eq!(r.steps[0], Node::comment("Trim first."));
+        assert_eq!(r.steps[2], Node::Comment { text: "both ends".into(), trailing: true });
+        assert_eq!(r.steps.len(), 6, "{r:?}");
+        assert_eq!(
+            roundtrip(src),
+            "\n# Trim first.\ntrim  # both ends\n# tight\nmap {\n  # each\n  upper\n}\nwhere (\n  # a note\n  contains(\"A\")\n)\n"
+        );
+        // A leading comment survives print -> parse (the printer starts with a blank line).
+        let r = Recipe { steps: vec![Node::comment("note"), Node::op("upper")] };
+        assert_eq!(parse(&print(&r)).unwrap(), r);
+        // Several lines from the web UI print as several comments.
+        let r = Recipe { steps: vec![Node::op("upper"), Node::Comment { text: "a\nb".into(), trailing: true }] };
+        assert_eq!(print(&r), "upper\n# a\n# b\n");
+        // Where a step can't go, comments are dropped.
+        assert_eq!(roundtrip("replace(\n  \"a\",  # pattern\n  with=\"b\")\n"), "replace(\"a\", with=\"b\")\n");
+        assert_eq!(roundtrip("fork {\n  # gone\n  branch { upper }\n}\n"), "fork {\n  branch {\n    upper\n  }\n}\n");
+        assert_eq!(
+            roundtrip("if is_utf8 { upper }\n# gone\nelse { lower }\n"),
+            "if is_utf8 {\n  upper\n} else {\n  lower\n}\n"
+        );
+        // The header is the leading comment block only.
+        assert_eq!(header("#!/x\n# a\nupper\n# b\n"), "#!/x\n# a\n");
+        assert_eq!(header("upper\n"), "");
+        assert_eq!(header("# only\n# comments"), "# only\n# comments");
+    }
+
+    #[test]
+    fn comments_pass_values_through() {
+        let r = parse("# note\nupper  # shout\n# another\ntry { # nothing\n}").unwrap();
+        let v = futures::executor::block_on(run(&r, "ab".into(), &Ctx::new(false))).unwrap();
+        assert_eq!(v, Some(Value::from("AB")));
+        // Errors still point at the step that failed.
+        let r = parse("\n# first\nupper\n# then\nfrom_hex").unwrap();
+        let e = futures::executor::block_on(run(&r, "zz".into(), &Ctx::new(false))).unwrap_err();
+        assert_eq!(e.path.to_string(), "3");
+        // Previews are reported by the step's index in the recipe.
+        let mut seen = vec![];
+        let r = parse("\n# first\nupper\n# then\nlower").unwrap();
+        let env = crate::Env::new([]);
+        futures::executor::block_on(crate::run_traced(&r, "a".into(), &Ctx::new(false), &env, &mut |i, _| {
+            seen.push(i)
+        }))
+        .unwrap();
+        assert_eq!(seen, [1, 3]);
     }
 
     #[test]

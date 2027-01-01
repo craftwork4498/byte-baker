@@ -101,7 +101,7 @@ fn starts_quoted(s: &str) -> bool {
 
 /// `s` as exactly one string literal.
 fn string_literal(s: &str) -> Option<String> {
-    let mut toks = lex(s).ok()?.into_iter().map(|t| t.tok).filter(|t| *t != Tok::Eof);
+    let mut toks = lex(s).ok()?.into_iter().map(|t| t.tok).filter(|t| !matches!(t, Tok::Eof | Tok::Comment { .. }));
     match (toks.next(), toks.next()) {
         (Some(Tok::Str(s)), None) => Some(s),
         _ => None,

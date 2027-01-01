@@ -67,6 +67,9 @@ main > * { min-height: 0; overflow: auto; border-right: 1px solid var(--border);
 
 .card { background: var(--panel); border: 1px solid var(--border); border-left: 3px solid var(--accent-2); border-radius: 4px; }
 .card.control { border-left-color: var(--control); }
+.card.note { border-left-color: var(--border); background: transparent; }
+.card.note > .card-head .name { color: var(--muted); font-weight: normal; }
+.card.note input.note { flex: 1; min-width: 0; font-style: italic; }
 .card.disabled { opacity: .5; }
 .card.disabled .name { text-decoration: line-through; }
 .card.error { border-color: var(--error); box-shadow: 0 0 0 1px var(--error); }

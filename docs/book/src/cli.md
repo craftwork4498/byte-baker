@@ -206,8 +206,8 @@ quotes for line breaks and outer spaces. `bytebaker run` ignores the line.
 first one when there is no `# input:` line.
 
 The link carries the recipe, per-line mode (from `--lines` or the recipe's
-`#!` line) and variables (`# var` lines, then your `-v`). Comments aren't
-kept. Nothing is uploaded: the data comes after the `#`, which browsers don't
+`#!` line) and variables (`# var` lines, then your `-v`). Comments in the
+recipe go with it, but not the header's description or tests. Nothing is uploaded: the data comes after the `#`, which browsers don't
 send to the server. But anyone who has the link can read everything in it,
 including the input and any keys written in the recipe.
 

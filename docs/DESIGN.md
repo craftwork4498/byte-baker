@@ -224,10 +224,26 @@ enum Node {
     Try   { body: Vec<Node>, catch: Vec<Node> },// on error, run catch on the *original* input ($error set)
     Where { cond: Cond },                      // drop the record unless cond holds (grep)
     Skip,                                      // drop the record
+    Comment { text: String, trailing: bool },  // `# text`; passes the value through
 }
 
 struct Cond { negate: bool, steps: Vec<Node> }
 ```
+
+**Comments are steps.** A `# comment` line in a list of steps (the recipe,
+a block, a `( ... )` condition) parses to `Node::Comment`; one at the end
+of a step's line is `trailing` and prints there again. So `check --write`,
+the web UI (a one-line "#" card) and share links keep them. The executor
+leaves them out when compiling, so they don't get in the way of the
+peephole optimisations or `Plan::prefilter`, and `run_traced` still
+reports each step by its index in the recipe. Comments where no step can
+go (inside an argument list, between `fork` branches, before `elif`/`else`/
+`catch`) are dropped. The **header**, the leading `#` lines (`dsl::header`:
+shebang, description, `# expect:`, `# var`, `# input:`), describes the file
+and isn't part of the recipe. So a recipe that starts with a comment is
+printed with a blank first line, or it would read back as the header. The
+edit helpers (`insert`, `remove`, `move_node`) give a trailing comment its
+own line when its step moves away, and a moved comment always gets its own.
 
 A **condition is itself a pipeline**. It runs on a copy of the current value,
 and its result's truthiness decides the branch. The current value is never
@@ -946,7 +962,8 @@ feature goes in when it fits that, and in the form that fits it best.
 
 **Product features, alongside the phases**
 
-- Keep comments in the AST so `check --write` and the web UI preserve them.
+- ~~Keep comments in the AST so `check --write` and the web UI preserve them~~
+  Done (`Node::Comment`).
 - ~~Web UI: commit text arguments on every keystroke~~ Done (`St::edit_live`).
 - Web UI: run per-line mode in Web Workers.
 - ~~`bytebaker share RECIPE`~~ Done: prints the link the Share button would
@@ -1053,8 +1070,10 @@ Known gaps:
   a year added.
 - Certificates with a validity date before 1970 don't parse: the `der`
   crate's date type starts at the Unix epoch. (x509-parser accepted them.)
-- `bytebaker check --write` keeps only the leading `#` header. Comments inside the
-  recipe are dropped because the AST doesn't store them.
+- Comments inside argument lists, between `fork` branches and before
+  `elif`/`else`/`catch` are dropped, and blank lines between steps aren't
+  kept (`check --write`, the web UI). The web UI treats a comment typed on
+  the Script tab's first line as the header, and drops it.
 - The UI's "per line" mode runs lines one after another rather than
   concurrently, and doesn't support `--slurp` (do that with `lines` and
   list ops, or `collect`, instead).

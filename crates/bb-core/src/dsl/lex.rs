@@ -21,6 +21,12 @@ pub enum Tok {
     Newline,
     Bang,
     Minus,
+    /// `# text` (`text` without the `#` and one space after it). `own_line`:
+    /// nothing comes before it on its line.
+    Comment {
+        text: String,
+        own_line: bool,
+    },
     Eof,
 }
 
@@ -42,6 +48,7 @@ impl Tok {
             Tok::Newline => "end of line".into(),
             Tok::Bang => "`!`".into(),
             Tok::Minus => "`-`".into(),
+            Tok::Comment { .. } => "comment".into(),
             Tok::Eof => "end of input".into(),
         }
     }
@@ -103,9 +110,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
             continue;
         }
         if c == '#' {
+            let own_line = out.last().is_none_or(|t: &Token| t.pos.line < line);
+            bump!();
+            let mut text = String::new();
             while i < chars.len() && chars[i] != '\n' {
-                bump!();
+                text.push(bump!());
             }
+            let text = text.strip_prefix(' ').unwrap_or(&text).trim_end().to_string();
+            out.push(Token { tok: Tok::Comment { text, own_line }, pos });
             continue;
         }
         if c.is_whitespace() {

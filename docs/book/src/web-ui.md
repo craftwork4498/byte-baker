@@ -13,6 +13,8 @@ host the `dist/` folder anywhere, or run `mise run web` locally.
   from each operation's definition. In text fields, `\n` and `\t` mean
   newline and tab. Changes apply as you type. The step that failed is
   outlined in red.
+  **# comment** in the palette adds a note: it does nothing, and stays in
+  the recipe as a `# comment` line. Drag it by its grip.
 - **On a phone** the app shows one panel at a time: switch between
   Operations, Recipe, Input and Output with the bar at the bottom. Tap an
   operation, then tap one of the "+ here" gaps in the recipe to put it there

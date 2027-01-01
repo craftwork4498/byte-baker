@@ -8,6 +8,17 @@ starts a comment.
 trim | from_base64     # same as two lines
 ```
 
+Comments are kept: `bytebaker check --write` and the web app (a "#" card
+you can edit or drag) keep them where they are, and share links carry them.
+They do nothing when the recipe runs. Comments inside an argument list,
+between `fork` branches or just before `else` are dropped.
+
+The comment lines at the very top of a file are its **header**: the `#!`
+line, a description, tests (`# expect:`) and variables (`# var`). The header
+describes the file rather than being part of the recipe, so the web app
+doesn't show it as steps. Leave a blank line after the header before a
+comment that belongs to the first step.
+
 ## Values and types
 
 Values passing between steps have one of these types:

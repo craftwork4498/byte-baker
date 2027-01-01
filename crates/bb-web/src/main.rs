@@ -604,6 +604,7 @@ fn Palette(st: St) -> impl IntoView {
         ("try", "Run steps; on error run the catch steps on the original value ($error is set)", Node::empty_try),
         ("where", "Drop the record unless the condition holds (like grep)", Node::empty_where),
         ("skip", "Drop the record (no output)", || Node::Skip),
+        ("# comment", "A note in the recipe, kept in the script as a # comment; does nothing", || Node::comment("")),
     ];
 
     let item = move |label: &'static str,

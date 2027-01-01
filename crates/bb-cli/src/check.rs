@@ -17,7 +17,7 @@ pub struct CheckArgs {
     /// Print the recipe in canonical form.
     #[arg(long)]
     fmt: bool,
-    /// Rewrite the file in canonical form.
+    /// Rewrite the file in canonical form, keeping its header and comments.
     #[arg(long, short)]
     write: bool,
     /// Run the recipe's tests: `# expect: INPUT => OUTPUT` lines at its top.
@@ -68,14 +68,26 @@ pub fn cmd_check(a: CheckArgs) -> Result<ExitCode> {
         }
         let printed = dsl::print(&recipe);
         if a.write {
-            // Keep a leading shebang / comment header.
-            let header: String = src.lines().take_while(|l| l.starts_with('#')).map(|l| format!("{l}\n")).collect();
-            std::fs::write(path, format!("{header}{printed}"))
+            // Keep the header (shebang, description, tests) as it is, and a
+            // blank line after it.
+            let header = dsl::header(&src);
+            let rest = &src[header.len()..];
+            // (A header without a line break at its end is the whole file.)
+            let blank_after = rest.trim_start_matches([' ', '\t', '\r']).starts_with('\n');
+            let gap = if header.is_empty() || printed.starts_with('\n') {
+                ""
+            } else if !header.ends_with('\n') || blank_after {
+                "\n"
+            } else {
+                ""
+            };
+            std::fs::write(path, format!("{header}{gap}{printed}"))
                 .with_context(|| format!("writing {}", path.display()))?;
         } else if a.fmt {
             let _ = crate::emit(&printed)?;
         } else {
-            eprintln!("{}: ok ({} top-level steps)", path.display(), recipe.steps.len());
+            let steps = recipe.steps.iter().filter(|n| !matches!(n, bb_core::Node::Comment { .. })).count();
+            eprintln!("{}: ok ({steps} top-level steps)", path.display());
         }
     }
     if a.test && total == 0 {

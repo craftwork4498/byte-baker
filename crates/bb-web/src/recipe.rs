@@ -73,7 +73,23 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
     };
     let disabled = matches!(node, Node::Op(c) if c.disabled);
     let unknown = matches!(node, Node::Op(_)) && def.is_none();
-    let is_control = !matches!(node, Node::Op(_));
+    let is_note = matches!(node, Node::Comment { .. });
+    // A comment is one line: `#` and its text in the card's head.
+    let note = match node {
+        Node::Comment { text, .. } => {
+            let p = path.clone();
+            Some(view! {
+                <span class="name">"#"</span>
+                <input type="text" class="note" prop:value=text.clone() placeholder="A note about the recipe"
+                    on:input=move |ev| {
+                        let v = event_target_value(&ev);
+                        st.edit_live(|r| if let Some(Node::Comment { text, .. }) = r.node_mut(&p) { text.clone_from(&v); });
+                    } />
+            })
+        }
+        _ => None,
+    };
+    let is_control = !matches!(node, Node::Op(_)) && !is_note;
     let sig = def.map(|d| format!("{} → {}", d.input, d.output));
     let title = def.map(|d| d.description).unwrap_or("");
 
@@ -123,6 +139,8 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
         }
         .into_any(),
         Node::Skip => view! { <div class="args muted">"drops the record: no output"</div> }.into_any(),
+        // Edited in the card's head (`note` below).
+        Node::Comment { .. } => ().into_any(),
         Node::Try { body, catch } => view! {
             <div class="slot">
                 {node_list(st, body, path.slot(Slot::Main), "steps to try")}
@@ -134,21 +152,28 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
     };
 
     view! {
-        <div class="card" class:control=is_control class:disabled=disabled class:unknown=unknown
+        <div class="card" class:control=is_control class:note=is_note class:disabled=disabled class:unknown=unknown
             class:error=move || st.err_path().as_ref() == Some(&p_err)>
-            <div class="card-head" draggable="true" title=title
+            // A comment's head holds its text field, so only the grip drags
+            // (dragging in the field selects text).
+            <div class="card-head" draggable=if is_note { "false" } else { "true" } title=title
                 on:dragstart=move |ev: leptos::ev::DragEvent| {
                     ev.stop_propagation();
                     if let Some(dt) = ev.data_transfer() { let _ = dt.set_data("text/plain", "move"); }
                     st.drag.set(Some(Drag::Move(p_drag.clone())));
                 }>
-                <span class="grip">"⠿"</span>
-                <span class="name">{label}</span>
-                {sig.map(|s| view! { <span class="sig">{s}</span> })}
-                <span class="spacer"></span>
+                <span class="grip" draggable=is_note.then_some("true")>"⠿"</span>
+                {match note {
+                    Some(note) => note.into_any(),
+                    None => view! {
+                        <span class="name">{label}</span>
+                        {sig.map(|s| view! { <span class="sig">{s}</span> })}
+                        <span class="spacer"></span>
+                    }.into_any(),
+                }}
                 <button class="icon narrow-only" title="Move step"
                     on:click=move |_| st.pick_up(Drag::Move(p_move.clone()))>"↕"</button>
-                {(!is_control).then(|| view! {
+                {(!is_control && !is_note).then(|| view! {
                     <button class="icon" title=if disabled { "Enable step" } else { "Disable step" }
                         on:click=move |_| st.edit(|r| {
                             if let Some(Node::Op(c)) = r.node_mut(&p_dis) { c.disabled = !c.disabled; }
@@ -158,7 +183,7 @@ fn card(st: St, node: &Node, path: NodePath) -> AnyView {
                     on:click=move |_| st.edit(|r| { r.remove(&p_del); })>"✕"</button>
             </div>
             {body}
-            {top_level_index(&path).map(|i| step_preview(st, i))}
+            {top_level_index(&path).filter(|_| !is_note).map(|i| step_preview(st, i))}
         </div>
     }
     .into_any()

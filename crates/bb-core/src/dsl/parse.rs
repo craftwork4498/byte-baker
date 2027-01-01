@@ -12,7 +12,11 @@ pub const KEYWORDS: &[&str] =
     &["if", "elif", "else", "fork", "branch", "map", "filter", "try", "catch", "where", "skip"];
 
 pub fn parse(src: &str, reg: &Registry) -> Result<Recipe, Diagnostic> {
-    let toks = lex(src)?;
+    let header_lines = super::header(src).lines().count();
+    let toks = lex(src)?
+        .into_iter()
+        .filter(|t| !(matches!(t.tok, Tok::Comment { .. }) && t.pos.line <= header_lines))
+        .collect();
     let mut p = Parser { toks, i: 0, reg };
     let steps = p.list(&Tok::Eof)?;
     p.expect(&Tok::Eof)?;
@@ -61,8 +65,9 @@ impl Parser<'_> {
     fn is_kw(&self, kw: &str) -> bool {
         matches!(self.peek(), Tok::Ident(s) if s == kw)
     }
+    /// Skip newlines, and comments, which can't be kept where this is used.
     fn skip_newlines(&mut self) {
-        while *self.peek() == Tok::Newline {
+        while matches!(self.peek(), Tok::Newline | Tok::Comment { .. }) {
             self.next();
         }
     }
@@ -83,15 +88,25 @@ impl Parser<'_> {
         }
     }
 
-    /// A sequence of statements until `end` (not consumed).
+    /// A sequence of statements until `end` (not consumed). Comments become
+    /// `Node::Comment` steps.
     fn list(&mut self, end: &Tok) -> PResult<Vec<Node>> {
         let mut out = Vec::new();
         loop {
             self.skip_seps();
+            if let Tok::Comment { text, .. } = self.peek().clone() {
+                self.next();
+                out.push(Node::Comment { text, trailing: false });
+                continue;
+            }
             if self.peek() == end || *self.peek() == Tok::Eof {
                 return Ok(out);
             }
             out.push(self.stmt()?);
+            if let Tok::Comment { text, own_line: false } = self.peek().clone() {
+                self.next();
+                out.push(Node::Comment { text, trailing: true });
+            }
             match self.peek() {
                 Tok::Newline | Tok::Pipe | Tok::Semi | Tok::Eof => {}
                 t if t == end => {}
@@ -158,7 +173,10 @@ impl Parser<'_> {
                     self.expect(&Tok::LBrace)?;
                     let mut branches = vec![];
                     loop {
-                        self.skip_seps();
+                        // A fork holds branches, not steps, so comments between them go.
+                        while matches!(self.peek(), Tok::Newline | Tok::Pipe | Tok::Semi | Tok::Comment { .. }) {
+                            self.next();
+                        }
                         if *self.peek() == Tok::RBrace {
                             break;
                         }

@@ -10,15 +10,47 @@ const INDENT: &str = "  ";
 
 pub fn print(recipe: &Recipe) -> String {
     let mut out = String::new();
+    // A comment on the first line would be read back as the header (see
+    // `dsl::header`), and a header put in front would swallow it.
+    if matches!(recipe.steps.first(), Some(Node::Comment { .. })) {
+        out.push('\n');
+    }
     list(&mut out, &recipe.steps, 0);
     out
 }
 
 fn list(out: &mut String, nodes: &[Node], depth: usize) {
-    for n in nodes {
+    let mut i = 0;
+    while i < nodes.len() {
         out.push_str(&INDENT.repeat(depth));
-        node(out, n, depth);
+        node(out, &nodes[i], depth);
+        // A trailing comment stays at the end of its step's line.
+        if !matches!(nodes[i], Node::Comment { .. })
+            && let Some(Node::Comment { text, trailing: true }) = nodes.get(i + 1)
+            && !text.contains('\n')
+        {
+            out.push_str("  ");
+            comment(out, text, depth);
+            i += 1;
+        }
         out.push('\n');
+        i += 1;
+    }
+}
+
+/// `# text`, one line per line of `text` (the web UI could put in several).
+fn comment(out: &mut String, text: &str, depth: usize) {
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+            out.push_str(&INDENT.repeat(depth));
+        }
+        let line = line.trim_end();
+        out.push('#');
+        if !line.is_empty() {
+            out.push(' ');
+            out.push_str(line);
+        }
     }
 }
 
@@ -37,6 +69,7 @@ fn node(out: &mut String, n: &Node, depth: usize) {
     match n {
         Node::Op(c) => call(out, c),
         Node::Skip => out.push_str("skip"),
+        Node::Comment { text, .. } => comment(out, text, depth),
         Node::Where { cond: c } => {
             out.push_str("where ");
             cond(out, c, depth);

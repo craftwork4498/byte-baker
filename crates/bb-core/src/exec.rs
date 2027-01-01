@@ -293,6 +293,8 @@ pub async fn run_traced(
 /// allocating futures, and node paths are only materialised for errors.
 pub struct Plan {
     steps: Vec<PNode>,
+    /// Each step's index in the recipe, which also has comments.
+    indexes: Vec<usize>,
     uses_vars: bool,
     is_sync: bool,
     stateful: bool,
@@ -315,7 +317,7 @@ fn any_op(nodes: &[Node], f: &dyn Fn(&str) -> bool) -> bool {
         Node::Replace { call, body } => f(&call.op) || any_op(body, f),
         Node::Filter { cond } | Node::Where { cond } => any_op(&cond.steps, f),
         Node::Try { body, catch } => any_op(body, f) || any_op(catch, f),
-        Node::Skip => false,
+        Node::Skip | Node::Comment { .. } => false,
     })
 }
 
@@ -396,9 +398,10 @@ impl Plan {
     pub fn new(recipe: &Recipe) -> Result<Plan, ExecError> {
         let mut uses_vars = false;
         let steps = compile_list(&recipe.steps, &NodePath::root(), &mut uses_vars)?;
+        let indexes = (0..recipe.steps.len()).filter(|&i| !matches!(recipe.steps[i], Node::Comment { .. })).collect();
         let is_sync = all_sync(&steps);
         let stateful = any_op(&recipe.steps, &|op| STATEFUL_OPS.contains(&op));
-        Ok(Plan { steps, uses_vars, is_sync, stateful })
+        Ok(Plan { steps, indexes, uses_vars, is_sync, stateful })
     }
 
     /// True when no operation is asynchronous (network, exec): `run` then
@@ -478,7 +481,7 @@ impl Plan {
         on_step: &mut dyn FnMut(usize, Option<&Value>),
     ) -> Outcome {
         let mut cur = input;
-        for (i, node) in self.steps.iter().enumerate() {
+        for (&i, node) in self.indexes.iter().zip(&self.steps) {
             match run_list(std::slice::from_ref(node), cur, ctx, env).await? {
                 Some(v) => {
                     on_step(i, Some(&v));
@@ -509,8 +512,15 @@ fn all_sync(nodes: &[PNode]) -> bool {
 }
 
 fn compile_list(nodes: &[Node], path: &NodePath, uses_vars: &mut bool) -> Result<Vec<PNode>, ExecError> {
-    let mut list: Vec<PNode> =
-        nodes.iter().enumerate().map(|(i, n)| compile_node(n, path.idx(i), uses_vars)).collect::<Result<_, _>>()?;
+    // Comments are left out, so they don't come between the steps that the
+    // optimisations below (and `Plan::prefilter`) look for. Each step keeps
+    // its index in `nodes`, so errors still point at the right one.
+    let mut list: Vec<PNode> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| !matches!(n, Node::Comment { .. }))
+        .map(|(i, n)| compile_node(n, path.idx(i), uses_vars))
+        .collect::<Result<_, _>>()?;
     // `fields | get("N")`: mark the pair, so the field can be picked alone.
     for i in 1..list.len() {
         let n = match &list[i] {
@@ -651,6 +661,7 @@ fn compile_node(node: &Node, path: NodePath, uses_vars: &mut bool) -> Result<PNo
             PNode::Replace(compile_call(call, path, uses_vars)?, body, sync)
         }
         Node::Skip => PNode::Skip,
+        Node::Comment { .. } => PNode::Disabled,
         Node::Where { cond } => PNode::Where(compile_cond(cond, path.slot(Slot::Cond(0)), uses_vars)?),
         Node::If { branches, otherwise } => PNode::If(
             branches
@@ -1092,6 +1103,8 @@ mod sync_tests {
         assert!(!pf("where matches(\"a$\")", b'\n'));
         assert!(!pf("where matches(\"(?m)a\\\\z\")", b'\n'));
         assert!(!pf("where not matches(\"a\")", b'\n'));
+        // Comments don't get in the way.
+        assert!(pf("\n# keep 500s\nwhere contains(\" 500 \")  # server errors", b'\n'));
     }
 
     /// `fields | format(..)` is fused only when the template reads fields by number.
@@ -1102,6 +1115,7 @@ mod sync_tests {
             matches!(&plan.steps[0], PNode::Op(op) if op.format)
         };
         assert!(fused("fields | format(\"{2} {0}\")"));
+        assert!(fused("fields\n# then\nformat(\"{2} {0}\")"));
         assert!(fused("fields(delimiter=\",\") | format(\"{$line}: {1} {{}}\")"));
         assert!(!fused("fields | format(\"{}\")"));
         assert!(!fused("fields | format(\"{-1}\")"));

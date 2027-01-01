@@ -50,6 +50,14 @@ pub enum Node {
     },
     /// Drop the current record.
     Skip,
+    /// A `# comment` line, kept so that formatting and the web UI preserve
+    /// it. Passes its value through. `text` is what follows `# `.
+    /// `trailing`: written at the end of the previous step's line.
+    Comment {
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        trailing: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -114,6 +122,9 @@ impl Node {
     pub fn empty_where() -> Node {
         Node::Where { cond: Cond::default() }
     }
+    pub fn comment(text: &str) -> Node {
+        Node::Comment { text: text.into(), trailing: false }
+    }
 
     /// The operation call of an op, or of `replace` with a block.
     pub fn call(&self) -> Option<&OpCall> {
@@ -142,6 +153,7 @@ impl Node {
             Node::Replace { .. } => "replace",
             Node::Where { .. } => "where",
             Node::Skip => "skip",
+            Node::Comment { .. } => "comment",
         }
     }
 
@@ -298,21 +310,31 @@ impl Recipe {
     }
 
     /// Insert `node` into the list at `list` at position `idx` (clamped).
-    pub fn insert(&mut self, list: &NodePath, idx: usize, node: Node) -> bool {
+    /// Insert `node` at `list[idx]`. An inserted comment gets a line of its
+    /// own, and so does a trailing comment that `node` now comes before.
+    pub fn insert(&mut self, list: &NodePath, idx: usize, mut node: Node) -> bool {
         match self.list_mut(list) {
             Some(l) => {
                 let idx = idx.min(l.len());
+                if let Node::Comment { trailing, .. } = &mut node {
+                    *trailing = false;
+                }
                 l.insert(idx, node);
+                detach_comment(l, idx + 1);
                 true
             }
             None => false,
         }
     }
 
+    /// Remove the node at `path`. A trailing comment after it gets a line of
+    /// its own, rather than moving to the end of the step before.
     pub fn remove(&mut self, path: &NodePath) -> Option<Node> {
         let (lp, i) = path.split_last()?;
         let l = self.list_mut(&lp)?;
-        (i < l.len()).then(|| l.remove(i))
+        let node = (i < l.len()).then(|| l.remove(i))?;
+        detach_comment(l, i);
+        Some(node)
     }
 
     /// Move the node at `from` to `to_list[to_idx]`, where `to_idx` is
@@ -342,6 +364,13 @@ impl Recipe {
     }
 }
 
+/// A trailing comment at `l[i]` no longer follows its step: give it its own line.
+fn detach_comment(l: &mut [Node], i: usize) {
+    if let Some(Node::Comment { trailing, .. }) = l.get_mut(i) {
+        *trailing = false;
+    }
+}
+
 /// Variables every record has, plus `$error` (set in `catch`) and `$files`
 /// (set with `--slurp`).
 pub const BUILTIN_VARS: &[&str] = &["file", "name", "line", "index", "error", "files"];
@@ -350,7 +379,7 @@ impl Node {
     /// The node's child lists, in order.
     pub fn children(&self) -> Vec<&Vec<Node>> {
         match self {
-            Node::Op(_) | Node::Skip => vec![],
+            Node::Op(_) | Node::Skip | Node::Comment { .. } => vec![],
             Node::If { branches, otherwise } => {
                 branches.iter().flat_map(|b| [&b.cond.steps, &b.body]).chain([otherwise]).collect()
             }
@@ -449,6 +478,29 @@ mod tests {
         assert_eq!(r.node(&p).unwrap().label(), "upper");
         assert_eq!(p.to_string(), "1.branch1.1");
         assert!(r.list(&NodePath::root().idx(1)).is_none());
+    }
+
+    #[test]
+    fn trailing_comments_stay_with_their_step() {
+        let note = |trailing| Node::Comment { text: "loud".into(), trailing };
+        let root = NodePath::root();
+        let r0 = Recipe { steps: vec![Node::op("upper"), note(true), Node::op("reverse")] };
+        // Removing the step leaves the comment on a line of its own.
+        let mut r = r0.clone();
+        r.remove(&root.idx(0));
+        assert_eq!(r.steps, [note(false), Node::op("reverse")]);
+        // So does putting a step between them.
+        let mut r = r0.clone();
+        assert!(r.insert(&root, 1, Node::op("trim")));
+        assert_eq!(r.steps[2], note(false));
+        // A moved comment gets its own line too.
+        let mut r = r0.clone();
+        assert!(r.move_node(&root.idx(1), &root, 3));
+        assert_eq!(r.steps, [Node::op("upper"), Node::op("reverse"), note(false)]);
+        // Other edits leave it alone.
+        let mut r = r0;
+        r.remove(&root.idx(2));
+        assert_eq!(r.steps[1], note(true));
     }
 
     #[test]
